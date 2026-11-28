@@ -139,12 +139,12 @@ def _parse_int(val) -> int:
 
 def fetch_yahoo_quote(item: tuple) -> dict:
     sec, sym, nm = item
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range=5d"
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range=1d"
     try:
         r = requests.get(url, headers=HEADERS, timeout=10).json()
         meta = r["chart"]["result"][0]["meta"]
         price = float(meta.get("regularMarketPrice", 0))
-        prev = float(meta.get("chartPreviousClose") or meta.get("previousClose") or 0)
+        prev = float(meta.get("previousClose") or meta.get("chartPreviousClose") or 0)
         chg = ((price - prev) / prev * 100.0) if prev > 0 else 0.0
         return {"섹터": sec, "티커": sym, "명칭": nm, "현재가": round(price, 2), "등락률_%": round(chg, 2), "상태": "OK"}
     except Exception as e:
