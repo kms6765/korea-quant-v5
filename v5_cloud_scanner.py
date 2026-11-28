@@ -1,10 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V5.1 Cloud Engine (Yahoo Finance 직결 · 8대 섹터 39종목 · 병렬 스캔)
+Korea Quant V5.2 Cloud Engine
+- 국내 일봉: 네이버 금융 공식 차트 API 직결 (KRX 종가 100% 일치, 실패 시 야후 백업)
+- 정렬: 최우선 타깃 -> 발사 대기 -> 눌림목 감시 -> 관심 관찰 -> 관망 순
+- 과열 브레이크: 단기 과열 종목 패턴점수 -20점 감점
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import math
+import re
 import urllib.parse
 import xml.etree.ElementTree as ET
 
@@ -43,7 +47,6 @@ US_WATCHLIST = [
     ("금융·보험", "XLF", "미국 금융 섹터 ETF"),
 ]
 
-# (섹터, 종목코드, 야후접미사, 종목명)
 KR_UNIVERSE = [
     ("로봇", "277810", ".KQ", "레인보우로보틱스"),
     ("로봇", "454910", ".KS", "두산로보틱스"),
@@ -113,6 +116,14 @@ SECTOR_TO_US_ETF = {
     "금융·보험": "XLF",
 }
 
+PRIORITY_RANK = {
+    "👑 최우선 타깃": 1,
+    "🔥 발사 대기(선취매 명당)": 2,
+    "📌 눌림목 감시(단기과열)": 3,
+    "👀 관심 관찰(에너지 축적)": 4,
+    "⏸️ 관망(추세 미완성)": 5,
+}
+
 
 def fetch_yahoo_quote(item: tuple) -> dict:
     sec, sym, nm = item
@@ -128,7 +139,35 @@ def fetch_yahoo_quote(item: tuple) -> dict:
         return {"섹터": sec, "티커": sym, "명칭": nm, "현재가": None, "등락률_%": None, "상태": f"ERR({type(e).__name__})"}
 
 
-def fetch_yahoo_ohlcv(ticker: str, suffix: str) -> pd.DataFrame | None:
+def fetch_naver_ohlcv(ticker: str, count: int = 150) -> pd.DataFrame | None:
+    """네이버 금융 공식 수정주가 일봉 조회 (KRX 공식 종가 일치)"""
+    url = f"https://fchart.stock.naver.com/sise.nhn?symbol={ticker}&timeframe=day&count={count}&requestType=0"
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=10)
+        resp.raise_for_status()
+        text = resp.content.decode("euc-kr", errors="ignore")
+        items = re.findall(r'data="([^"]+)"', text)
+        rows = []
+        for raw in items:
+            parts = raw.split("|")
+            if len(parts) >= 6:
+                close_v = float(parts[4])
+                vol_v = float(parts[5])
+                if close_v > 0:
+                    rows.append((parts[0], close_v, vol_v))
+        if len(rows) < 60:
+            return None
+        df = pd.DataFrame(rows, columns=["날짜", "종가", "거래량"])
+        df["날짜"] = pd.to_datetime(df["날짜"], format="%Y%m%d")
+        df = df.set_index("날짜").sort_index()
+        df = df[~df.index.duplicated(keep="last")]
+        return df
+    except Exception:
+        return None
+
+
+def fetch_yahoo_ohlcv_backup(ticker: str, suffix: str) -> pd.DataFrame | None:
+    """네이버 조회 실패 시 자동 백업용 야후 파이낸스 일봉"""
     alt = ".KQ" if suffix == ".KS" else ".KS"
     for sfx in (suffix, alt):
         sym = f"{ticker}{sfx}"
@@ -195,7 +234,9 @@ def fetch_us_news(item: tuple) -> list[dict]:
 
 def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
     sector, ticker, suffix, name = item
-    df = fetch_yahoo_ohlcv(ticker, suffix)
+    df = fetch_naver_ohlcv(ticker, count=150)
+    if df is None:
+        df = fetch_yahoo_ohlcv_backup(ticker, suffix)
     if df is None or len(df) < 60:
         return {"섹터": sector, "종목코드": ticker, "종목명": name, "패턴점수": 0, "상태분류": "데이터부족"}, []
 
@@ -251,8 +292,10 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
     elif vol_ratio >= 1.15:
         score += 10
 
+    # 과열 브레이크 + 감점(-20점)
     if rsi14 >= 70.0 or ret_5d >= 25.0 or dist_to_up_pct < -4.0:
         status = "📌 눌림목 감시(단기과열)"
+        score = max(0, score - 20)
     elif score >= 70 and above_ma20:
         status = "🔥 발사 대기(선취매 명당)"
     elif score >= 50 and above_ma20:
@@ -318,9 +361,16 @@ def run_cloud_scan() -> dict:
             if (res.get("상태분류") == "🔥 발사 대기(선취매 명당)" and us_fire)
             else res.get("상태분류", "")
         )
+        res["_rank"] = PRIORITY_RANK.get(res["최종우선순위"], 9)
         kr_rows.append(res)
 
-    df_kr = pd.DataFrame(kr_rows).sort_values(by=["패턴점수", "거래량배수"], ascending=[False, False]).reset_index(drop=True)
+    # 우선순위(최우선 타깃 -> 발사 대기 -> 눌림목 -> 관심 -> 관망) 우선 정렬 후 점수순
+    df_kr = (
+        pd.DataFrame(kr_rows)
+        .sort_values(by=["_rank", "패턴점수", "거래량배수"], ascending=[True, False, False])
+        .drop(columns=["_rank"])
+        .reset_index(drop=True)
+    )
 
     nq_chg = us_chg_map.get("NQ=F")
     krw_chg = us_chg_map.get("KRW=X")
@@ -335,7 +385,7 @@ def run_cloud_scan() -> dict:
         idx_sig = f"🟡 [지수 관망/섹터 선별] NQ=F({nq_val:+.2f}%), 환율({krw_val:+.2f}%) | {corr_info['동조화판정']}"
 
     return {
-        "version": "V5.1 Cloud",
+        "version": "V5.2 Cloud (Naver)",
         "updated_at": now_str,
         "index_signal": idx_sig,
         "correlation": corr_info,
