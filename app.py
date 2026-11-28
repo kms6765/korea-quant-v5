@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-📱 Korea Quant V5.5 Cloud — 9대 섹터(통신 추가) · 야간선물 · 수급·정책 중심 모바일 웹앱
+📱 Korea Quant V5.5 Cloud (Candle Edition)
 """
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 from v5_cloud_scanner import run_cloud_scan
 
@@ -42,11 +43,11 @@ st.markdown(
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan() -> dict:
+def get_cached_scan_v55_candle() -> dict:
     return run_cloud_scan()
 
 
-st.markdown("### 📡 Korea Quant V5.5 Cloud")
+st.markdown("### 📡 Korea Quant V5.5 (캔들)")
 
 col_btn, col_info = st.columns([1.2, 1.8])
 with col_btn:
@@ -55,10 +56,10 @@ with col_btn:
         st.rerun()
 
 with st.spinner("야간선물·VIX·SOX + 9대 섹터(43종목) 수급·정부정책 스캔 중..."):
-    data = get_cached_scan()
+    data = get_cached_scan_v55_candle()
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V5.5 · 9대 섹터 43종목 · 야간선물/EWY")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V5.5 캔들판 · 9대 섹터 43종목")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
@@ -78,7 +79,6 @@ charts_map = data.get("charts_30d", {})
 
 tab1, tab2, tab3, tab4, tab5 = st.tabs(["🔥 수급·타깃", "🇰🇷 정책·정부", "🌙 야간·미장", "📰 미국속보", "📈 차트"])
 
-# [탭 1] 9대 섹터 수급 순위표 + 개별 종목 카드
 with tab1:
     if not df_rank.empty:
         st.markdown("##### 🏆 9대 섹터 수급·자금 흐름 순위")
@@ -152,7 +152,6 @@ with tab1:
             unsafe_allow_html=True,
         )
 
-# [탭 2] 국내 정부 정책·실행 뉴스
 with tab2:
     st.markdown("##### 🏛️ 국내 정부 부처·정책 실행 속보 (최근 3일)")
     if not df_kr_policy.empty:
@@ -176,7 +175,6 @@ with tab2:
     else:
         st.info("수집된 국내 정책 뉴스가 없습니다. [지금 다시 스캔]을 눌러주세요.")
 
-# [탭 3] 야간선물 · EWY · 미국 매크로(VIX/SOX) & 9대 섹터 ETF
 with tab3:
     if not df_us.empty:
         st.markdown("##### 🌙 야간선물 · EWY · 공포지수(VIX) · 반도체(SOX)")
@@ -197,7 +195,6 @@ with tab3:
         etf_df = df_us[df_us["섹터"] != "매크로"][["섹터", "티커", "명칭", "현재가", "등락률_%"]]
         st.dataframe(etf_df, use_container_width=True, hide_index=True)
 
-# [탭 4] 미국 원천뉴스 속보 (9대 분야)
 with tab4:
     st.markdown("##### 🇺🇸 미국 원천뉴스 속보 (9대 분야)")
     if not df_us_news.empty:
@@ -220,7 +217,6 @@ with tab4:
             st.caption(f"키워드: {r['키워드']} | {r['발행시각']}")
             st.divider()
 
-# [탭 5] 30일 볼린저밴드 미니 차트
 with tab5:
     if not df_kr.empty:
         stock_labels = [f"[{r['섹터']}] {r['종목명']} ({r['종목코드']}) - {r['패턴점수']}점" for _, r in df_kr.iterrows()]
@@ -241,8 +237,62 @@ with tab5:
         chart_data = charts_map.get(code, [])
         if chart_data:
             cdf = pd.DataFrame(chart_data)
-            cdf["date"] = pd.to_datetime(cdf["date"])
-            cdf = cdf.set_index("date")[["close", "ma20", "bb_up", "bb_lo"]]
-            cdf.columns = ["종가", "20일선", "밴드상단", "밴드하단"]
-            st.line_chart(cdf, use_container_width=True, height=300)
+            fig = go.Figure()
+
+            # 1) 한국 MTS 스타일 캔들 (양봉 빨강 / 음봉 파랑)
+            if {"open", "high", "low", "close"}.issubset(cdf.columns):
+                fig.add_trace(go.Candlestick(
+                    x=cdf["date"],
+                    open=cdf["open"],
+                    high=cdf["high"],
+                    low=cdf["low"],
+                    close=cdf["close"],
+                    name="캔들",
+                    increasing_line_color="#e53935",
+                    increasing_fillcolor="#e53935",
+                    decreasing_line_color="#1e88e5",
+                    decreasing_fillcolor="#1e88e5",
+                ))
+            else:
+                st.warning("기존 캐시 데이터입니다. 상단 [🔄 지금 다시 스캔]을 눌러 캔들 데이터를 불러오세요.")
+
+            # 2) 종가선 (검정색)
+            fig.add_trace(go.Scatter(
+                x=cdf["date"], y=cdf["close"],
+                mode="lines", name="종가",
+                line=dict(color="#000000", width=1.8),
+            ))
+
+            # 3) 20일선 (노란색)
+            fig.add_trace(go.Scatter(
+                x=cdf["date"], y=cdf["ma20"],
+                mode="lines", name="20일선",
+                line=dict(color="#FFD600", width=2.6),
+            ))
+
+            # 4) 볼린저밴드 상·하단 (회색 점선)
+            fig.add_trace(go.Scatter(
+                x=cdf["date"], y=cdf["bb_up"],
+                mode="lines", name="밴드상단",
+                line=dict(color="#9e9e9e", width=1.1, dash="dot"),
+            ))
+            fig.add_trace(go.Scatter(
+                x=cdf["date"], y=cdf["bb_lo"],
+                mode="lines", name="밴드하단",
+                line=dict(color="#9e9e9e", width=1.1, dash="dot"),
+            ))
+
+            fig.update_layout(
+                height=360,
+                margin=dict(l=8, r=8, t=28, b=10),
+                xaxis_rangeslider_visible=False,
+                xaxis_type="category",
+                xaxis=dict(nticks=6),
+                yaxis=dict(tickformat=","),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+                plot_bgcolor="white",
+                paper_bgcolor="white",
+            )
+            fig.update_yaxes(showgrid=True, gridcolor="#eeeeee")
+            st.plotly_chart(fig, use_container_width=True)
             st.caption(f"상태: {row['최종우선순위']} | 스퀴즈: {row['스퀴즈백분위_%']}% | 미선행: {row['미국선행ETF']} {row['미국불씨']}")

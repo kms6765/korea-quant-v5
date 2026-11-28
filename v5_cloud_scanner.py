@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V5.5 Cloud Engine
-- 9대 섹터 43종목 (통신 섹터 추가: SK텔레콤, KT, LG유플러스, 케이엠더블유)
-- 야간선물 반영: 네이버 코스피200 야간선물 + 미국 MSCI 한국 ETF(EWY) 이중 반영
-- 미국 매크로: NQ=F, ES=F, EWY, ^VIX, ^SOX, KRW=X, ^TNX (1일 등락률 정확화)
-- 국내 정부 정책 6대 테마 & 미국 원천뉴스 9대 분야
+Korea Quant V5.5 Cloud Engine (Candle Edition)
+- 9대 섹터 43종목 (통신 섹터 포함)
+- 야간선물(네이버) + EWY 이중 반영
+- 캔들차트용 시가·고가·저가·종가(OHLC) 30일 데이터 생성
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -55,7 +54,6 @@ US_WATCHLIST = [
 ]
 
 KR_UNIVERSE = [
-    # 로봇 (7)
     ("로봇", "277810", ".KQ", "레인보우로보틱스"),
     ("로봇", "454910", ".KS", "두산로보틱스"),
     ("로봇", "108490", ".KQ", "로보티즈"),
@@ -63,46 +61,38 @@ KR_UNIVERSE = [
     ("로봇", "058610", ".KQ", "에스피지"),
     ("로봇", "348340", ".KQ", "뉴로메카"),
     ("로봇", "389500", ".KQ", "에스비비테크"),
-    # 보안 (5)
     ("보안", "053800", ".KQ", "안랩"),
     ("보안", "411080", ".KQ", "샌즈랩"),
     ("보안", "434480", ".KQ", "모니터랩"),
     ("보안", "263860", ".KQ", "지니언스"),
     ("보안", "042510", ".KQ", "라온시큐어"),
-    # 자동차 (5)
     ("자동차", "005380", ".KS", "현대차"),
     ("자동차", "000270", ".KS", "기아"),
     ("자동차", "012330", ".KS", "현대모비스"),
     ("자동차", "005850", ".KS", "에스엘"),
     ("자동차", "204320", ".KS", "HL만도"),
-    # 바이오 (5)
     ("바이오", "207940", ".KS", "삼성바이오로직스"),
     ("바이오", "068270", ".KS", "셀트리온"),
     ("바이오", "196170", ".KQ", "알테오젠"),
     ("바이오", "000250", ".KQ", "삼천당제약"),
     ("바이오", "000100", ".KS", "유한양행"),
-    # 반도체 (5)
     ("반도체", "005930", ".KS", "삼성전자"),
     ("반도체", "000660", ".KS", "SK하이닉스"),
     ("반도체", "042700", ".KS", "한미반도체"),
     ("반도체", "058470", ".KQ", "리노공업"),
     ("반도체", "036930", ".KQ", "주성엔지니어링"),
-    # 전력·원전 (4)
     ("전력·원전", "267260", ".KS", "HD현대일렉트릭"),
     ("전력·원전", "298040", ".KS", "효성중공업"),
     ("전력·원전", "010120", ".KS", "LS ELECTRIC"),
     ("전력·원전", "034020", ".KS", "두산에너빌리티"),
-    # 방산·조선 (4)
     ("방산·조선", "012450", ".KS", "한화에어로스페이스"),
     ("방산·조선", "079550", ".KS", "LIG넥스원"),
     ("방산·조선", "042660", ".KS", "한화오션"),
     ("방산·조선", "329180", ".KS", "HD현대중공업"),
-    # 금융·보험 (4)
     ("금융·보험", "105560", ".KS", "KB금융"),
     ("금융·보험", "055550", ".KS", "신한지주"),
     ("금융·보험", "138040", ".KS", "메리츠금융지주"),
     ("금융·보험", "005830", ".KS", "DB손해보험"),
-    # 통신 (4)
     ("통신", "017670", ".KS", "SK텔레콤"),
     ("통신", "030200", ".KS", "KT"),
     ("통신", "032640", ".KS", "LG유플러스"),
@@ -174,12 +164,10 @@ def _parse_int(val) -> int:
 
 
 def fetch_kospi_night_futures() -> dict:
-    """네이버 금융 코스피200 야간선물 시세 조회 (실패 시 안전 폴백)"""
     urls = [
         "https://m.stock.naver.com/api/index/FUT/basic",
         "https://finance.naver.com/sise/night.naver",
     ]
-    # 1) 네이버 모바일 선물 API 시도
     try:
         r = requests.get(urls[0], headers=HEADERS, timeout=8)
         if r.ok:
@@ -187,20 +175,17 @@ def fetch_kospi_night_futures() -> dict:
             price_s = str(data.get("closePrice") or data.get("nowVal") or "").replace(",", "")
             rate_s = str(data.get("fluctuationsRatio") or data.get("changeRate") or "").replace(",", "").replace("%", "")
             if price_s:
-                price = float(price_s)
-                rate = float(rate_s) if rate_s else 0.0
                 return {
                     "섹터": "매크로",
                     "티커": "KOSPI200F",
                     "명칭": "코스피200 선물/야간",
-                    "현재가": round(price, 2),
-                    "등락률_%": round(rate, 2),
+                    "현재가": round(float(price_s), 2),
+                    "등락률_%": round(float(rate_s), 2) if rate_s else 0.0,
                     "상태": "OK",
                 }
     except Exception:
         pass
 
-    # 2) 네이버 금융 야간선물 HTML 파싱 시도
     try:
         r = requests.get(urls[1], headers=HEADERS, timeout=8)
         if r.ok:
@@ -208,27 +193,18 @@ def fetch_kospi_night_futures() -> dict:
             m_price = re.search(r'id="now_value"[^>]*>([\d,\.]+)<', html)
             m_rate = re.search(r'([+-]?\d+\.\d+)%', html)
             if m_price:
-                price = float(m_price.group(1).replace(",", ""))
-                rate = float(m_rate.group(1)) if m_rate else 0.0
                 return {
                     "섹터": "매크로",
                     "티커": "KOSPI200F",
                     "명칭": "코스피200 야간선물",
-                    "현재가": round(price, 2),
-                    "등락률_%": round(rate, 2),
+                    "현재가": round(float(m_price.group(1).replace(",", "")), 2),
+                    "등락률_%": round(float(m_rate.group(1)), 2) if m_rate else 0.0,
                     "상태": "OK",
                 }
     except Exception:
         pass
 
-    return {
-        "섹터": "매크로",
-        "티커": "KOSPI200F",
-        "명칭": "코스피200 야간선물",
-        "현재가": None,
-        "등락률_%": None,
-        "상태": "EWY대체",
-    }
+    return {"섹터": "매크로", "티커": "KOSPI200F", "명칭": "코스피200 야간선물", "현재가": None, "등락률_%": None, "상태": "EWY대체"}
 
 
 def fetch_yahoo_quote(item: tuple) -> dict:
@@ -256,12 +232,20 @@ def fetch_naver_ohlcv(ticker: str, count: int = 160) -> pd.DataFrame | None:
         for raw in items:
             parts = raw.split("|")
             if len(parts) >= 6:
-                high_v, low_v, close_v, vol_v = float(parts[2]), float(parts[3]), float(parts[4]), float(parts[5])
+                open_v, high_v, low_v, close_v, vol_v = (
+                    float(parts[1]), float(parts[2]), float(parts[3]), float(parts[4]), float(parts[5])
+                )
                 if close_v > 0:
-                    rows.append((parts[0], high_v, low_v, close_v, vol_v))
+                    if open_v <= 0:
+                        open_v = close_v
+                    if high_v <= 0:
+                        high_v = close_v
+                    if low_v <= 0:
+                        low_v = close_v
+                    rows.append((parts[0], open_v, high_v, low_v, close_v, vol_v))
         if len(rows) < 60:
             return None
-        df = pd.DataFrame(rows, columns=["날짜", "고가", "저가", "종가", "거래량"])
+        df = pd.DataFrame(rows, columns=["날짜", "시가", "고가", "저가", "종가", "거래량"])
         df["날짜"] = pd.to_datetime(df["날짜"], format="%Y%m%d")
         df = df.set_index("날짜").sort_index()
         return df[~df.index.duplicated(keep="last")]
@@ -279,7 +263,7 @@ def fetch_yahoo_ohlcv_backup(ticker: str, suffix: str) -> pd.DataFrame | None:
             ts = pd.to_datetime(res["timestamp"], unit="s", utc=True).tz_convert(KST).tz_localize(None)
             q = res["indicators"]["quote"][0]
             df = pd.DataFrame(
-                {"고가": q["high"], "저가": q["low"], "종가": q["close"], "거래량": q["volume"]},
+                {"시가": q["open"], "고가": q["high"], "저가": q["low"], "종가": q["close"], "거래량": q["volume"]},
                 index=ts,
             ).dropna()
             df.index = df.index.normalize()
@@ -400,8 +384,10 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
 
     inv = fetch_naver_investor_3d(ticker)
 
-    close = df["종가"].astype(float)
+    open_s = df["시가"].astype(float)
     high = df["고가"].astype(float)
+    low_s = df["저가"].astype(float)
+    close = df["종가"].astype(float)
     vol = df["거래량"].astype(float)
 
     ma20 = close.rolling(20).mean()
@@ -478,6 +464,9 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
 
     chart_df = pd.DataFrame({
         "date": pd.to_datetime(df.index).strftime("%Y-%m-%d"),
+        "open": open_s.round(0),
+        "high": high.round(0),
+        "low": low_s.round(0),
         "close": close.round(0),
         "ma20": ma20.round(0),
         "bb_up": bb_up.round(0),
@@ -612,7 +601,6 @@ def run_cloud_scan() -> dict:
     vix_val = us_price_map.get("^VIX")
     sox_chg = us_chg_map.get("^SOX")
 
-    # 야간선물 우선, 없으면 EWY로 한국 야간 방향성 판단
     kr_night_val = night_chg if night_chg is not None else (float(ewy_chg) if (ewy_chg is not None and not pd.isna(ewy_chg)) else 0.0)
     night_tag = (
         f" · 야간선물({night_chg:+.2f}%)" if night_chg is not None
@@ -637,7 +625,7 @@ def run_cloud_scan() -> dict:
         idx_sig = f"🟡 [지수 관망/섹터 선별] NQ=F({nq_val:+.2f}%){night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
 
     return {
-        "version": "V5.5 Cloud",
+        "version": "V5.5 Candle",
         "updated_at": now_str,
         "index_signal": idx_sig,
         "correlation": corr_info,
