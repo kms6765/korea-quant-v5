@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V5.3 Cloud Engine
-- 국내 일봉: 네이버 금융 공식 수정주가 직결 (실패 시 야후 백업)
-- RSI(14): 증권사 MTS 표준 Wilder's RMA 공식 적용
-- 수급 필터: 네이버 금융 최근 3거래일 외국인·기관 순매수 가산점 반영
-- 실전 기준선: 자동 손절가(20일선 이탈), 1차 목표가(60일 고점), 손익비 계산
+Korea Quant V5.4 Cloud Engine (정보·수급·정책 강화판)
+- 8대 섹터 수급·돈의 흐름 랭킹 집계
+- 미국 매크로: 공포지수(^VIX), 필라델피아 반도체(^SOX) 추가 + 1일 등락률 정확화
+- 국내 정부 정책·실행 속보 (산업부/과기부/금융위/기재부/방사청/한은 등) 5대 테마 수집
+- 미국 원천뉴스 8대 분야 확장 (반도체·AI, 매크로·연준·관세 추가)
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -29,6 +29,8 @@ HEADERS = {
 US_WATCHLIST = [
     ("매크로", "NQ=F", "나스닥100 선물"),
     ("매크로", "ES=F", "S&P500 선물"),
+    ("매크로", "^VIX", "공포지수 (VIX)"),
+    ("매크로", "^SOX", "필라델피아 반도체"),
     ("매크로", "KRW=X", "원/달러 환율"),
     ("매크로", "^TNX", "미 10년물 금리"),
     ("반도체", "SOXX", "미국 반도체 ETF"),
@@ -91,20 +93,37 @@ KR_UNIVERSE = [
     ("금융·보험", "005830", ".KS", "DB손해보험"),
 ]
 
-NEWS_QUERIES = [
+# 미국 원천뉴스 8대 분야 확장
+US_NEWS_QUERIES = [
+    ("매크로·연준", '"Federal Reserve" OR "Powell" OR "US tariff" OR "CPI" OR "Treasury yield" when:2d'),
+    ("반도체·AI", '"NVIDIA" OR "TSMC" OR "AI chips" OR "semiconductor export" OR "Micron" when:2d'),
     ("로봇", '"Boston Dynamics" OR "Tesla Optimus" OR "humanoid robot" when:2d'),
     ("보안", '"Palo Alto Networks" OR "CrowdStrike" OR "cyberattack" when:2d'),
     ("자동차", '"auto tariff" OR "Hyundai Motor" OR "Tesla FSD" when:2d'),
     ("바이오", '"FDA approval" OR "Eli Lilly" OR "Phase 3 biotech" when:2d'),
     ("전력·원전", '"data center power" OR "nuclear power" OR "Eaton Corporation" OR "Generac" when:2d'),
     ("방산·조선", '"defense contract" OR "US Navy" OR "Lockheed Martin" OR "shipbuilding" when:2d'),
-    ("금융·보험", '"Federal Reserve" OR "Treasury yield" OR "US bank earnings" when:2d'),
 ]
 
-HOT_KW = [
+# 국내 정부 정책·실행 뉴스 5대 테마
+KR_POLICY_QUERIES = [
+    ("반도체·AI·로봇", '(산업통상자원부 OR 과기정통부 OR 정부) (반도체 OR AI OR 로봇 OR 첨단전략산업) (지원 OR 보조금 OR 예산 OR 발표) when:3d'),
+    ("원전·전력망", '(산업부 OR 한전 OR 정부) (원전 OR SMR OR 전력망 OR 데이터센터) (수주 OR 착공 OR 계획 OR 확정) when:3d'),
+    ("방산·조선·수출", '(방사청 OR 국방부 OR 산업부) (방산 OR K-방산 OR 조선 OR MRO OR 수출) (계약 OR 수주 OR 지원) when:3d'),
+    ("금융·밸류업·금리", '(금융위원회 OR 기재부 OR 한국은행) (밸류업 OR 기준금리 OR 세제 OR 배당 OR 공매도) when:3d'),
+    ("바이오·자동차·관세", '(복지부 OR 식약처 OR 정부) (바이오 OR 신약 OR 전기차 OR 관세 OR 지원) when:3d'),
+]
+
+US_HOT_KW = [
+    "nvidia", "tsmc", "export", "tariff", "powell", "fed", "cpi", "yield",
     "boston dynamics", "atlas", "optimus", "humanoid", "contract", "deal",
-    "fda", "approval", "tariff", "hack", "breach", "surge", "jump",
-    "blackout", "grid", "nuclear", "navy", "defense", "fed", "yield"
+    "fda", "approval", "hack", "breach", "surge", "jump",
+    "blackout", "grid", "nuclear", "navy", "defense"
+]
+
+KR_POLICY_HOT_KW = [
+    "확정", "발표", "예산", "보조금", "지원", "수주", "계약",
+    "밸류업", "기준금리", "통과", "규제완화", "세액공제", "승인", "착공"
 ]
 
 SECTOR_TO_US_ETF = {
@@ -138,6 +157,7 @@ def _parse_int(val) -> int:
 
 
 def fetch_yahoo_quote(item: tuple) -> dict:
+    """야후 파이낸스 1일 전일대비 등락률 정확 조회"""
     sec, sym, nm = item
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range=1d"
     try:
@@ -152,7 +172,6 @@ def fetch_yahoo_quote(item: tuple) -> dict:
 
 
 def fetch_naver_ohlcv(ticker: str, count: int = 160) -> pd.DataFrame | None:
-    """네이버 금융 공식 수정주가 일봉 (고가·저가·종가·거래량)"""
     url = f"https://fchart.stock.naver.com/sise.nhn?symbol={ticker}&timeframe=day&count={count}&requestType=0"
     try:
         resp = requests.get(url, headers=HEADERS, timeout=10)
@@ -163,10 +182,7 @@ def fetch_naver_ohlcv(ticker: str, count: int = 160) -> pd.DataFrame | None:
         for raw in items:
             parts = raw.split("|")
             if len(parts) >= 6:
-                high_v = float(parts[2])
-                low_v = float(parts[3])
-                close_v = float(parts[4])
-                vol_v = float(parts[5])
+                high_v, low_v, close_v, vol_v = float(parts[2]), float(parts[3]), float(parts[4]), float(parts[5])
                 if close_v > 0:
                     rows.append((parts[0], high_v, low_v, close_v, vol_v))
         if len(rows) < 60:
@@ -174,8 +190,7 @@ def fetch_naver_ohlcv(ticker: str, count: int = 160) -> pd.DataFrame | None:
         df = pd.DataFrame(rows, columns=["날짜", "고가", "저가", "종가", "거래량"])
         df["날짜"] = pd.to_datetime(df["날짜"], format="%Y%m%d")
         df = df.set_index("날짜").sort_index()
-        df = df[~df.index.duplicated(keep="last")]
-        return df
+        return df[~df.index.duplicated(keep="last")]
     except Exception:
         return None
 
@@ -203,7 +218,6 @@ def fetch_yahoo_ohlcv_backup(ticker: str, suffix: str) -> pd.DataFrame | None:
 
 
 def fetch_naver_investor_3d(ticker: str) -> dict:
-    """네이버 모바일 API에서 최근 3거래일 외국인·기관 순매수 합계 조회"""
     url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?pageSize=3"
     try:
         resp = requests.get(url, headers=HEADERS, timeout=8)
@@ -260,16 +274,41 @@ def fetch_us_news(item: tuple) -> list[dict]:
     rows = []
     try:
         root = ET.fromstring(requests.get(url, headers=HEADERS, timeout=10).content)
-        for node in root.findall(".//item")[:3]:
+        for node in root.findall(".//item")[:4]:
             title = (node.findtext("title") or "").strip()
             pub = (node.findtext("pubDate") or "").strip()
             link = (node.findtext("link") or "").strip()
-            hits = [k for k in HOT_KW if k in title.lower()]
+            hits = [k for k in US_HOT_KW if k in title.lower()]
             rows.append({
                 "섹터": sector,
                 "긴급도": "🔥 HOT" if hits else "일반",
                 "키워드": ", ".join(hits) if hits else "-",
-                "영문헤드라인": title,
+                "헤드라인": title,
+                "발행시각": pub,
+                "링크": link,
+            })
+    except Exception:
+        pass
+    return rows
+
+
+def fetch_kr_policy_news(item: tuple) -> list[dict]:
+    """국내 정부 부처·정책 실행 뉴스 수집 (Google News KR RSS)"""
+    theme, query = item
+    url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=ko&gl=KR&ceid=KR:ko"
+    rows = []
+    try:
+        root = ET.fromstring(requests.get(url, headers=HEADERS, timeout=10).content)
+        for node in root.findall(".//item")[:4]:
+            title = (node.findtext("title") or "").strip()
+            pub = (node.findtext("pubDate") or "").strip()
+            link = (node.findtext("link") or "").strip()
+            hits = [k for k in KR_POLICY_HOT_KW if k in title]
+            rows.append({
+                "테마": theme,
+                "중요도": "🏛️ 핵심정책" if hits else "정책동향",
+                "키워드": ", ".join(hits) if hits else "-",
+                "제목": title,
                 "발행시각": pub,
                 "링크": link,
             })
@@ -284,7 +323,7 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
     if df is None:
         df = fetch_yahoo_ohlcv_backup(ticker, suffix)
     if df is None or len(df) < 60:
-        return {"섹터": sector, "종목코드": ticker, "종목명": name, "패턴점수": 0, "상태분류": "데이터부족"}, []
+        return {"섹터": sector, "종목코드": ticker, "종목명": name, "패턴점수": 0, "수급가점": 0, "상태분류": "데이터부족"}, []
 
     inv = fetch_naver_investor_3d(ticker)
 
@@ -292,7 +331,6 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
     high = df["고가"].astype(float)
     vol = df["거래량"].astype(float)
 
-    # 1) 볼린저밴드 (20, 2)
     ma20 = close.rolling(20).mean()
     std20 = close.rolling(20).std()
     bb_up = ma20 + 2 * std20
@@ -300,21 +338,18 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
     bb_width = (bb_up - bb_lo) / ma20
     width_pct = float((bb_width.tail(60) <= bb_width.iloc[-1]).mean() * 100.0)
 
-    # 2) MACD (12, 26, 9)
     ema12 = close.ewm(span=12, adjust=False).mean()
     ema26 = close.ewm(span=26, adjust=False).mean()
     macd = ema12 - ema26
     signal = macd.ewm(span=9, adjust=False).mean()
     macd_hist = macd - signal
 
-    # 3) RSI (14) — 증권사 MTS 표준 Wilder's RMA 공식
     delta = close.diff()
     gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
     loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
     rs = gain / loss.replace(0, np.nan)
     rsi14 = float((100 - (100 / (1 + rs))).iloc[-1])
 
-    # 4) 거래량 매집
     vol_ratio = float(vol.tail(3).mean() / max(1.0, vol.tail(23).head(20).mean()))
 
     c_now = float(close.iloc[-1])
@@ -323,8 +358,8 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
     ret_1d = float((close.iloc[-1] / close.iloc[-2] - 1.0) * 100.0)
     ret_5d = float((close.iloc[-1] / close.iloc[-6] - 1.0) * 100.0)
     dist_to_up_pct = float((up_now - c_now) / c_now * 100.0)
+    trade_val_eok = round((c_now * float(vol.iloc[-1])) / 1e8, 0)
 
-    # 5) 자동 손절가 · 1차 목표가 · 손익비 계산
     stop_raw = (m20_now * 0.99) if (c_now > m20_now * 1.015) else (c_now * 0.95)
     stop_loss = int(round(stop_raw, -1))
     high_60 = float(high.tail(60).max())
@@ -335,7 +370,6 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
     target_pct = round((target_price / c_now - 1.0) * 100.0, 1)
     rr_ratio = round(target_pct / abs(stop_pct), 2) if stop_pct < 0 else 0.0
 
-    # 6) 패턴 점수 (기술적 100점 + 수급 가감)
     score = 0
     above_ma20 = c_now >= m20_now
     if above_ma20:
@@ -359,7 +393,6 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
 
     score = max(0, min(100, score + inv["수급가점"]))
 
-    # 7) 과열 브레이크 (-20점 감점)
     if rsi14 >= 70.0 or ret_5d >= 25.0 or dist_to_up_pct < -4.0:
         status = "📌 눌림목 감시(단기과열)"
         score = max(0, score - 20)
@@ -385,6 +418,7 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
         "현재가": int(c_now),
         "1일등락_%": round(ret_1d, 2),
         "5일등락_%": round(ret_5d, 2),
+        "거래대금_억": int(trade_val_eok),
         "20일선위": "O" if above_ma20 else "X",
         "밴드상단거리_%": round(dist_to_up_pct, 2),
         "스퀴즈백분위_%": round(width_pct, 1),
@@ -403,21 +437,68 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
     return metrics, chart_df.to_dict(orient="records")
 
 
+def build_sector_ranking(df_kr: pd.DataFrame, us_chg_map: dict) -> list[dict]:
+    """8대 섹터 수급·돈의 흐름 순위 집계"""
+    if df_kr.empty:
+        return []
+    rows = []
+    for sec, g in df_kr.groupby("섹터"):
+        total_cnt = len(g)
+        buy_cnt = int((g["수급가점"] > 0).sum())
+        both_cnt = int((g["수급가점"] >= 10).sum())
+        sell_cnt = int((g["수급가점"] < 0).sum())
+        avg_score = round(float(g["패턴점수"].mean()), 1)
+        avg_5d = round(float(g["5일등락_%"].mean()), 1)
+        supply_score = int(g["수급가점"].sum())
+        etf = SECTOR_TO_US_ETF.get(sec, "")
+        etf_chg = us_chg_map.get(etf)
+        etf_str = f"{etf}({etf_chg:+.2f}%)" if (etf_chg is not None and not pd.isna(etf_chg)) else etf
+
+        if both_cnt >= 1 or (buy_cnt / max(1, total_cnt)) >= 0.6:
+            flow = "🔥 수급 강세"
+        elif buy_cnt > sell_cnt:
+            flow = "🟢 유입 우위"
+        elif sell_cnt > buy_cnt:
+            flow = "🔻 이탈 우위"
+        else:
+            flow = "⚖️ 혼조"
+
+        rows.append({
+            "섹터": sec,
+            "수급흐름": flow,
+            "매수우위": f"{buy_cnt}/{total_cnt}종목",
+            "수급합산": supply_score,
+            "평균점수": avg_score,
+            "5일평균_%": avg_5d,
+            "미국선행": etf_str,
+        })
+
+    rank_df = pd.DataFrame(rows).sort_values(
+        by=["수급합산", "평균점수", "5일평균_%"], ascending=[False, False, False]
+    ).reset_index(drop=True)
+    rank_df.insert(0, "순위", range(1, len(rank_df) + 1))
+    return rank_df.to_dict(orient="records")
+
+
 def run_cloud_scan() -> dict:
     now_str = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST")
 
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    with ThreadPoolExecutor(max_workers=10) as ex:
         us_rows = list(ex.map(fetch_yahoo_quote, US_WATCHLIST))
-        news_lists = list(ex.map(fetch_us_news, NEWS_QUERIES))
+        us_news_lists = list(ex.map(fetch_us_news, US_NEWS_QUERIES))
+        kr_policy_lists = list(ex.map(fetch_kr_policy_news, KR_POLICY_QUERIES))
         kr_results = list(ex.map(analyze_kr_item, KR_UNIVERSE))
 
     df_us = pd.DataFrame(us_rows)
     us_chg_map = df_us.set_index("티커")["등락률_%"].to_dict()
+    us_price_map = df_us.set_index("티커")["현재가"].to_dict()
     corr_info = calc_nq_kospi_correlation(20)
 
-    news_rows = [row for sub in news_lists for row in sub]
-    df_news = pd.DataFrame(news_rows)
-    hot_sectors = set(df_news.loc[df_news["긴급도"] == "🔥 HOT", "섹터"].tolist()) if not df_news.empty else set()
+    df_us_news = pd.DataFrame([row for sub in us_news_lists for row in sub])
+    df_kr_policy = pd.DataFrame([row for sub in kr_policy_lists for row in sub])
+    hot_sectors = set(df_us_news.loc[df_us_news["긴급도"] == "🔥 HOT", "섹터"].tolist()) if not df_us_news.empty else set()
+    if "반도체·AI" in hot_sectors:
+        hot_sectors.add("반도체")
 
     kr_rows = []
     charts_map = {}
@@ -445,25 +526,40 @@ def run_cloud_scan() -> dict:
         .reset_index(drop=True)
     )
 
-    nq_chg = us_chg_map.get("NQ=F")
-    krw_chg = us_chg_map.get("KRW=X")
-    nq_val = 0.0 if (nq_chg is None or pd.isna(nq_chg)) else float(nq_chg)
-    krw_val = 0.0 if (krw_chg is None or pd.isna(krw_chg)) else float(krw_chg)
+    sector_ranking = build_sector_ranking(df_kr, us_chg_map)
+
+    nq_val = 0.0 if pd.isna(us_chg_map.get("NQ=F")) else float(us_chg_map.get("NQ=F"))
+    krw_val = 0.0 if pd.isna(us_chg_map.get("KRW=X")) else float(us_chg_map.get("KRW=X"))
+    vix_val = us_price_map.get("^VIX")
+    sox_chg = us_chg_map.get("^SOX")
+
+    vix_tag = ""
+    if vix_val is not None and not pd.isna(vix_val):
+        if vix_val >= 25.0:
+            vix_tag = f" | 🚨 VIX 공포({vix_val:.1f})"
+        elif vix_val >= 20.0:
+            vix_tag = f" | ⚠️ VIX 경계({vix_val:.1f})"
+        else:
+            vix_tag = f" | 😌 VIX 안정({vix_val:.1f})"
+
+    sox_tag = f" · SOX({sox_chg:+.2f}%)" if (sox_chg is not None and not pd.isna(sox_chg)) else ""
 
     if nq_val >= 0.7 and krw_val <= 0.1:
-        idx_sig = f"🟢 [지수/반도체 선취매] NQ=F({nq_val:+.2f}%) + 환율안정({krw_val:+.2f}%) | {corr_info['동조화판정']}"
+        idx_sig = f"🟢 [지수/반도체 선취매] NQ=F({nq_val:+.2f}%){sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
     elif nq_val <= -0.7 and krw_val >= 0.2:
-        idx_sig = f"🔴 [코스피 인버스 경보] NQ=F({nq_val:+.2f}%) + 환율상승({krw_val:+.2f}%) | {corr_info['동조화판정']}"
+        idx_sig = f"🔴 [코스피 인버스 경보] NQ=F({nq_val:+.2f}%){sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
     else:
-        idx_sig = f"🟡 [지수 관망/섹터 선별] NQ=F({nq_val:+.2f}%), 환율({krw_val:+.2f}%) | {corr_info['동조화판정']}"
+        idx_sig = f"🟡 [지수 관망/섹터 선별] NQ=F({nq_val:+.2f}%){sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
 
     return {
-        "version": "V5.3 Cloud",
+        "version": "V5.4 Cloud",
         "updated_at": now_str,
         "index_signal": idx_sig,
         "correlation": corr_info,
+        "sector_ranking": sector_ranking,
         "kr_all": df_kr.to_dict(orient="records"),
         "us_quotes": df_us.to_dict(orient="records"),
-        "us_news": df_news.to_dict(orient="records"),
+        "us_news": df_us_news.to_dict(orient="records"),
+        "kr_policy_news": df_kr_policy.to_dict(orient="records"),
         "charts_30d": charts_map,
     }

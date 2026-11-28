@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-📱 Korea Quant V5.3 Cloud — 24시간 스마트폰 전용 모바일 웹앱
+📱 Korea Quant V5.4 Cloud — 수급·정책·매크로 정보 중심 모바일 웹앱
 """
 import pandas as pd
 import streamlit as st
 from v5_cloud_scanner import run_cloud_scan
 
 st.set_page_config(
-    page_title="Korea Quant V5.3",
+    page_title="Korea Quant V5.4",
     page_icon="📡",
     layout="centered",
     initial_sidebar_state="collapsed",
@@ -16,8 +16,8 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-    .block-container { padding-top: 1.2rem; padding-bottom: 2.5rem; padding-left: 0.9rem; padding-right: 0.9rem; }
-    .signal-box { padding: 12px 14px; border-radius: 10px; font-weight: 600; font-size: 0.95rem; margin-bottom: 10px; }
+    .block-container { padding-top: 1.1rem; padding-bottom: 2.5rem; padding-left: 0.85rem; padding-right: 0.85rem; }
+    .signal-box { padding: 12px 14px; border-radius: 10px; font-weight: 600; font-size: 0.92rem; margin-bottom: 10px; line-height: 1.45; }
     .sig-green { background-color: #e6f4ea; color: #137333; border-left: 5px solid #137333; }
     .sig-red { background-color: #fce8e6; color: #c5221f; border-left: 5px solid #c5221f; }
     .sig-yellow { background-color: #fef7e0; color: #b06000; border-left: 5px solid #f9ab00; }
@@ -25,16 +25,16 @@ st.markdown(
         background-color: #f8f9fa; border: 1px solid #e0e4e8; border-radius: 10px;
         padding: 11px 13px; margin-bottom: 9px;
     }
-    .card-top { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 1.0rem; }
-    .card-sub { font-size: 0.83rem; color: #333; margin-top: 5px; line-height: 1.5; }
+    .card-top { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 0.98rem; }
+    .card-sub { font-size: 0.82rem; color: #333; margin-top: 5px; line-height: 1.5; }
     .card-plan {
         margin-top: 6px; padding: 6px 9px; background-color: #eef3f8;
-        border-radius: 7px; font-size: 0.8rem; color: #1f2937;
+        border-radius: 7px; font-size: 0.79rem; color: #1f2937;
     }
-    .badge-hot { background: #d93025; color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 0.75rem; }
-    .badge-wait { background: #1a73e8; color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 0.75rem; }
-    .badge-warn { background: #f29900; color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 0.75rem; }
-    .badge-gray { background: #5f6368; color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 0.75rem; }
+    .badge-hot { background: #d93025; color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 0.74rem; }
+    .badge-wait { background: #1a73e8; color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 0.74rem; }
+    .badge-warn { background: #f29900; color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 0.74rem; }
+    .badge-gray { background: #5f6368; color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 0.74rem; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -46,7 +46,7 @@ def get_cached_scan() -> dict:
     return run_cloud_scan()
 
 
-st.markdown("### 📡 Korea Quant V5.3 Cloud")
+st.markdown("### 📡 Korea Quant V5.4 Cloud")
 
 col_btn, col_info = st.columns([1.2, 1.8])
 with col_btn:
@@ -54,29 +54,39 @@ with col_btn:
         st.cache_data.clear()
         st.rerun()
 
-with st.spinner("미국 선행지표 + 국내 39종목 수급·패턴 스캔 중..."):
+with st.spinner("미국 매크로(VIX·SOX) + 국내 수급·정부정책·속보 스캔 중..."):
     data = get_cached_scan()
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V5.3 · Wilder RSI · 3일 수급 · 손익비")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V5.4 · 수급랭킹 · VIX/SOX · 정부정책")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
 corr = data.get("correlation", {})
 st.markdown(
     f'<div class="signal-box {sig_cls}">{sig}<br>'
-    f'<span style="font-size:0.83rem;font-weight:500;">🔗 20일 NQ=F vs KOSPI 상관계수: {corr.get("상관계수_20일", "-")}</span></div>',
+    f'<span style="font-size:0.81rem;font-weight:500;">🔗 20일 NQ=F vs KOSPI 상관계수: {corr.get("상관계수_20일", "-")} ({corr.get("동조화판정", "")})</span></div>',
     unsafe_allow_html=True,
 )
 
+df_rank = pd.DataFrame(data.get("sector_ranking", []))
 df_kr = pd.DataFrame(data.get("kr_all", []))
 df_us = pd.DataFrame(data.get("us_quotes", []))
-df_news = pd.DataFrame(data.get("us_news", []))
+df_us_news = pd.DataFrame(data.get("us_news", []))
+df_kr_policy = pd.DataFrame(data.get("kr_policy_news", []))
 charts_map = data.get("charts_30d", {})
 
-tab1, tab2, tab3, tab4 = st.tabs(["🔥 타깃", "📈 차트", "🇺🇸 미장", "📰 속보"])
+# 정보 중심 5단 탭 (차트는 맨 뒤로 배치)
+tab1, tab2, tab3, tab4, tab5 = st.tabs(["🔥 수급·타깃", "🇰🇷 정책·정부", "🇺🇸 미장·VIX", "📰 미국속보", "📈 차트"])
 
+# [탭 1] 8대 섹터 수급 순위표 + 개별 종목 카드
 with tab1:
+    if not df_rank.empty:
+        st.markdown("##### 🏆 8대 섹터 수급·자금 흐름 순위")
+        show_rank = df_rank[["순위", "섹터", "수급흐름", "매수우위", "평균점수", "5일평균_%", "미국선행"]]
+        st.dataframe(show_rank, use_container_width=True, hide_index=True)
+
+    st.divider()
     c1, c2 = st.columns(2)
     with c1:
         sectors = ["전체"] + sorted(df_kr["섹터"].dropna().unique().tolist())
@@ -112,13 +122,13 @@ with tab1:
         d1 = r.get("1일등락_%", 0) or 0
         d5 = r.get("5일등락_%", 0) or 0
         d1_color = "#d93025" if d1 > 0 else ("#1a73e8" if d1 < 0 else "#333")
+        tv = int(r.get("거래대금_억", 0) or 0)
 
         stop_p = int(r["손절가"]) if pd.notna(r.get("손절가")) else 0
         stop_pct = r.get("손절_%", 0) or 0
         tgt_p = int(r["목표가"]) if pd.notna(r.get("목표가")) else 0
         tgt_pct = r.get("목표_%", 0) or 0
         rr = r.get("손익비", 0) or 0
-        inv_txt = r.get("수급상태", "-")
 
         st.markdown(
             f"""
@@ -129,9 +139,9 @@ with tab1:
                 </div>
                 <div class="card-sub">
                     <b>{price:,}원</b> (<span style="color:{d1_color};font-weight:700;">{d1:+.2f}%</span> · 5일 {d5:+.1f}%) |
-                    <b>패턴 {r.get('패턴점수')}점</b><br>
-                    20일선위: <b>{r.get('20일선위')}</b> · 상단거리: {r.get('밴드상단거리_%')}% · 스퀴즈: {r.get('스퀴즈백분위_%')}% · RSI: <b>{r.get('RSI_14')}</b> · 거래량: {r.get('거래량배수')}배<br>
-                    수급(3일): <b>{inv_txt}</b> | 미선행: <b>{r.get('미국선행ETF')}</b> {r.get('미국불씨')}
+                    <b>패턴 {r.get('패턴점수')}점</b> · 거래대금 {tv:,}억<br>
+                    20일선: <b>{r.get('20일선위')}</b> · 상단거리: {r.get('밴드상단거리_%')}% · 스퀴즈: {r.get('스퀴즈백분위_%')}% · RSI: <b>{r.get('RSI_14')}</b> · 거래량: {r.get('거래량배수')}배<br>
+                    수급(3일): <b>{r.get('수급상태', '-')}</b> | 미선행: <b>{r.get('미국선행ETF')}</b> {r.get('미국불씨')}
                 </div>
                 <div class="card-plan">
                     🛡️ 손절 <b>{stop_p:,}원</b> ({stop_pct:+.1f}%) &nbsp;|&nbsp;
@@ -143,7 +153,76 @@ with tab1:
             unsafe_allow_html=True,
         )
 
+# [탭 2] 국내 정부 정책·실행 뉴스
 with tab2:
+    st.markdown("##### 🏛️ 국내 정부 부처·정책 실행 속보 (최근 3일)")
+    if not df_kr_policy.empty:
+        pc1, pc2 = st.columns([1.4, 1.0])
+        with pc1:
+            themes = ["전체"] + df_kr_policy["테마"].dropna().unique().tolist()
+            sel_theme = st.selectbox("정책 분야", themes)
+        with pc2:
+            only_core = st.toggle("🏛️ 핵심정책만", value=False)
+
+        pview = df_kr_policy.copy()
+        if sel_theme != "전체":
+            pview = pview[pview["테마"] == sel_theme]
+        if only_core:
+            pview = pview[pview["중요도"] == "🏛️ 핵심정책"]
+
+        for _, r in pview.iterrows():
+            st.markdown(f"**[{r['테마']} · {r['중요도']}]** [{r['제목']}]({r['링크']})")
+            st.caption(f"핵심어: {r['키워드']} | {r['발행시각']}")
+            st.divider()
+    else:
+        st.info("수집된 국내 정책 뉴스가 없습니다. [지금 다시 스캔]을 눌러주세요.")
+
+# [탭 3] 미국 매크로 (VIX · SOX 포함) & 8대 섹터 ETF
+with tab3:
+    if not df_us.empty:
+        st.markdown("##### 🌍 미국 핵심 매크로 · 공포지수(VIX) · 반도체지수(SOX)")
+        macro = df_us[df_us["섹터"] == "매크로"]
+        cols = st.columns(2)
+        for i, (_, r) in enumerate(macro.iterrows()):
+            val, chg = r["현재가"], r["등락률_%"]
+            delta_color = "inverse" if r["티커"] in ("^VIX", "KRW=X", "^TNX") else "normal"
+            cols[i % 2].metric(
+                label=f"{r['명칭']} ({r['티커']})",
+                value=f"{val:,.2f}" if pd.notna(val) else "-",
+                delta=f"{chg:+.2f}%" if pd.notna(chg) else None,
+                delta_color=delta_color,
+            )
+        st.caption("※ VIX 20 미만 안정 / 20~25 경계 / 25 이상 공포 (VIX·환율·금리는 하락 시 초록색 표시)")
+        st.divider()
+        st.markdown("##### 📊 8대 섹터 선행 ETF & 대장주 (전일 대비 1일 등락)")
+        etf_df = df_us[df_us["섹터"] != "매크로"][["섹터", "티커", "명칭", "현재가", "등락률_%"]]
+        st.dataframe(etf_df, use_container_width=True, hide_index=True)
+
+# [탭 4] 미국 원천뉴스 속보 (8대 분야 확장)
+with tab4:
+    st.markdown("##### 🇺🇸 미국 원천뉴스 속보 (8대 분야)")
+    if not df_us_news.empty:
+        nc1, nc2 = st.columns([1.4, 1.0])
+        with nc1:
+            n_secs = ["전체"] + df_us_news["섹터"].dropna().unique().tolist()
+            sel_nsec = st.selectbox("미국 뉴스 분야", n_secs)
+        with nc2:
+            only_hot = st.toggle("🔥 HOT만 보기", value=False)
+
+        nview = df_us_news.copy()
+        if sel_nsec != "전체":
+            nview = nview[nview["섹터"] == sel_nsec]
+        if only_hot:
+            nview = nview[nview["긴급도"] == "🔥 HOT"]
+
+        for _, r in nview.iterrows():
+            tag = "🔥 HOT" if r["긴급도"] == "🔥 HOT" else "일반"
+            st.markdown(f"**[{r['섹터']} · {tag}]** [{r['헤드라인']}]({r['링크']})")
+            st.caption(f"키워드: {r['키워드']} | {r['발행시각']}")
+            st.divider()
+
+# [탭 5] 30일 볼린저밴드 미니 차트
+with tab5:
     if not df_kr.empty:
         stock_labels = [f"[{r['섹터']}] {r['종목명']} ({r['종목코드']}) - {r['패턴점수']}점" for _, r in df_kr.iterrows()]
         sel_idx = st.selectbox("종목 선택 (우선순위순)", range(len(stock_labels)), format_func=lambda i: stock_labels[i])
@@ -166,31 +245,5 @@ with tab2:
             cdf["date"] = pd.to_datetime(cdf["date"])
             cdf = cdf.set_index("date")[["close", "ma20", "bb_up", "bb_lo"]]
             cdf.columns = ["종가", "20일선", "밴드상단", "밴드하단"]
-            st.line_chart(cdf, use_container_width=True, height=320)
+            st.line_chart(cdf, use_container_width=True, height=300)
             st.caption(f"상태: {row['최종우선순위']} | 스퀴즈: {row['스퀴즈백분위_%']}% | 미선행: {row['미국선행ETF']} {row['미국불씨']}")
-
-with tab3:
-    if not df_us.empty:
-        macro = df_us[df_us["섹터"] == "매크로"]
-        cols = st.columns(2)
-        for i, (_, r) in enumerate(macro.iterrows()):
-            val, chg = r["현재가"], r["등락률_%"]
-            cols[i % 2].metric(
-                label=f"{r['명칭']} ({r['티커']})",
-                value=f"{val:,.2f}" if pd.notna(val) else "-",
-                delta=f"{chg:+.2f}%" if pd.notna(chg) else None,
-            )
-        st.divider()
-        st.markdown("**8대 섹터 선행 ETF & 대장주**")
-        etf_df = df_us[df_us["섹터"] != "매크로"][["섹터", "티커", "명칭", "현재가", "등락률_%"]]
-        st.dataframe(etf_df, use_container_width=True, hide_index=True)
-
-with tab4:
-    if not df_news.empty:
-        only_hot = st.toggle("🔥 HOT 핵심 속보만 보기", value=False)
-        nview = df_news[df_news["긴급도"] == "🔥 HOT"] if only_hot else df_news
-        for _, r in nview.iterrows():
-            tag = "🔥 HOT" if r["긴급도"] == "🔥 HOT" else "일반"
-            st.markdown(f"**[{r['섹터']} · {tag}]** [{r['영문헤드라인']}]({r['링크']})")
-            st.caption(f"키워드: {r['키워드']} | {r['발행시각']}")
-            st.divider()
