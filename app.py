@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-📱 Korea Quant V5.1 Cloud — 24시간 스마트폰 전용 모바일 웹앱
+📱 Korea Quant V5.3 Cloud — 24시간 스마트폰 전용 모바일 웹앱
 """
 import pandas as pd
 import streamlit as st
 from v5_cloud_scanner import run_cloud_scan
 
 st.set_page_config(
-    page_title="Korea Quant V5.1",
+    page_title="Korea Quant V5.3",
     page_icon="📡",
     layout="centered",
     initial_sidebar_state="collapsed",
@@ -26,11 +26,15 @@ st.markdown(
         padding: 11px 13px; margin-bottom: 9px;
     }
     .card-top { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 1.0rem; }
-    .card-sub { font-size: 0.84rem; color: #444; margin-top: 4px; line-height: 1.45; }
-    .badge-hot { background: #d93025; color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 0.76rem; }
-    .badge-wait { background: #1a73e8; color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 0.76rem; }
-    .badge-warn { background: #f29900; color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 0.76rem; }
-    .badge-gray { background: #5f6368; color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 0.76rem; }
+    .card-sub { font-size: 0.83rem; color: #333; margin-top: 5px; line-height: 1.5; }
+    .card-plan {
+        margin-top: 6px; padding: 6px 9px; background-color: #eef3f8;
+        border-radius: 7px; font-size: 0.8rem; color: #1f2937;
+    }
+    .badge-hot { background: #d93025; color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 0.75rem; }
+    .badge-wait { background: #1a73e8; color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 0.75rem; }
+    .badge-warn { background: #f29900; color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 0.75rem; }
+    .badge-gray { background: #5f6368; color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 0.75rem; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -42,7 +46,7 @@ def get_cached_scan() -> dict:
     return run_cloud_scan()
 
 
-st.markdown("### 📡 Korea Quant V5.1 Cloud")
+st.markdown("### 📡 Korea Quant V5.3 Cloud")
 
 col_btn, col_info = st.columns([1.2, 1.8])
 with col_btn:
@@ -50,11 +54,11 @@ with col_btn:
         st.cache_data.clear()
         st.rerun()
 
-with st.spinner("미국 선행지표 + 국내 8대 섹터 39종목 실시간 스캔 중..."):
+with st.spinner("미국 선행지표 + 국내 39종목 수급·패턴 스캔 중..."):
     data = get_cached_scan()
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ 24시간 클라우드 · 8대 섹터 39종목")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V5.3 · Wilder RSI · 3일 수급 · 손익비")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
@@ -78,7 +82,7 @@ with tab1:
         sectors = ["전체"] + sorted(df_kr["섹터"].dropna().unique().tolist())
         sel_sec = st.selectbox("섹터 필터", sectors)
     with c2:
-        status_opts = ["전체 (점수순)", "👑 최우선 & 🔥 발사대기", "📌 눌림목 감시(과열)", "👀 관심 관찰"]
+        status_opts = ["전체 (우선순위순)", "👑 최우선 & 🔥 발사대기", "📌 눌림목 감시(과열)", "👀 관심 관찰"]
         sel_stat = st.selectbox("상태 필터", status_opts)
 
     view = df_kr.copy()
@@ -109,6 +113,13 @@ with tab1:
         d5 = r.get("5일등락_%", 0) or 0
         d1_color = "#d93025" if d1 > 0 else ("#1a73e8" if d1 < 0 else "#333")
 
+        stop_p = int(r["손절가"]) if pd.notna(r.get("손절가")) else 0
+        stop_pct = r.get("손절_%", 0) or 0
+        tgt_p = int(r["목표가"]) if pd.notna(r.get("목표가")) else 0
+        tgt_pct = r.get("목표_%", 0) or 0
+        rr = r.get("손익비", 0) or 0
+        inv_txt = r.get("수급상태", "-")
+
         st.markdown(
             f"""
             <div class="stock-card">
@@ -119,8 +130,13 @@ with tab1:
                 <div class="card-sub">
                     <b>{price:,}원</b> (<span style="color:{d1_color};font-weight:700;">{d1:+.2f}%</span> · 5일 {d5:+.1f}%) |
                     <b>패턴 {r.get('패턴점수')}점</b><br>
-                    20일선위: <b>{r.get('20일선위')}</b> · 상단거리: {r.get('밴드상단거리_%')}% · 스퀴즈: {r.get('스퀴즈백분위_%')}% · RSI: {r.get('RSI_14')} · 거래량: {r.get('거래량배수')}배<br>
-                    미국선행: <b>{r.get('미국선행ETF')}</b> {r.get('미국불씨')}
+                    20일선위: <b>{r.get('20일선위')}</b> · 상단거리: {r.get('밴드상단거리_%')}% · 스퀴즈: {r.get('스퀴즈백분위_%')}% · RSI: <b>{r.get('RSI_14')}</b> · 거래량: {r.get('거래량배수')}배<br>
+                    수급(3일): <b>{inv_txt}</b> | 미선행: <b>{r.get('미국선행ETF')}</b> {r.get('미국불씨')}
+                </div>
+                <div class="card-plan">
+                    🛡️ 손절 <b>{stop_p:,}원</b> ({stop_pct:+.1f}%) &nbsp;|&nbsp;
+                    🎯 1차목표 <b>{tgt_p:,}원</b> ({tgt_pct:+.1f}%) &nbsp;|&nbsp;
+                    ⚖️ 손익비 <b>1 : {rr}</b>
                 </div>
             </div>
             """,
@@ -130,14 +146,19 @@ with tab1:
 with tab2:
     if not df_kr.empty:
         stock_labels = [f"[{r['섹터']}] {r['종목명']} ({r['종목코드']}) - {r['패턴점수']}점" for _, r in df_kr.iterrows()]
-        sel_idx = st.selectbox("종목 선택 (점수 높은 순)", range(len(stock_labels)), format_func=lambda i: stock_labels[i])
+        sel_idx = st.selectbox("종목 선택 (우선순위순)", range(len(stock_labels)), format_func=lambda i: stock_labels[i])
         row = df_kr.iloc[sel_idx]
         code = str(row["종목코드"])
 
         m1, m2, m3 = st.columns(3)
         m1.metric("현재가", f"{int(row['현재가']):,}원", f"{row['1일등락_%']:+.2f}%")
         m2.metric("패턴 점수", f"{row['패턴점수']}점", f"RSI {row['RSI_14']}")
-        m3.metric("밴드상단 거리", f"{row['밴드상단거리_%']}%", f"거래량 {row['거래량배수']}배")
+        m3.metric("손익비", f"1 : {row.get('손익비', '-')}", f"목표 {row.get('목표_%', 0):+.1f}%")
+
+        st.info(
+            f"**{row.get('수급상태', '-')}** | 🛡️ 손절: **{int(row.get('손절가', 0)):,}원 ({row.get('손절_%', 0):+.1f}%)** | "
+            f"🎯 1차목표: **{int(row.get('목표가', 0)):,}원 ({row.get('목표_%', 0):+.1f}%)**"
+        )
 
         chart_data = charts_map.get(code, [])
         if chart_data:
@@ -146,7 +167,7 @@ with tab2:
             cdf = cdf.set_index("date")[["close", "ma20", "bb_up", "bb_lo"]]
             cdf.columns = ["종가", "20일선", "밴드상단", "밴드하단"]
             st.line_chart(cdf, use_container_width=True, height=320)
-            st.caption(f"상태: {row['최종우선순위']} | 스퀴즈: {row['스퀴즈백분위_%']}% | 미국 선행: {row['미국선행ETF']} {row['미국불씨']}")
+            st.caption(f"상태: {row['최종우선순위']} | 스퀴즈: {row['스퀴즈백분위_%']}% | 미선행: {row['미국선행ETF']} {row['미국불씨']}")
 
 with tab3:
     if not df_us.empty:

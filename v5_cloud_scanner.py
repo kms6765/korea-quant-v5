@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V5.2 Cloud Engine
-- 국내 일봉: 네이버 금융 공식 차트 API 직결 (KRX 종가 100% 일치, 실패 시 야후 백업)
-- 정렬: 최우선 타깃 -> 발사 대기 -> 눌림목 감시 -> 관심 관찰 -> 관망 순
-- 과열 브레이크: 단기 과열 종목 패턴점수 -20점 감점
+Korea Quant V5.3 Cloud Engine
+- 국내 일봉: 네이버 금융 공식 수정주가 직결 (실패 시 야후 백업)
+- RSI(14): 증권사 MTS 표준 Wilder's RMA 공식 적용
+- 수급 필터: 네이버 금융 최근 3거래일 외국인·기관 순매수 가산점 반영
+- 실전 기준선: 자동 손절가(20일선 이탈), 1차 목표가(60일 고점), 손익비 계산
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -21,7 +22,8 @@ HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
-    )
+    ),
+    "Referer": "https://m.stock.naver.com/",
 }
 
 US_WATCHLIST = [
@@ -125,6 +127,16 @@ PRIORITY_RANK = {
 }
 
 
+def _parse_int(val) -> int:
+    if val is None:
+        return 0
+    s = str(val).replace(",", "").replace("+", "").strip()
+    try:
+        return int(float(s))
+    except Exception:
+        return 0
+
+
 def fetch_yahoo_quote(item: tuple) -> dict:
     sec, sym, nm = item
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range=5d"
@@ -139,8 +151,8 @@ def fetch_yahoo_quote(item: tuple) -> dict:
         return {"섹터": sec, "티커": sym, "명칭": nm, "현재가": None, "등락률_%": None, "상태": f"ERR({type(e).__name__})"}
 
 
-def fetch_naver_ohlcv(ticker: str, count: int = 150) -> pd.DataFrame | None:
-    """네이버 금융 공식 수정주가 일봉 조회 (KRX 공식 종가 일치)"""
+def fetch_naver_ohlcv(ticker: str, count: int = 160) -> pd.DataFrame | None:
+    """네이버 금융 공식 수정주가 일봉 (고가·저가·종가·거래량)"""
     url = f"https://fchart.stock.naver.com/sise.nhn?symbol={ticker}&timeframe=day&count={count}&requestType=0"
     try:
         resp = requests.get(url, headers=HEADERS, timeout=10)
@@ -151,13 +163,15 @@ def fetch_naver_ohlcv(ticker: str, count: int = 150) -> pd.DataFrame | None:
         for raw in items:
             parts = raw.split("|")
             if len(parts) >= 6:
+                high_v = float(parts[2])
+                low_v = float(parts[3])
                 close_v = float(parts[4])
                 vol_v = float(parts[5])
                 if close_v > 0:
-                    rows.append((parts[0], close_v, vol_v))
+                    rows.append((parts[0], high_v, low_v, close_v, vol_v))
         if len(rows) < 60:
             return None
-        df = pd.DataFrame(rows, columns=["날짜", "종가", "거래량"])
+        df = pd.DataFrame(rows, columns=["날짜", "고가", "저가", "종가", "거래량"])
         df["날짜"] = pd.to_datetime(df["날짜"], format="%Y%m%d")
         df = df.set_index("날짜").sort_index()
         df = df[~df.index.duplicated(keep="last")]
@@ -167,7 +181,6 @@ def fetch_naver_ohlcv(ticker: str, count: int = 150) -> pd.DataFrame | None:
 
 
 def fetch_yahoo_ohlcv_backup(ticker: str, suffix: str) -> pd.DataFrame | None:
-    """네이버 조회 실패 시 자동 백업용 야후 파이낸스 일봉"""
     alt = ".KQ" if suffix == ".KS" else ".KS"
     for sfx in (suffix, alt):
         sym = f"{ticker}{sfx}"
@@ -176,7 +189,10 @@ def fetch_yahoo_ohlcv_backup(ticker: str, suffix: str) -> pd.DataFrame | None:
             res = requests.get(url, headers=HEADERS, timeout=10).json()["chart"]["result"][0]
             ts = pd.to_datetime(res["timestamp"], unit="s", utc=True).tz_convert(KST).tz_localize(None)
             q = res["indicators"]["quote"][0]
-            df = pd.DataFrame({"종가": q["close"], "거래량": q["volume"]}, index=ts).dropna()
+            df = pd.DataFrame(
+                {"고가": q["high"], "저가": q["low"], "종가": q["close"], "거래량": q["volume"]},
+                index=ts,
+            ).dropna()
             df.index = df.index.normalize()
             df = df[~df.index.duplicated(keep="last")]
             if len(df) >= 60:
@@ -184,6 +200,36 @@ def fetch_yahoo_ohlcv_backup(ticker: str, suffix: str) -> pd.DataFrame | None:
         except Exception:
             continue
     return None
+
+
+def fetch_naver_investor_3d(ticker: str) -> dict:
+    """네이버 모바일 API에서 최근 3거래일 외국인·기관 순매수 합계 조회"""
+    url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?pageSize=3"
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=8)
+        resp.raise_for_status()
+        data = resp.json()
+        rows = data if isinstance(data, list) else data.get("datas", [])
+        if not rows:
+            return {"수급상태": "조회없음", "수급가점": 0, "외인3일": 0, "기관3일": 0}
+
+        f_sum = sum(_parse_int(r.get("foreignerPureBuyQuant")) for r in rows[:3])
+        o_sum = sum(_parse_int(r.get("organPureBuyQuant")) for r in rows[:3])
+
+        if f_sum > 0 and o_sum > 0:
+            label, bonus = "🤝 외인·기관 동반매수", 10
+        elif f_sum > 0:
+            label, bonus = "🌍 외국인 매수우위", 5
+        elif o_sum > 0:
+            label, bonus = "🏛️ 기관 매수우위", 5
+        elif f_sum < 0 and o_sum < 0:
+            label, bonus = "🔻 외인·기관 동반매도", -5
+        else:
+            label, bonus = "⚖️ 수급 중립", 0
+
+        return {"수급상태": label, "수급가점": bonus, "외인3일": f_sum, "기관3일": o_sum}
+    except Exception:
+        return {"수급상태": "수급조회대기", "수급가점": 0, "외인3일": 0, "기관3일": 0}
 
 
 def calc_nq_kospi_correlation(days: int = 20) -> dict:
@@ -234,15 +280,19 @@ def fetch_us_news(item: tuple) -> list[dict]:
 
 def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
     sector, ticker, suffix, name = item
-    df = fetch_naver_ohlcv(ticker, count=150)
+    df = fetch_naver_ohlcv(ticker, count=160)
     if df is None:
         df = fetch_yahoo_ohlcv_backup(ticker, suffix)
     if df is None or len(df) < 60:
         return {"섹터": sector, "종목코드": ticker, "종목명": name, "패턴점수": 0, "상태분류": "데이터부족"}, []
 
+    inv = fetch_naver_investor_3d(ticker)
+
     close = df["종가"].astype(float)
+    high = df["고가"].astype(float)
     vol = df["거래량"].astype(float)
 
+    # 1) 볼린저밴드 (20, 2)
     ma20 = close.rolling(20).mean()
     std20 = close.rolling(20).std()
     bb_up = ma20 + 2 * std20
@@ -250,18 +300,21 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
     bb_width = (bb_up - bb_lo) / ma20
     width_pct = float((bb_width.tail(60) <= bb_width.iloc[-1]).mean() * 100.0)
 
+    # 2) MACD (12, 26, 9)
     ema12 = close.ewm(span=12, adjust=False).mean()
     ema26 = close.ewm(span=26, adjust=False).mean()
     macd = ema12 - ema26
     signal = macd.ewm(span=9, adjust=False).mean()
     macd_hist = macd - signal
 
+    # 3) RSI (14) — 증권사 MTS 표준 Wilder's RMA 공식
     delta = close.diff()
-    gain = delta.clip(lower=0).rolling(14).mean()
-    loss = (-delta.clip(upper=0)).rolling(14).mean()
+    gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
     rs = gain / loss.replace(0, np.nan)
     rsi14 = float((100 - (100 / (1 + rs))).iloc[-1])
 
+    # 4) 거래량 매집
     vol_ratio = float(vol.tail(3).mean() / max(1.0, vol.tail(23).head(20).mean()))
 
     c_now = float(close.iloc[-1])
@@ -271,6 +324,18 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
     ret_5d = float((close.iloc[-1] / close.iloc[-6] - 1.0) * 100.0)
     dist_to_up_pct = float((up_now - c_now) / c_now * 100.0)
 
+    # 5) 자동 손절가 · 1차 목표가 · 손익비 계산
+    stop_raw = (m20_now * 0.99) if (c_now > m20_now * 1.015) else (c_now * 0.95)
+    stop_loss = int(round(stop_raw, -1))
+    high_60 = float(high.tail(60).max())
+    target_raw = high_60 if (high_60 > c_now * 1.05) else (c_now * 1.12)
+    target_price = int(round(target_raw, -1))
+
+    stop_pct = round((stop_loss / c_now - 1.0) * 100.0, 1)
+    target_pct = round((target_price / c_now - 1.0) * 100.0, 1)
+    rr_ratio = round(target_pct / abs(stop_pct), 2) if stop_pct < 0 else 0.0
+
+    # 6) 패턴 점수 (기술적 100점 + 수급 가감)
     score = 0
     above_ma20 = c_now >= m20_now
     if above_ma20:
@@ -292,7 +357,9 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
     elif vol_ratio >= 1.15:
         score += 10
 
-    # 과열 브레이크 + 감점(-20점)
+    score = max(0, min(100, score + inv["수급가점"]))
+
+    # 7) 과열 브레이크 (-20점 감점)
     if rsi14 >= 70.0 or ret_5d >= 25.0 or dist_to_up_pct < -4.0:
         status = "📌 눌림목 감시(단기과열)"
         score = max(0, score - 20)
@@ -323,6 +390,13 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
         "스퀴즈백분위_%": round(width_pct, 1),
         "RSI_14": round(rsi14, 1) if not math.isnan(rsi14) else 50.0,
         "거래량배수": round(vol_ratio, 2),
+        "수급상태": inv["수급상태"],
+        "수급가점": inv["수급가점"],
+        "손절가": stop_loss,
+        "손절_%": stop_pct,
+        "목표가": target_price,
+        "목표_%": target_pct,
+        "손익비": rr_ratio,
         "패턴점수": int(score),
         "상태분류": status,
     }
@@ -364,7 +438,6 @@ def run_cloud_scan() -> dict:
         res["_rank"] = PRIORITY_RANK.get(res["최종우선순위"], 9)
         kr_rows.append(res)
 
-    # 우선순위(최우선 타깃 -> 발사 대기 -> 눌림목 -> 관심 -> 관망) 우선 정렬 후 점수순
     df_kr = (
         pd.DataFrame(kr_rows)
         .sort_values(by=["_rank", "패턴점수", "거래량배수"], ascending=[True, False, False])
@@ -385,7 +458,7 @@ def run_cloud_scan() -> dict:
         idx_sig = f"🟡 [지수 관망/섹터 선별] NQ=F({nq_val:+.2f}%), 환율({krw_val:+.2f}%) | {corr_info['동조화판정']}"
 
     return {
-        "version": "V5.2 Cloud (Naver)",
+        "version": "V5.3 Cloud",
         "updated_at": now_str,
         "index_signal": idx_sig,
         "correlation": corr_info,
