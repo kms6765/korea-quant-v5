@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-📱 Korea Quant V5.4 Cloud — 수급·정책·매크로 정보 중심 모바일 웹앱
+📱 Korea Quant V5.5 Cloud — 9대 섹터(통신 추가) · 야간선물 · 수급·정책 중심 모바일 웹앱
 """
 import pandas as pd
 import streamlit as st
 from v5_cloud_scanner import run_cloud_scan
 
 st.set_page_config(
-    page_title="Korea Quant V5.4",
+    page_title="Korea Quant V5.5",
     page_icon="📡",
     layout="centered",
     initial_sidebar_state="collapsed",
@@ -17,7 +17,7 @@ st.markdown(
     """
     <style>
     .block-container { padding-top: 1.1rem; padding-bottom: 2.5rem; padding-left: 0.85rem; padding-right: 0.85rem; }
-    .signal-box { padding: 12px 14px; border-radius: 10px; font-weight: 600; font-size: 0.92rem; margin-bottom: 10px; line-height: 1.45; }
+    .signal-box { padding: 12px 14px; border-radius: 10px; font-weight: 600; font-size: 0.91rem; margin-bottom: 10px; line-height: 1.45; }
     .sig-green { background-color: #e6f4ea; color: #137333; border-left: 5px solid #137333; }
     .sig-red { background-color: #fce8e6; color: #c5221f; border-left: 5px solid #c5221f; }
     .sig-yellow { background-color: #fef7e0; color: #b06000; border-left: 5px solid #f9ab00; }
@@ -46,7 +46,7 @@ def get_cached_scan() -> dict:
     return run_cloud_scan()
 
 
-st.markdown("### 📡 Korea Quant V5.4 Cloud")
+st.markdown("### 📡 Korea Quant V5.5 Cloud")
 
 col_btn, col_info = st.columns([1.2, 1.8])
 with col_btn:
@@ -54,11 +54,11 @@ with col_btn:
         st.cache_data.clear()
         st.rerun()
 
-with st.spinner("미국 매크로(VIX·SOX) + 국내 수급·정부정책·속보 스캔 중..."):
+with st.spinner("야간선물·VIX·SOX + 9대 섹터(43종목) 수급·정부정책 스캔 중..."):
     data = get_cached_scan()
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V5.4 · 수급랭킹 · VIX/SOX · 정부정책")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V5.5 · 9대 섹터 43종목 · 야간선물/EWY")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
@@ -76,13 +76,12 @@ df_us_news = pd.DataFrame(data.get("us_news", []))
 df_kr_policy = pd.DataFrame(data.get("kr_policy_news", []))
 charts_map = data.get("charts_30d", {})
 
-# 정보 중심 5단 탭 (차트는 맨 뒤로 배치)
-tab1, tab2, tab3, tab4, tab5 = st.tabs(["🔥 수급·타깃", "🇰🇷 정책·정부", "🇺🇸 미장·VIX", "📰 미국속보", "📈 차트"])
+tab1, tab2, tab3, tab4, tab5 = st.tabs(["🔥 수급·타깃", "🇰🇷 정책·정부", "🌙 야간·미장", "📰 미국속보", "📈 차트"])
 
-# [탭 1] 8대 섹터 수급 순위표 + 개별 종목 카드
+# [탭 1] 9대 섹터 수급 순위표 + 개별 종목 카드
 with tab1:
     if not df_rank.empty:
-        st.markdown("##### 🏆 8대 섹터 수급·자금 흐름 순위")
+        st.markdown("##### 🏆 9대 섹터 수급·자금 흐름 순위")
         show_rank = df_rank[["순위", "섹터", "수급흐름", "매수우위", "평균점수", "5일평균_%", "미국선행"]]
         st.dataframe(show_rank, use_container_width=True, hide_index=True)
 
@@ -177,10 +176,10 @@ with tab2:
     else:
         st.info("수집된 국내 정책 뉴스가 없습니다. [지금 다시 스캔]을 눌러주세요.")
 
-# [탭 3] 미국 매크로 (VIX · SOX 포함) & 8대 섹터 ETF
+# [탭 3] 야간선물 · EWY · 미국 매크로(VIX/SOX) & 9대 섹터 ETF
 with tab3:
     if not df_us.empty:
-        st.markdown("##### 🌍 미국 핵심 매크로 · 공포지수(VIX) · 반도체지수(SOX)")
+        st.markdown("##### 🌙 야간선물 · EWY · 공포지수(VIX) · 반도체(SOX)")
         macro = df_us[df_us["섹터"] == "매크로"]
         cols = st.columns(2)
         for i, (_, r) in enumerate(macro.iterrows()):
@@ -192,15 +191,15 @@ with tab3:
                 delta=f"{chg:+.2f}%" if pd.notna(chg) else None,
                 delta_color=delta_color,
             )
-        st.caption("※ VIX 20 미만 안정 / 20~25 경계 / 25 이상 공포 (VIX·환율·금리는 하락 시 초록색 표시)")
+        st.caption("※ VIX 20 미만 안정 / 20~25 경계 / 25 이상 공포 · EWY는 미장 한국 야간선물 대용 지표")
         st.divider()
-        st.markdown("##### 📊 8대 섹터 선행 ETF & 대장주 (전일 대비 1일 등락)")
+        st.markdown("##### 📊 9대 섹터 선행 ETF & 대장주 (전일 대비 1일 등락)")
         etf_df = df_us[df_us["섹터"] != "매크로"][["섹터", "티커", "명칭", "현재가", "등락률_%"]]
         st.dataframe(etf_df, use_container_width=True, hide_index=True)
 
-# [탭 4] 미국 원천뉴스 속보 (8대 분야 확장)
+# [탭 4] 미국 원천뉴스 속보 (9대 분야)
 with tab4:
-    st.markdown("##### 🇺🇸 미국 원천뉴스 속보 (8대 분야)")
+    st.markdown("##### 🇺🇸 미국 원천뉴스 속보 (9대 분야)")
     if not df_us_news.empty:
         nc1, nc2 = st.columns([1.4, 1.0])
         with nc1:

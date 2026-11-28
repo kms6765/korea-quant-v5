@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V5.4 Cloud Engine (정보·수급·정책 강화판)
-- 8대 섹터 수급·돈의 흐름 랭킹 집계
-- 미국 매크로: 공포지수(^VIX), 필라델피아 반도체(^SOX) 추가 + 1일 등락률 정확화
-- 국내 정부 정책·실행 속보 (산업부/과기부/금융위/기재부/방사청/한은 등) 5대 테마 수집
-- 미국 원천뉴스 8대 분야 확장 (반도체·AI, 매크로·연준·관세 추가)
+Korea Quant V5.5 Cloud Engine
+- 9대 섹터 43종목 (통신 섹터 추가: SK텔레콤, KT, LG유플러스, 케이엠더블유)
+- 야간선물 반영: 네이버 코스피200 야간선물 + 미국 MSCI 한국 ETF(EWY) 이중 반영
+- 미국 매크로: NQ=F, ES=F, EWY, ^VIX, ^SOX, KRW=X, ^TNX (1일 등락률 정확화)
+- 국내 정부 정책 6대 테마 & 미국 원천뉴스 9대 분야
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -27,6 +27,7 @@ HEADERS = {
 }
 
 US_WATCHLIST = [
+    ("매크로", "EWY", "MSCI 한국 ETF (야간대용)"),
     ("매크로", "NQ=F", "나스닥100 선물"),
     ("매크로", "ES=F", "S&P500 선물"),
     ("매크로", "^VIX", "공포지수 (VIX)"),
@@ -49,9 +50,12 @@ US_WATCHLIST = [
     ("방산·조선", "ITA", "미국 항공우주·방산 ETF"),
     ("방산·조선", "LMT", "록히드마틴"),
     ("금융·보험", "XLF", "미국 금융 섹터 ETF"),
+    ("통신", "IYZ", "미국 통신 섹터 ETF"),
+    ("통신", "TMUS", "T-모바일 (미국 통신)"),
 ]
 
 KR_UNIVERSE = [
+    # 로봇 (7)
     ("로봇", "277810", ".KQ", "레인보우로보틱스"),
     ("로봇", "454910", ".KS", "두산로보틱스"),
     ("로봇", "108490", ".KQ", "로보티즈"),
@@ -59,41 +63,52 @@ KR_UNIVERSE = [
     ("로봇", "058610", ".KQ", "에스피지"),
     ("로봇", "348340", ".KQ", "뉴로메카"),
     ("로봇", "389500", ".KQ", "에스비비테크"),
+    # 보안 (5)
     ("보안", "053800", ".KQ", "안랩"),
     ("보안", "411080", ".KQ", "샌즈랩"),
     ("보안", "434480", ".KQ", "모니터랩"),
     ("보안", "263860", ".KQ", "지니언스"),
     ("보안", "042510", ".KQ", "라온시큐어"),
+    # 자동차 (5)
     ("자동차", "005380", ".KS", "현대차"),
     ("자동차", "000270", ".KS", "기아"),
     ("자동차", "012330", ".KS", "현대모비스"),
     ("자동차", "005850", ".KS", "에스엘"),
     ("자동차", "204320", ".KS", "HL만도"),
+    # 바이오 (5)
     ("바이오", "207940", ".KS", "삼성바이오로직스"),
     ("바이오", "068270", ".KS", "셀트리온"),
     ("바이오", "196170", ".KQ", "알테오젠"),
     ("바이오", "000250", ".KQ", "삼천당제약"),
     ("바이오", "000100", ".KS", "유한양행"),
+    # 반도체 (5)
     ("반도체", "005930", ".KS", "삼성전자"),
     ("반도체", "000660", ".KS", "SK하이닉스"),
     ("반도체", "042700", ".KS", "한미반도체"),
     ("반도체", "058470", ".KQ", "리노공업"),
     ("반도체", "036930", ".KQ", "주성엔지니어링"),
+    # 전력·원전 (4)
     ("전력·원전", "267260", ".KS", "HD현대일렉트릭"),
     ("전력·원전", "298040", ".KS", "효성중공업"),
     ("전력·원전", "010120", ".KS", "LS ELECTRIC"),
     ("전력·원전", "034020", ".KS", "두산에너빌리티"),
+    # 방산·조선 (4)
     ("방산·조선", "012450", ".KS", "한화에어로스페이스"),
     ("방산·조선", "079550", ".KS", "LIG넥스원"),
     ("방산·조선", "042660", ".KS", "한화오션"),
     ("방산·조선", "329180", ".KS", "HD현대중공업"),
+    # 금융·보험 (4)
     ("금융·보험", "105560", ".KS", "KB금융"),
     ("금융·보험", "055550", ".KS", "신한지주"),
     ("금융·보험", "138040", ".KS", "메리츠금융지주"),
     ("금융·보험", "005830", ".KS", "DB손해보험"),
+    # 통신 (4)
+    ("통신", "017670", ".KS", "SK텔레콤"),
+    ("통신", "030200", ".KS", "KT"),
+    ("통신", "032640", ".KS", "LG유플러스"),
+    ("통신", "032500", ".KQ", "케이엠더블유"),
 ]
 
-# 미국 원천뉴스 8대 분야 확장
 US_NEWS_QUERIES = [
     ("매크로·연준", '"Federal Reserve" OR "Powell" OR "US tariff" OR "CPI" OR "Treasury yield" when:2d'),
     ("반도체·AI", '"NVIDIA" OR "TSMC" OR "AI chips" OR "semiconductor export" OR "Micron" when:2d'),
@@ -103,11 +118,12 @@ US_NEWS_QUERIES = [
     ("바이오", '"FDA approval" OR "Eli Lilly" OR "Phase 3 biotech" when:2d'),
     ("전력·원전", '"data center power" OR "nuclear power" OR "Eaton Corporation" OR "Generac" when:2d'),
     ("방산·조선", '"defense contract" OR "US Navy" OR "Lockheed Martin" OR "shipbuilding" when:2d'),
+    ("통신", '"5G" OR "6G" OR "T-Mobile" OR "Verizon" OR "telecom AI network" when:2d'),
 ]
 
-# 국내 정부 정책·실행 뉴스 5대 테마
 KR_POLICY_QUERIES = [
     ("반도체·AI·로봇", '(산업통상자원부 OR 과기정통부 OR 정부) (반도체 OR AI OR 로봇 OR 첨단전략산업) (지원 OR 보조금 OR 예산 OR 발표) when:3d'),
+    ("통신·6G·인프라", '(과기정통부 OR 방통위 OR 정부) (통신 OR 6G OR 주파수 OR AI데이터센터 OR 통신요금 OR 망사용료) when:3d'),
     ("원전·전력망", '(산업부 OR 한전 OR 정부) (원전 OR SMR OR 전력망 OR 데이터센터) (수주 OR 착공 OR 계획 OR 확정) when:3d'),
     ("방산·조선·수출", '(방사청 OR 국방부 OR 산업부) (방산 OR K-방산 OR 조선 OR MRO OR 수출) (계약 OR 수주 OR 지원) when:3d'),
     ("금융·밸류업·금리", '(금융위원회 OR 기재부 OR 한국은행) (밸류업 OR 기준금리 OR 세제 OR 배당 OR 공매도) when:3d'),
@@ -118,12 +134,12 @@ US_HOT_KW = [
     "nvidia", "tsmc", "export", "tariff", "powell", "fed", "cpi", "yield",
     "boston dynamics", "atlas", "optimus", "humanoid", "contract", "deal",
     "fda", "approval", "hack", "breach", "surge", "jump",
-    "blackout", "grid", "nuclear", "navy", "defense"
+    "blackout", "grid", "nuclear", "navy", "defense", "6g", "spectrum"
 ]
 
 KR_POLICY_HOT_KW = [
     "확정", "발표", "예산", "보조금", "지원", "수주", "계약",
-    "밸류업", "기준금리", "통과", "규제완화", "세액공제", "승인", "착공"
+    "밸류업", "기준금리", "통과", "규제완화", "세액공제", "승인", "착공", "주파수"
 ]
 
 SECTOR_TO_US_ETF = {
@@ -135,6 +151,7 @@ SECTOR_TO_US_ETF = {
     "전력·원전": "GRID",
     "방산·조선": "ITA",
     "금융·보험": "XLF",
+    "통신": "IYZ",
 }
 
 PRIORITY_RANK = {
@@ -156,8 +173,65 @@ def _parse_int(val) -> int:
         return 0
 
 
+def fetch_kospi_night_futures() -> dict:
+    """네이버 금융 코스피200 야간선물 시세 조회 (실패 시 안전 폴백)"""
+    urls = [
+        "https://m.stock.naver.com/api/index/FUT/basic",
+        "https://finance.naver.com/sise/night.naver",
+    ]
+    # 1) 네이버 모바일 선물 API 시도
+    try:
+        r = requests.get(urls[0], headers=HEADERS, timeout=8)
+        if r.ok:
+            data = r.json()
+            price_s = str(data.get("closePrice") or data.get("nowVal") or "").replace(",", "")
+            rate_s = str(data.get("fluctuationsRatio") or data.get("changeRate") or "").replace(",", "").replace("%", "")
+            if price_s:
+                price = float(price_s)
+                rate = float(rate_s) if rate_s else 0.0
+                return {
+                    "섹터": "매크로",
+                    "티커": "KOSPI200F",
+                    "명칭": "코스피200 선물/야간",
+                    "현재가": round(price, 2),
+                    "등락률_%": round(rate, 2),
+                    "상태": "OK",
+                }
+    except Exception:
+        pass
+
+    # 2) 네이버 금융 야간선물 HTML 파싱 시도
+    try:
+        r = requests.get(urls[1], headers=HEADERS, timeout=8)
+        if r.ok:
+            html = r.content.decode("euc-kr", errors="ignore")
+            m_price = re.search(r'id="now_value"[^>]*>([\d,\.]+)<', html)
+            m_rate = re.search(r'([+-]?\d+\.\d+)%', html)
+            if m_price:
+                price = float(m_price.group(1).replace(",", ""))
+                rate = float(m_rate.group(1)) if m_rate else 0.0
+                return {
+                    "섹터": "매크로",
+                    "티커": "KOSPI200F",
+                    "명칭": "코스피200 야간선물",
+                    "현재가": round(price, 2),
+                    "등락률_%": round(rate, 2),
+                    "상태": "OK",
+                }
+    except Exception:
+        pass
+
+    return {
+        "섹터": "매크로",
+        "티커": "KOSPI200F",
+        "명칭": "코스피200 야간선물",
+        "현재가": None,
+        "등락률_%": None,
+        "상태": "EWY대체",
+    }
+
+
 def fetch_yahoo_quote(item: tuple) -> dict:
-    """야후 파이낸스 1일 전일대비 등락률 정확 조회"""
     sec, sym, nm = item
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range=1d"
     try:
@@ -293,7 +367,6 @@ def fetch_us_news(item: tuple) -> list[dict]:
 
 
 def fetch_kr_policy_news(item: tuple) -> list[dict]:
-    """국내 정부 부처·정책 실행 뉴스 수집 (Google News KR RSS)"""
     theme, query = item
     url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=ko&gl=KR&ceid=KR:ko"
     rows = []
@@ -438,7 +511,6 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
 
 
 def build_sector_ranking(df_kr: pd.DataFrame, us_chg_map: dict) -> list[dict]:
-    """8대 섹터 수급·돈의 흐름 순위 집계"""
     if df_kr.empty:
         return []
     rows = []
@@ -484,10 +556,15 @@ def run_cloud_scan() -> dict:
     now_str = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST")
 
     with ThreadPoolExecutor(max_workers=10) as ex:
+        fut_night = ex.submit(fetch_kospi_night_futures)
         us_rows = list(ex.map(fetch_yahoo_quote, US_WATCHLIST))
         us_news_lists = list(ex.map(fetch_us_news, US_NEWS_QUERIES))
         kr_policy_lists = list(ex.map(fetch_kr_policy_news, KR_POLICY_QUERIES))
         kr_results = list(ex.map(analyze_kr_item, KR_UNIVERSE))
+        night_row = fut_night.result()
+
+    if night_row.get("상태") == "OK":
+        us_rows = [night_row] + us_rows
 
     df_us = pd.DataFrame(us_rows)
     us_chg_map = df_us.set_index("티커")["등락률_%"].to_dict()
@@ -530,8 +607,18 @@ def run_cloud_scan() -> dict:
 
     nq_val = 0.0 if pd.isna(us_chg_map.get("NQ=F")) else float(us_chg_map.get("NQ=F"))
     krw_val = 0.0 if pd.isna(us_chg_map.get("KRW=X")) else float(us_chg_map.get("KRW=X"))
+    ewy_chg = us_chg_map.get("EWY")
+    night_chg = night_row.get("등락률_%") if night_row.get("상태") == "OK" else None
     vix_val = us_price_map.get("^VIX")
     sox_chg = us_chg_map.get("^SOX")
+
+    # 야간선물 우선, 없으면 EWY로 한국 야간 방향성 판단
+    kr_night_val = night_chg if night_chg is not None else (float(ewy_chg) if (ewy_chg is not None and not pd.isna(ewy_chg)) else 0.0)
+    night_tag = (
+        f" · 야간선물({night_chg:+.2f}%)" if night_chg is not None
+        else (f" · EWY({ewy_chg:+.2f}%)" if (ewy_chg is not None and not pd.isna(ewy_chg)) else "")
+    )
+    sox_tag = f" · SOX({sox_chg:+.2f}%)" if (sox_chg is not None and not pd.isna(sox_chg)) else ""
 
     vix_tag = ""
     if vix_val is not None and not pd.isna(vix_val):
@@ -542,17 +629,15 @@ def run_cloud_scan() -> dict:
         else:
             vix_tag = f" | 😌 VIX 안정({vix_val:.1f})"
 
-    sox_tag = f" · SOX({sox_chg:+.2f}%)" if (sox_chg is not None and not pd.isna(sox_chg)) else ""
-
-    if nq_val >= 0.7 and krw_val <= 0.1:
-        idx_sig = f"🟢 [지수/반도체 선취매] NQ=F({nq_val:+.2f}%){sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
-    elif nq_val <= -0.7 and krw_val >= 0.2:
-        idx_sig = f"🔴 [코스피 인버스 경보] NQ=F({nq_val:+.2f}%){sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
+    if (nq_val >= 0.7 or kr_night_val >= 0.7) and krw_val <= 0.1:
+        idx_sig = f"🟢 [지수/시초가 강세] NQ=F({nq_val:+.2f}%){night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
+    elif (nq_val <= -0.7 or kr_night_val <= -0.7) and krw_val >= 0.2:
+        idx_sig = f"🔴 [코스피 인버스 경보] NQ=F({nq_val:+.2f}%){night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
     else:
-        idx_sig = f"🟡 [지수 관망/섹터 선별] NQ=F({nq_val:+.2f}%){sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
+        idx_sig = f"🟡 [지수 관망/섹터 선별] NQ=F({nq_val:+.2f}%){night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
 
     return {
-        "version": "V5.4 Cloud",
+        "version": "V5.5 Cloud",
         "updated_at": now_str,
         "index_signal": idx_sig,
         "correlation": corr_info,
