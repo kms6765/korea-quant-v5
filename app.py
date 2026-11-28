@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-📱 Korea Quant V5.5 Cloud (Candle Edition)
+📱 Korea Quant V5.6 Cloud — 종목별 점수 세부 내역 + 캔들·거래량 통합판
 """
 import pandas as pd
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import streamlit as st
 from v5_cloud_scanner import run_cloud_scan
 
 st.set_page_config(
-    page_title="Korea Quant V5.5",
+    page_title="Korea Quant V5.6",
     page_icon="📡",
     layout="centered",
     initial_sidebar_state="collapsed",
@@ -24,7 +25,7 @@ st.markdown(
     .sig-yellow { background-color: #fef7e0; color: #b06000; border-left: 5px solid #f9ab00; }
     .stock-card {
         background-color: #f8f9fa; border: 1px solid #e0e4e8; border-radius: 10px;
-        padding: 11px 13px; margin-bottom: 9px;
+        padding: 11px 13px; margin-bottom: 4px;
     }
     .card-top { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 0.98rem; }
     .card-sub { font-size: 0.82rem; color: #333; margin-top: 5px; line-height: 1.5; }
@@ -43,11 +44,27 @@ st.markdown(
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v55_candle() -> dict:
+def get_cached_scan_v56() -> dict:
     return run_cloud_scan()
 
 
-st.markdown("### 📡 Korea Quant V5.5 (캔들)")
+def render_score_detail(row: pd.Series) -> None:
+    """종목별 8대 채점 항목 세부 내역 표 출력"""
+    details = row.get("점수상세", [])
+    if isinstance(details, list) and len(details) > 0:
+        ddf = pd.DataFrame(details)
+        st.dataframe(ddf, use_container_width=True, hide_index=True)
+        f3 = int(row.get("외인3일", 0) or 0)
+        o3 = int(row.get("기관3일", 0) or 0)
+        st.caption(
+            f"📌 최종 점수: **{row.get('패턴점수')}점** (최대 100점 상한 적용) | "
+            f"최근 3일 순매수 — 외국인 `{f3:+,}주` · 기관 `{o3:+,}주`"
+        )
+    else:
+        st.caption("점수 세부 내역이 없습니다. 상단 [🔄 지금 다시 스캔]을 눌러주세요.")
+
+
+st.markdown("### 📡 Korea Quant V5.6 Cloud")
 
 col_btn, col_info = st.columns([1.2, 1.8])
 with col_btn:
@@ -56,10 +73,10 @@ with col_btn:
         st.rerun()
 
 with st.spinner("야간선물·VIX·SOX + 9대 섹터(43종목) 수급·정부정책 스캔 중..."):
-    data = get_cached_scan_v55_candle()
+    data = get_cached_scan_v56()
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V5.5 캔들판 · 9대 섹터 43종목")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V5.6 · 점수상세 · 캔들+거래량")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
@@ -79,6 +96,7 @@ charts_map = data.get("charts_30d", {})
 
 tab1, tab2, tab3, tab4, tab5 = st.tabs(["🔥 수급·타깃", "🇰🇷 정책·정부", "🌙 야간·미장", "📰 미국속보", "📈 차트"])
 
+# [탭 1] 9대 섹터 수급 순위표 + 종목 카드 + 클릭 시 점수 세부 내역 펼침
 with tab1:
     if not df_rank.empty:
         st.markdown("##### 🏆 9대 섹터 수급·자금 흐름 순위")
@@ -104,7 +122,7 @@ with tab1:
     elif sel_stat == "👀 관심 관찰":
         view = view[view["최종우선순위"].str.contains("관심 관찰", na=False)]
 
-    st.caption(f"조회 결과: {len(view)}종목")
+    st.caption(f"조회 결과: {len(view)}종목 (종목 아래 버튼을 누르면 점수 세부 내역이 펼쳐집니다)")
 
     for _, r in view.iterrows():
         prio = str(r.get("최종우선순위", ""))
@@ -151,7 +169,10 @@ with tab1:
             """,
             unsafe_allow_html=True,
         )
+        with st.expander(f"🔍 {r.get('종목명')} 점수 세부 내역 ({r.get('패턴점수')}점)"):
+            render_score_detail(r)
 
+# [탭 2] 국내 정부 정책·실행 뉴스
 with tab2:
     st.markdown("##### 🏛️ 국내 정부 부처·정책 실행 속보 (최근 3일)")
     if not df_kr_policy.empty:
@@ -175,6 +196,7 @@ with tab2:
     else:
         st.info("수집된 국내 정책 뉴스가 없습니다. [지금 다시 스캔]을 눌러주세요.")
 
+# [탭 3] 야간선물 · EWY · 미국 매크로(VIX/SOX) & 9대 섹터 ETF
 with tab3:
     if not df_us.empty:
         st.markdown("##### 🌙 야간선물 · EWY · 공포지수(VIX) · 반도체(SOX)")
@@ -195,6 +217,7 @@ with tab3:
         etf_df = df_us[df_us["섹터"] != "매크로"][["섹터", "티커", "명칭", "현재가", "등락률_%"]]
         st.dataframe(etf_df, use_container_width=True, hide_index=True)
 
+# [탭 4] 미국 원천뉴스 속보 (9대 분야)
 with tab4:
     st.markdown("##### 🇺🇸 미국 원천뉴스 속보 (9대 분야)")
     if not df_us_news.empty:
@@ -217,6 +240,7 @@ with tab4:
             st.caption(f"키워드: {r['키워드']} | {r['발행시각']}")
             st.divider()
 
+# [탭 5] 30일 캔들+거래량 차트 & 점수 세부 내역 동시 표시
 with tab5:
     if not df_kr.empty:
         stock_labels = [f"[{r['섹터']}] {r['종목명']} ({r['종목코드']}) - {r['패턴점수']}점" for _, r in df_kr.iterrows()]
@@ -237,62 +261,65 @@ with tab5:
         chart_data = charts_map.get(code, [])
         if chart_data:
             cdf = pd.DataFrame(chart_data)
-            fig = go.Figure()
+            fig = make_subplots(
+                rows=2, cols=1, shared_xaxes=True,
+                vertical_spacing=0.04, row_heights=[0.74, 0.26]
+            )
 
-            # 1) 한국 MTS 스타일 캔들 (양봉 빨강 / 음봉 파랑)
+            # 1) 캔들 (양봉 빨강 / 음봉 파랑)
             if {"open", "high", "low", "close"}.issubset(cdf.columns):
                 fig.add_trace(go.Candlestick(
-                    x=cdf["date"],
-                    open=cdf["open"],
-                    high=cdf["high"],
-                    low=cdf["low"],
-                    close=cdf["close"],
-                    name="캔들",
-                    increasing_line_color="#e53935",
-                    increasing_fillcolor="#e53935",
-                    decreasing_line_color="#1e88e5",
-                    decreasing_fillcolor="#1e88e5",
-                ))
-            else:
-                st.warning("기존 캐시 데이터입니다. 상단 [🔄 지금 다시 스캔]을 눌러 캔들 데이터를 불러오세요.")
+                    x=cdf["date"], open=cdf["open"], high=cdf["high"],
+                    low=cdf["low"], close=cdf["close"], name="캔들",
+                    increasing_line_color="#e53935", increasing_fillcolor="#e53935",
+                    decreasing_line_color="#1e88e5", decreasing_fillcolor="#1e88e5",
+                ), row=1, col=1)
 
             # 2) 종가선 (검정색)
             fig.add_trace(go.Scatter(
-                x=cdf["date"], y=cdf["close"],
-                mode="lines", name="종가",
+                x=cdf["date"], y=cdf["close"], mode="lines", name="종가",
                 line=dict(color="#000000", width=1.8),
-            ))
+            ), row=1, col=1)
 
             # 3) 20일선 (노란색)
             fig.add_trace(go.Scatter(
-                x=cdf["date"], y=cdf["ma20"],
-                mode="lines", name="20일선",
+                x=cdf["date"], y=cdf["ma20"], mode="lines", name="20일선",
                 line=dict(color="#FFD600", width=2.6),
-            ))
+            ), row=1, col=1)
 
-            # 4) 볼린저밴드 상·하단 (회색 점선)
+            # 4) 볼린저밴드 상·하단
             fig.add_trace(go.Scatter(
-                x=cdf["date"], y=cdf["bb_up"],
-                mode="lines", name="밴드상단",
+                x=cdf["date"], y=cdf["bb_up"], mode="lines", name="밴드상단",
                 line=dict(color="#9e9e9e", width=1.1, dash="dot"),
-            ))
+            ), row=1, col=1)
             fig.add_trace(go.Scatter(
-                x=cdf["date"], y=cdf["bb_lo"],
-                mode="lines", name="밴드하단",
+                x=cdf["date"], y=cdf["bb_lo"], mode="lines", name="밴드하단",
                 line=dict(color="#9e9e9e", width=1.1, dash="dot"),
-            ))
+            ), row=1, col=1)
+
+            # 5) 하단 거래량 막대
+            if "volume" in cdf.columns:
+                vol_colors = [
+                    "#ef5350" if c >= o else "#42a5f5"
+                    for o, c in zip(cdf["open"], cdf["close"])
+                ]
+                fig.add_trace(go.Bar(
+                    x=cdf["date"], y=cdf["volume"], name="거래량",
+                    marker_color=vol_colors, showlegend=False,
+                ), row=2, col=1)
 
             fig.update_layout(
-                height=360,
+                height=440,
                 margin=dict(l=8, r=8, t=28, b=10),
                 xaxis_rangeslider_visible=False,
-                xaxis_type="category",
-                xaxis=dict(nticks=6),
-                yaxis=dict(tickformat=","),
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
                 plot_bgcolor="white",
                 paper_bgcolor="white",
             )
-            fig.update_yaxes(showgrid=True, gridcolor="#eeeeee")
+            fig.update_xaxes(type="category", nticks=6)
+            fig.update_yaxes(tickformat=",", showgrid=True, gridcolor="#eeeeee", row=1, col=1)
+            fig.update_yaxes(tickformat=",", showgrid=True, gridcolor="#f2f2f2", row=2, col=1)
             st.plotly_chart(fig, use_container_width=True)
-            st.caption(f"상태: {row['최종우선순위']} | 스퀴즈: {row['스퀴즈백분위_%']}% | 미선행: {row['미국선행ETF']} {row['미국불씨']}")
+
+        st.markdown(f"##### 📋 {row['종목명']} 점수 세부 내역")
+        render_score_detail(row)

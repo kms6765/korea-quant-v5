@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V5.5 Cloud Engine (Candle Edition)
-- 9대 섹터 43종목 (통신 섹터 포함)
-- 야간선물(네이버) + EWY 이중 반영
-- 캔들차트용 시가·고가·저가·종가(OHLC) 30일 데이터 생성
+Korea Quant V5.6 Cloud Engine
+- 9대 섹터 43종목 + 야간선물(네이버)/EWY + VIX/SOX + 정부정책
+- 종목별 8대 채점 항목 세부 내역(점수상세) 생성
+- 차트용 OHLC + 거래량(volume) 30일 데이터 생성
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -380,7 +380,10 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
     if df is None:
         df = fetch_yahoo_ohlcv_backup(ticker, suffix)
     if df is None or len(df) < 60:
-        return {"섹터": sector, "종목코드": ticker, "종목명": name, "패턴점수": 0, "수급가점": 0, "상태분류": "데이터부족"}, []
+        return {
+            "섹터": sector, "종목코드": ticker, "종목명": name,
+            "패턴점수": 0, "수급가점": 0, "상태분류": "데이터부족", "점수상세": []
+        }, []
 
     inv = fetch_naver_investor_3d(ticker)
 
@@ -429,38 +432,73 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
     target_pct = round((target_price / c_now - 1.0) * 100.0, 1)
     rr_ratio = round(target_pct / abs(stop_pct), 2) if stop_pct < 0 else 0.0
 
-    score = 0
+    # 항목별 채점 계산
     above_ma20 = c_now >= m20_now
-    if above_ma20:
-        score += 25
+    s_ma20 = 25 if above_ma20 else 0
+
     if -2.0 <= dist_to_up_pct <= 6.0:
-        score += 25
+        s_bb = 25
     elif -5.0 <= dist_to_up_pct < -2.0 or 6.0 < dist_to_up_pct <= 10.0:
-        score += 12
-    if width_pct <= 35.0:
-        score += 20
-    elif width_pct <= 55.0:
-        score += 10
-    if macd_hist.iloc[-1] > 0 and macd_hist.iloc[-1] >= macd_hist.iloc[-2]:
-        score += 8
-    if 48.0 <= rsi14 <= 66.0:
-        score += 7
-    if vol_ratio >= 1.5:
-        score += 15
-    elif vol_ratio >= 1.15:
-        score += 10
-
-    score = max(0, min(100, score + inv["수급가점"]))
-
-    if rsi14 >= 70.0 or ret_5d >= 25.0 or dist_to_up_pct < -4.0:
-        status = "📌 눌림목 감시(단기과열)"
-        score = max(0, score - 20)
-    elif score >= 70 and above_ma20:
-        status = "🔥 발사 대기(선취매 명당)"
-    elif score >= 50 and above_ma20:
-        status = "👀 관심 관찰(에너지 축적)"
+        s_bb = 12
     else:
-        status = "⏸️ 관망(추세 미완성)"
+        s_bb = 0
+
+    if width_pct <= 35.0:
+        s_sqz = 20
+    elif width_pct <= 55.0:
+        s_sqz = 10
+    else:
+        s_sqz = 0
+
+    macd_ok = bool(macd_hist.iloc[-1] > 0 and macd_hist.iloc[-1] >= macd_hist.iloc[-2])
+    s_macd = 8 if macd_ok else 0
+
+    s_rsi = 7 if (48.0 <= rsi14 <= 66.0) else 0
+
+    if vol_ratio >= 1.5:
+        s_vol = 15
+    elif vol_ratio >= 1.15:
+        s_vol = 10
+    else:
+        s_vol = 0
+
+    s_inv = int(inv["수급가점"])
+    raw_score = s_ma20 + s_bb + s_sqz + s_macd + s_rsi + s_vol + s_inv
+    score = max(0, min(100, raw_score))
+
+    overheat_reasons = []
+    if rsi14 >= 70.0:
+        overheat_reasons.append(f"RSI {rsi14:.1f}≥70")
+    if ret_5d >= 25.0:
+        overheat_reasons.append(f"5일 {ret_5d:+.1f}%≥25%")
+    if dist_to_up_pct < -4.0:
+        overheat_reasons.append(f"상단돌파 {dist_to_up_pct:.1f}%")
+
+    if overheat_reasons:
+        status = "📌 눌림목 감시(단기과열)"
+        s_overheat = -20
+        score = max(0, score + s_overheat)
+        overheat_val = ", ".join(overheat_reasons)
+    else:
+        s_overheat = 0
+        overheat_val = "정상 (감점 없음)"
+        if score >= 70 and above_ma20:
+            status = "🔥 발사 대기(선취매 명당)"
+        elif score >= 50 and above_ma20:
+            status = "👀 관심 관찰(에너지 축적)"
+        else:
+            status = "⏸️ 관망(추세 미완성)"
+
+    score_details = [
+        {"항목": "① 20일선 안착", "현재 수치": f"{'위 (O)' if above_ma20 else '아래 (X)'} · 20일선 {int(m20_now):,}원", "배점 기준": "20일선 이상 (25점)", "획득": f"+{s_ma20}"},
+        {"항목": "② 밴드 상단 거리", "현재 수치": f"{dist_to_up_pct:+.2f}%", "배점 기준": "-2~+6% (25점) / 근접 (12점)", "획득": f"+{s_bb}"},
+        {"항목": "③ 볼린저 스퀴즈", "현재 수치": f"하위 {width_pct:.1f}%", "배점 기준": "≤35% (20점) / ≤55% (10점)", "획득": f"+{s_sqz}"},
+        {"항목": "④ MACD 상승", "현재 수치": "양전·확대 (O)" if macd_ok else "미충족 (X)", "배점 기준": "히스토그램 양수·상승 (8점)", "획득": f"+{s_macd}"},
+        {"항목": "⑤ RSI(14) 초입", "현재 수치": f"{rsi14:.1f}", "배점 기준": "48~66 구간 (7점)", "획득": f"+{s_rsi}"},
+        {"항목": "⑥ 거래량 매집", "현재 수치": f"{vol_ratio:.2f}배", "배점 기준": "≥1.5배 (15점) / ≥1.15배 (10점)", "획득": f"+{s_vol}"},
+        {"항목": "⑦ 3일 외인·기관 수급", "현재 수치": inv["수급상태"], "배점 기준": "동반+10 / 단독+5 / 동반매도-5", "획득": f"{s_inv:+d}"},
+        {"항목": "⑧ 단기 과열 브레이크", "현재 수치": overheat_val, "배점 기준": "과열 시 -20점 감점", "획득": f"{s_overheat:+d}" if s_overheat else "0"},
+    ]
 
     chart_df = pd.DataFrame({
         "date": pd.to_datetime(df.index).strftime("%Y-%m-%d"),
@@ -468,6 +506,7 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
         "high": high.round(0),
         "low": low_s.round(0),
         "close": close.round(0),
+        "volume": vol.round(0),
         "ma20": ma20.round(0),
         "bb_up": bb_up.round(0),
         "bb_lo": bb_lo.round(0),
@@ -487,7 +526,9 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
         "RSI_14": round(rsi14, 1) if not math.isnan(rsi14) else 50.0,
         "거래량배수": round(vol_ratio, 2),
         "수급상태": inv["수급상태"],
-        "수급가점": inv["수급가점"],
+        "수급가점": s_inv,
+        "외인3일": inv["외인3일"],
+        "기관3일": inv["기관3일"],
         "손절가": stop_loss,
         "손절_%": stop_pct,
         "목표가": target_price,
@@ -495,6 +536,7 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
         "손익비": rr_ratio,
         "패턴점수": int(score),
         "상태분류": status,
+        "점수상세": score_details,
     }
     return metrics, chart_df.to_dict(orient="records")
 
@@ -625,7 +667,7 @@ def run_cloud_scan() -> dict:
         idx_sig = f"🟡 [지수 관망/섹터 선별] NQ=F({nq_val:+.2f}%){night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
 
     return {
-        "version": "V5.5 Candle",
+        "version": "V5.6 Cloud",
         "updated_at": now_str,
         "index_signal": idx_sig,
         "correlation": corr_info,
