@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-📱 Korea Quant V5.9 Cloud — 정밀 100점 체계(%B · 120일 스퀴즈 · 상승거래량 · 과열브레이크)
+📱 Korea Quant V6.0 Cloud — 100점 패턴 · 돌파 거래량 · 밴드 워킹
 """
 import pandas as pd
 import plotly.graph_objects as go
@@ -9,7 +9,7 @@ import streamlit as st
 from v5_cloud_scanner import run_cloud_scan
 
 st.set_page_config(
-    page_title="Korea Quant V5.9",
+    page_title="Korea Quant V6.0",
     page_icon="📡",
     layout="centered",
     initial_sidebar_state="collapsed",
@@ -44,7 +44,7 @@ st.markdown(
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v59() -> dict:
+def get_cached_scan_v60() -> dict:
     return run_cloud_scan()
 
 
@@ -53,17 +53,19 @@ def render_score_detail(row: pd.Series) -> None:
     if isinstance(details, list) and len(details) > 0:
         ddf = pd.DataFrame(details)
         st.dataframe(ddf, use_container_width=True, hide_index=True)
-        f3 = int(row.get("외인3일", 0) or 0)
-        o3 = int(row.get("기관3일", 0) or 0)
+        f3 = row.get("외인3일")
+        o3 = row.get("기관3일")
+        f3_text = f"{int(f3):+,}주" if pd.notna(f3) else "미확인"
+        o3_text = f"{int(o3):+,}주" if pd.notna(o3) else "미확인"
         st.caption(
             f"📌 최종 총점: **{row.get('패턴점수')} / 100점** | "
-            f"최근 3일 순매수 — 외국인 `{f3:+,}주` · 기관 `{o3:+,}주`"
+            f"최근 3일 순매수 — 외국인 `{f3_text}` · 기관 `{o3_text}`"
         )
     else:
         st.caption("점수 세부 내역이 없습니다. 상단 [🔄 지금 다시 스캔]을 눌러주세요.")
 
 
-st.markdown("### 📡 Korea Quant V5.9 Cloud")
+st.markdown("### 📡 Korea Quant V6.0 Cloud")
 
 col_btn, col_info = st.columns([1.2, 1.8])
 with col_btn:
@@ -71,11 +73,11 @@ with col_btn:
         st.cache_data.clear()
         st.rerun()
 
-with st.spinner("10대 섹터(55종목) V5.9 정밀 100점 채점·수급·정책 스캔 중..."):
-    data = get_cached_scan_v59()
+with st.spinner("10대 섹터(55종목) V6.0 정밀 100점 채점·수급·정책 스캔 중..."):
+    data = get_cached_scan_v60()
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V5.9 · %B · 120일스퀴즈 · 100점체계")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V6.0 · 일봉 확정 기준 · 거래량 확인 · 밴드 워킹")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
@@ -87,7 +89,21 @@ st.markdown(
 )
 
 df_rank = pd.DataFrame(data.get("sector_ranking", []))
-df_kr = pd.DataFrame(data.get("kr_all", []))
+df_all = pd.DataFrame(data.get("kr_all", []))
+# 실패 종목은 별도로 표시하며 수치/차트 렌더링에서 제외.
+if not df_all.empty and "패턴점수" in df_all.columns:
+    df_kr = df_all[df_all["패턴점수"].notna()].copy()
+    failed = df_all[df_all["패턴점수"].isna()]
+else:
+    df_kr = pd.DataFrame(columns=["섹터", "최종우선순위"])
+    failed = pd.DataFrame()
+coverage = data.get("coverage", {})
+st.caption(f"가격 분석 {coverage.get('valid',len(df_kr))}/{coverage.get('total',len(df_all))}종목 · 수급 확인 {coverage.get('investor',0)}종목 · KST 16시 이전 당일 미완성 봉 제외")
+if not failed.empty:
+    with st.expander(f"⚠️ 가격 분석 제외 {len(failed)}종목"):
+        st.dataframe(failed[["섹터","종목명","데이터상태"]],hide_index=True,use_container_width=True)
+if df_kr.empty:
+    st.warning("분석 가능한 확정 일봉이 없습니다. 재스캔하거나 데이터 공급 상태를 확인하세요.")
 df_us = pd.DataFrame(data.get("us_quotes", []))
 df_us_news = pd.DataFrame(data.get("us_news", []))
 df_kr_policy = pd.DataFrame(data.get("kr_policy_news", []))
@@ -97,9 +113,10 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs(["🔥 수급·타깃", "🇰🇷 정책�
 
 with tab1:
     if not df_rank.empty:
-        st.markdown("##### 🏆 10대 섹터 수급·자금 흐름 순위")
-        show_rank = df_rank[["순위", "섹터", "수급흐름", "매수우위", "평균점수", "5일평균_%", "미국선행"]]
+        st.markdown("##### 🏆 10대 관심 섹터 수급 평균 순위")
+        show_rank = df_rank[["순위", "섹터", "수급흐름", "매수우위", "수급확인", "수급평균", "평균점수", "5일평균_%", "미국선행"]]
         st.dataframe(show_rank, use_container_width=True, hide_index=True)
+        st.caption("관심종목 수급 평균 기준이며 시장 전체 순환매 순위는 아닙니다. 확인률 50% 미만은 순위 제외.")
 
     st.divider()
     c1, c2 = st.columns(2)
@@ -107,7 +124,7 @@ with tab1:
         sectors = ["전체"] + sorted(df_kr["섹터"].dropna().unique().tolist())
         sel_sec = st.selectbox("섹터 필터", sectors)
     with c2:
-        status_opts = ["전체 (우선순위순)", "👑 최우선 & 🔥 발사대기", "📌 눌림목 감시(과열)", "👀 관심 관찰"]
+        status_opts = ["전체 (우선순위순)", "👑 최우선 & 🔥 발사대기", "📌 눌림목 감시(과열)", "👀 관심 관찰", "📈 밴드 워킹", "⚠️ 확인 대기"]
         sel_stat = st.selectbox("상태 필터", status_opts)
 
     view = df_kr.copy()
@@ -120,7 +137,12 @@ with tab1:
     elif sel_stat == "👀 관심 관찰":
         view = view[view["최종우선순위"].str.contains("관심 관찰", na=False)]
 
-    st.caption(f"조회 결과: {len(view)}종목 (종목 아래 버튼을 누르면 8대 항목 점수 세부 내역이 펼쳐집니다)")
+    elif sel_stat == "📈 밴드 워킹":
+        view = view[view["최종우선순위"].str.contains("밴드 워킹", na=False)]
+    elif sel_stat == "⚠️ 확인 대기":
+        view = view[view["최종우선순위"].str.contains("확인 대기", na=False)]
+
+    st.caption(f"조회 결과: {len(view)}종목 (종목 아래 버튼을 누르면 10개 항목 점수 세부 내역이 펼쳐집니다)")
 
     for _, r in view.iterrows():
         prio = str(r.get("최종우선순위", ""))
@@ -157,11 +179,12 @@ with tab1:
                     <b>{price:,}원</b> (<span style="color:{d1_color};font-weight:700;">{d1:+.2f}%</span> · 5일 {d5:+.1f}%) |
                     <b>총점 {r.get('패턴점수')}점</b> · 거래대금 {tv:,}억<br>
                     20일선: <b>{r.get('20일선위')}</b>({ma20_gap:+.1f}%) · %B: <b>{r.get('볼린저_%B')}%</b> · 스퀴즈: {r.get('스퀴즈백분위_%')}% · RSI: <b>{r.get('RSI_14')}</b> · 거래량: {r.get('거래량배수')}배<br>
-                    수급(3일): <b>{r.get('수급상태', '-')}</b> | 미선행: <b>{r.get('미국선행ETF')}</b> {r.get('미국불씨')}
+                    상승 단계: <b>{r.get('상승단계','-')}</b> · 상단 이격 {r.get('상단이격_%','-')}% · 당일 거래량 {r.get('당일거래량배수','-')}배<br>
+                    기준일: {r.get('기준일','-')} ({r.get('가격출처','-')}) · 수급(3일): <b>{r.get('수급상태', '-')}</b> | 미선행: <b>{r.get('미국선행ETF')}</b> {r.get('미국불씨')}
                 </div>
                 <div class="card-plan">
-                    🛡️ 손절 <b>{stop_p:,}원</b> ({stop_pct:+.1f}%) &nbsp;|&nbsp;
-                    🎯 1차목표 <b>{tgt_p:,}원</b> ({tgt_pct:+.1f}%) &nbsp;|&nbsp;
+                    🛡️ 가정 손절 <b>{stop_p:,}원</b> ({stop_pct:+.1f}%) &nbsp;|&nbsp;
+                    🎯 참고 목표 <b>{tgt_p:,}원</b> ({tgt_pct:+.1f}%) &nbsp;|&nbsp;
                     ⚖️ 손익비 <b>1 : {rr}</b>
                 </div>
             </div>
@@ -172,7 +195,8 @@ with tab1:
             render_score_detail(r)
 
 with tab2:
-    st.markdown("##### 🏛️ 국내 정부 부처·정책 실행 속보 (최근 3일)")
+    st.markdown("##### 🏛️ 국내 정부 부처·정책 관련 뉴스 (최근 3일)")
+    st.caption("검색 키워드 기준 분류입니다. 공식 발표 확인 및 종목 수혜 점수화는 아직 미적용.")
     if not df_kr_policy.empty:
         pc1, pc2 = st.columns([1.4, 1.0])
         with pc1:
@@ -208,14 +232,15 @@ with tab3:
                 delta=f"{chg:+.2f}%" if pd.notna(chg) else None,
                 delta_color=delta_color,
             )
-        st.caption("※ VIX 20 미만 안정 / 20~25 경계 / 25 이상 공포 · EWY는 미장 한국 야간선물 대용 지표")
+        st.caption("VIX 구간은 내부 참고 기준 · EWY는 미국 상장 한국 주식 ETF이며 야간선물과 동일하지 않습니다.")
         st.divider()
         st.markdown("##### 📊 10대 섹터 선행 ETF & 대장주 (전일 대비 1일 등락)")
         etf_df = df_us[df_us["섹터"] != "매크로"][["섹터", "티커", "명칭", "현재가", "등락률_%"]]
         st.dataframe(etf_df, use_container_width=True, hide_index=True)
 
 with tab4:
-    st.markdown("##### 🇺🇸 미국 원천뉴스 속보 — 한글 자동 번역 (10대 분야)")
+    st.markdown("##### 🇺🇸 미국 관련 뉴스 — 한글 자동 번역 (10대 분야)")
+    st.caption("HOT은 중요 키워드 포함 표시이며 호재 판정이 아닙니다. 뉴스만으로 최우선 승격하지 않습니다.")
     if not df_us_news.empty:
         nc1, nc2 = st.columns([1.4, 1.0])
         with nc1:
@@ -251,7 +276,7 @@ with tab5:
 
         st.info(
             f"**{row.get('수급상태', '-')}** | 🛡️ 손절: **{int(row.get('손절가', 0)):,}원 ({row.get('손절_%', 0):+.1f}%)** | "
-            f"🎯 1차목표: **{int(row.get('목표가', 0)):,}원 ({row.get('목표_%', 0):+.1f}%)**"
+            f"🎯 참고 목표: **{int(row.get('목표가', 0)):,}원 ({row.get('목표_%', 0):+.1f}%)**"
         )
 
         chart_data = charts_map.get(code, [])
@@ -312,5 +337,6 @@ with tab5:
             fig.update_yaxes(tickformat=",", showgrid=True, gridcolor="#f2f2f2", row=2, col=1)
             st.plotly_chart(fig, use_container_width=True)
 
+        st.caption("손절·목표 가격은 ATR 및 직전 고점 기반 가정값이며 실제 체결가 또는 예상 수익률이 아닙니다.")
         st.markdown(f"##### 📋 {row['종목명']} 점수 세부 내역")
         render_score_detail(row)

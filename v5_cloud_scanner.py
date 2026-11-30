@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V5.9 Cloud Engine (정밀 100점 만점 체계)
-- ① 20일선 안착(20) / ② 볼린저 %B(15) / ③ 120일 스퀴즈(10) / ④ MACD(10)
-- ⑤ RSI14 상승초입(10) / ⑥ 거래량 매집+상승일비중(15) / ⑦ 3일 외인·기관 수급(10) / ⑧ 과열 브레이크(10)
+Korea Quant V6.0 Cloud Engine — 일봉 확정 기준, 100점 패턴 및 거래량 필수 확인
+가중치와 임계값은 백테스트 전 초기 설정이다.
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -162,9 +161,12 @@ SECTOR_TO_US_ETF = {
 PRIORITY_RANK = {
     "👑 최우선 타깃": 1,
     "🔥 발사 대기(선취매 명당)": 2,
-    "📌 눌림목 감시(단기과열)": 3,
+    "📌 눌림목 감시(단기과열)": 5,
+    "📈 밴드 워킹(추세 지속)": 3,
     "👀 관심 관찰(에너지 축적)": 4,
-    "⏸️ 관망(추세 미완성)": 5,
+    "⚠️ 거래량 확인 대기": 4,
+    "⚠️ 데이터 확인 대기": 6,
+    "⏸️ 관망(추세 미완성)": 7,
 }
 
 
@@ -249,7 +251,9 @@ def fetch_yahoo_quote(item: tuple) -> dict:
         meta = r["chart"]["result"][0]["meta"]
         price = float(meta.get("regularMarketPrice", 0))
         prev = float(meta.get("previousClose") or meta.get("chartPreviousClose") or 0)
-        chg = ((price - prev) / prev * 100.0) if prev > 0 else 0.0
+        if not np.isfinite(price) or not np.isfinite(prev) or price <= 0 or prev <= 0:
+            raise ValueError("quote incomplete")
+        chg = (price - prev) / prev * 100.0
         return {"섹터": sec, "티커": sym, "명칭": nm, "현재가": round(price, 2), "등락률_%": round(chg, 2), "상태": "OK"}
     except Exception as e:
         return {"섹터": sec, "티커": sym, "명칭": nm, "현재가": None, "등락률_%": None, "상태": f"ERR({type(e).__name__})"}
@@ -271,12 +275,8 @@ def fetch_naver_ohlcv(ticker: str, count: int = 180) -> pd.DataFrame | None:
                     float(parts[1]), float(parts[2]), float(parts[3]), float(parts[4]), float(parts[5])
                 )
                 if close_v > 0:
-                    if open_v <= 0:
-                        open_v = close_v
-                    if high_v <= 0:
-                        high_v = close_v
-                    if low_v <= 0:
-                        low_v = close_v
+                    if min(open_v, high_v, low_v) <= 0:
+                        continue
                     rows.append((parts[0], open_v, high_v, low_v, close_v, vol_v))
         if len(rows) < 60:
             return None
@@ -310,56 +310,53 @@ def fetch_yahoo_ohlcv_backup(ticker: str, suffix: str) -> pd.DataFrame | None:
     return None
 
 
-def fetch_naver_investor_3d(ticker: str) -> dict:
-    """최근 3거래일 일별 외국인·기관 순매수 조회 (누적 6점 + 2일이상 합산순매수 4점)"""
-    url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?pageSize=3"
+def missing_investor(reason="수급조회대기"):
+    return {"수급상태": reason, "수급점수": None, "수급방향": None,
+            "외인3일": None, "기관3일": None, "순매수일수": None}
+
+
+def fetch_naver_investor_3d(ticker: str, dates) -> dict:
+    """가격 기준일과 일치하는 3거래일만 사용; 결측은 실제 0주와 구별."""
     try:
+        url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?pageSize=10"
         resp = requests.get(url, headers=HEADERS, timeout=8)
         resp.raise_for_status()
         data = resp.json()
         rows = data if isinstance(data, list) else data.get("datas", [])
-        if not rows:
-            return {"수급상태": "조회없음", "수급점수": 0, "수급방향": 0, "외인3일": 0, "기관3일": 0, "순매수일수": 0}
-
-        f_days = [_parse_int(r.get("foreignerPureBuyQuant")) for r in rows[:3]]
-        o_days = [_parse_int(r.get("organPureBuyQuant")) for r in rows[:3]]
-
-        f_sum = sum(f_days)
-        o_sum = sum(o_days)
-        tot_sum = f_sum + o_sum
-        pos_days = sum(1 for fd, od in zip(f_days, o_days) if (fd + od) > 0)
-
-        # 누적 수급 점수 (6점)
-        if f_sum > 0 and o_sum > 0:
-            base_s = 6
-            label = "🤝 외인·기관 동반매수"
-            direction = 10
-        elif (f_sum > 0 or o_sum > 0) and tot_sum > 0:
-            base_s = 3
-            label = "🌍 외인 주도(합산+)" if f_sum > 0 else "🏛️ 기관 주도(합산+)"
-            direction = 5
-        elif (f_sum > 0 or o_sum > 0) and tot_sum < 0:
-            base_s = 1
-            label = "⚖️ 한쪽 매수(합산-)"
-            direction = 0
+        by_date = {}
+        for r in rows:
+            raw = next((r.get(k) for k in ("bizdate", "bizDate", "localTradedAt", "date", "tradeDate") if r.get(k)), None)
+            if raw is None:
+                continue
+            digits = re.sub(r"\D", "", str(raw))[:8]
+            if len(digits) == 8:
+                by_date[digits] = r
+        keys = [pd.Timestamp(d).strftime("%Y%m%d") for d in dates]
+        if len(keys) != 3 or any(k not in by_date for k in keys):
+            return missing_investor("수급 기준일 불일치/미확인")
+        def parse(v):
+            text = str(v).replace(",", "").strip()
+            if not re.fullmatch(r"[+-]?\d+", text):
+                raise ValueError("수급 결측")
+            return int(text)
+        f = [parse(by_date[k].get("foreignerPureBuyQuant")) for k in keys]
+        o = [parse(by_date[k].get("organPureBuyQuant")) for k in keys]
+        fs, os = sum(f), sum(o)
+        total = fs + os
+        pos = sum(a+b > 0 for a,b in zip(f,o))
+        if fs > 0 and os > 0:
+            base, label = 6, "🤝 외인·기관 동반매수"
+        elif total > 0:
+            base, label = 3, "🌍 외인 주도" if fs > 0 else "🏛️ 기관 주도"
+        elif total < 0 and (fs > 0 or os > 0):
+            base, label = 1, "⚖️ 한쪽 매수(합산-)"
         else:
-            base_s = 0
-            label = "🔻 외인·기관 동반매도" if (f_sum < 0 and o_sum < 0) else "⚖️ 수급 중립"
-            direction = -5 if (f_sum < 0 and o_sum < 0) else 0
-
-        # 최근 3거래일 중 합산 순매수 2일 이상 (+4점)
-        day_bonus = 4 if pos_days >= 2 else 0
-
-        return {
-            "수급상태": label,
-            "수급점수": base_s + day_bonus,
-            "수급방향": direction,
-            "외인3일": f_sum,
-            "기관3일": o_sum,
-            "순매수일수": pos_days,
-        }
+            base, label = 0, "🔻 합산 순매도" if total < 0 else "⚖️ 수급 중립"
+        direction = 10 if fs > 0 and os > 0 else (5 if total > 0 else (-5 if total < 0 else 0))
+        return {"수급상태": label, "수급점수": base + (4 if pos >= 2 and total > 0 else 0),
+                "수급방향": direction, "외인3일": fs, "기관3일": os, "순매수일수": pos}
     except Exception:
-        return {"수급상태": "수급조회대기", "수급점수": 0, "수급방향": 0, "외인3일": 0, "기관3일": 0, "순매수일수": 0}
+        return missing_investor()
 
 
 def calc_nq_kospi_correlation(days: int = 20) -> dict:
@@ -375,9 +372,11 @@ def calc_nq_kospi_correlation(days: int = 20) -> dict:
         r_ks = get_daily_ret("^KS11")
         merged = pd.concat([r_nq.rename("NQ"), r_ks.rename("KS")], axis=1).dropna()
         corr_20 = float(merged.tail(days)["NQ"].corr(merged.tail(days)["KS"]))
+        if not np.isfinite(corr_20) or len(merged) < days:
+            return {"상관계수_20일": None, "동조화판정": "표본 부족/상관 미확인"}
         status = (
-            "🟢 동조화(선물 추종 유효)" if corr_20 >= 0.35
-            else ("🟡 보통(환율·수급 확인 필수)" if corr_20 >= 0.20 else "🔴 탈동조화(선물 추격 주의)")
+            "동일 날짜 양의 상관(선행 미검증)" if corr_20 >= 0.35
+            else ("동일 날짜 약한 양의 상관" if corr_20 >= 0.20 else "동일 날짜 낮은/음의 상관")
         )
         return {"상관계수_20일": round(corr_20, 3), "동조화판정": status}
     except Exception:
@@ -434,326 +433,239 @@ def fetch_kr_policy_news(item: tuple) -> list[dict]:
     return rows
 
 
-def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
-    sector, ticker, suffix, name = item
-    df = fetch_naver_ohlcv(ticker, count=180)
+def wilder_rsi(close, n=14):
+    """첫 n개 변화량의 단순평균으로 시작하는 Wilder RSI."""
+    delta = close.diff().to_numpy(dtype=float)
+    out = np.full(len(close), np.nan)
+    if len(close) <= n:
+        return pd.Series(out, index=close.index)
+    up, down = np.maximum(delta[1:], 0), np.maximum(-delta[1:], 0)
+    gain, loss = float(up[:n].mean()), float(down[:n].mean())
+    for i in range(n, len(close)):
+        if i > n:
+            gain = (gain*(n-1) + up[i-1])/n
+            loss = (loss*(n-1) + down[i-1])/n
+        out[i] = 50 if gain == loss == 0 else (100 if loss == 0 else 100 - 100/(1+gain/loss))
+    return pd.Series(out, index=close.index)
+
+
+def completed_daily_bars(df, now=None):
+    """KST 16시 이전 당일 봉 제외. 휴장/특별 연장장 달력은 별도 연동 필요."""
     if df is None:
-        df = fetch_yahoo_ohlcv_backup(ticker, suffix)
-    if df is None or len(df) < 60:
-        return {
-            "섹터": sector, "종목코드": ticker, "종목명": name,
-            "패턴점수": 0, "수급방향": 0, "상태분류": "데이터부족", "점수상세": []
-        }, []
+        return None
+    now = now or datetime.now(KST)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=KST)
+    now = now.astimezone(KST)
+    today = pd.Timestamp(now.date())
+    idx = pd.DatetimeIndex(df.index)
+    if idx.tz is not None:
+        idx = idx.tz_convert(KST).tz_localize(None)
+    df = df.copy()
+    df.index = idx.normalize()
+    df = df[~df.index.duplicated(keep="last")].sort_index()
+    return df.loc[df.index < today] if now.hour < 16 else df.loc[df.index <= today]
 
-    inv = fetch_naver_investor_3d(ticker)
 
-    open_s = df["시가"].astype(float)
-    high = df["고가"].astype(float)
-    low_s = df["저가"].astype(float)
-    close = df["종가"].astype(float)
-    vol = df["거래량"].astype(float)
+def unavailable(item, reason):
+    sector, ticker, _, name = item
+    return {"섹터": sector, "종목코드": ticker, "종목명": name,
+            "패턴점수": None, "수급점수": None, "수급방향": None,
+            "5일등락_%": None, "거래량배수": None, "상태분류": "데이터부족",
+            "데이터상태": reason, "점수상세": []}, []
 
-    # 볼린저밴드 (20일, 2배)
-    ma20 = close.rolling(20).mean()
-    std20 = close.rolling(20).std()
-    bb_up = ma20 + 2 * std20
-    bb_lo = ma20 - 2 * std20
-    bb_width = (bb_up - bb_lo) / ma20 * 100.0
 
-    # MACD (12, 26, 9)
-    ema12 = close.ewm(span=12, adjust=False).mean()
-    ema26 = close.ewm(span=26, adjust=False).mean()
-    macd = ema12 - ema26
-    signal = macd.ewm(span=9, adjust=False).mean()
-    macd_hist = macd - signal
+def analyze_kr_item(item):
+    try:
+        _, ticker, suffix, _ = item
+        now = datetime.now(KST)
+        df = completed_daily_bars(fetch_naver_ohlcv(ticker, count=180), now)
+        source = "Naver"
+        if df is None or len(df) < 144:
+            df = completed_daily_bars(fetch_yahoo_ohlcv_backup(ticker, suffix), now)
+            source = "Yahoo"
+        if df is None or len(df) < 144:
+            return unavailable(item, "확정 일봉 144개 미만/조회 실패")
+        if (pd.Timestamp(now.date()) - df.index[-1]).days > 7:
+            return unavailable(item, "가격 데이터 7일 초과 지연")
+        inv = fetch_naver_investor_3d(ticker, df.index[-3:])
+        return score_kr_history(item, df, inv, source)
+    except Exception as exc:
+        return unavailable(item, f"분석 실패: {type(exc).__name__}")
 
-    # RSI (14) - Wilder's RMA (MTS 표준)
-    delta = close.diff()
-    gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
-    loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
-    rs = gain / loss.replace(0, np.nan)
-    rsi_series = 100 - (100 / (1 + rs))
-    rsi14 = float(rsi_series.iloc[-1])
-    rsi_3d_ago = float(rsi_series.iloc[-4])
 
-    c_now = float(close.iloc[-1])
-    m20_now = float(ma20.iloc[-1])
-    up_now = float(bb_up.iloc[-1])
-    lo_now = float(bb_lo.iloc[-1])
-
-    ret_1d = float((close.iloc[-1] / close.iloc[-2] - 1.0) * 100.0)
-    ret_5d = float((close.iloc[-1] / close.iloc[-6] - 1.0) * 100.0)
-    ma20_dist_pct = float((c_now / m20_now - 1.0) * 100.0)
-    trade_val_eok = round((c_now * float(vol.iloc[-1])) / 1e8, 0)
-
-    # 손절가 · 1차 목표가 · 손익비
-    stop_raw = (m20_now * 0.99) if (c_now > m20_now * 1.015) else (c_now * 0.95)
-    stop_loss = int(round(stop_raw, -1))
-    high_60 = float(high.tail(60).max())
-    target_raw = high_60 if (high_60 > c_now * 1.05) else (c_now * 1.12)
-    target_price = int(round(target_raw, -1))
-    stop_pct = round((stop_loss / c_now - 1.0) * 100.0, 1)
-    target_pct = round((target_price / c_now - 1.0) * 100.0, 1)
-    rr_ratio = round(target_pct / abs(stop_pct), 2) if stop_pct < 0 else 0.0
-
-    # =========================================================================
-    # ① 20일선 안착 (20점) — 현재 종가가 20일선 아래면 0점
-    # =========================================================================
-    above_ma20 = c_now > m20_now
-    consec_3d_above = bool((close.iloc[-3:] > ma20.iloc[-3:]).all())
-    ma20_rising = bool(ma20.iloc[-1] > ma20.iloc[-6])
-
-    if not above_ma20:
-        s_ma20 = 0
-        ma20_desc = f"20일선 아래 ({ma20_dist_pct:+.1f}%)"
+def score_kr_history(item, df, inv=None, source="test"):
+    """외부 호출 없는 점수 함수. 미래 데이터 없이 입력 마지막 봉까지 평가."""
+    sector, ticker, _, name = item
+    if len(df) < 144:
+        return unavailable(item, "확정 일봉 144개 미만")
+    df = df.sort_index()
+    x = df[["시가", "고가", "저가", "종가", "거래량"]].astype(float)
+    if (not np.isfinite(x.to_numpy()).all() or (x.iloc[:, :4] <= 0).any().any()
+            or (x["거래량"] < 0).any() or (x["고가"] < x[["시가", "종가", "저가"]].max(axis=1)).any()
+            or (x["저가"] > x[["시가", "종가"]].min(axis=1)).any()):
+        return unavailable(item, "OHLCV 값 이상")
+    o,h,l,c,v = (x[k] for k in ("시가", "고가", "저가", "종가", "거래량"))
+    if v.iloc[-1] <= 0 or v.iloc[-23:-3].mean() <= 0:
+        return unavailable(item, "거래량 0/거래 여부 확인 필요")
+    inv = inv or missing_investor()
+    ma = c.rolling(20).mean()
+    # 모집단 표준편차; 기존 pandas 기본 ddof=1과 달라질 수 있음.
+    sd = c.rolling(20).std(ddof=0)
+    up, lo = ma + 2*sd, ma - 2*sd
+    width = (up-lo)/ma*100
+    pb = (c-lo)/(up-lo).replace(0, np.nan)*100
+    relvol = v/v.shift(1).rolling(20).mean().replace(0, np.nan)
+    clv = ((c-l)/(h-l).replace(0,np.nan)).fillna(0.5)
+    wick = ((h-pd.concat([o,c],axis=1).max(axis=1))/(h-l).replace(0,np.nan)).fillna(0)
+    ret = c.pct_change()
+    now, m, u = float(c.iloc[-1]), float(ma.iloc[-1]), float(up.iloc[-1])
+    pct = float(pb.iloc[-1]) if pd.notna(pb.iloc[-1]) else 50.0
+    nonflat = bool(pd.notna(pb.iloc[-1]))
+    gap = (u/m-1)*100
+    dist = (now/m-1)*100
+    r1,r5 = float(ret.iloc[-1]*100), float((now/c.iloc[-6]-1)*100)
+    above = bool(now > m)
+    rising = bool(ma.iloc[-1] > ma.iloc[-6])
+    above_series = c > ma
+    crosses = np.flatnonzero((above_series & (c.shift(1) <= ma.shift(1))).to_numpy())
+    cross_i = int(crosses[-1]) if len(crosses) and above else None
+    age = len(c)-1-cross_i if cross_i is not None else None
+    cross_rv = float(relvol.iloc[cross_i]) if cross_i is not None and pd.notna(relvol.iloc[cross_i]) else None
+    # 현재 20일선 위 구간의 최초 상단 접근(%B>=80). 이후에 나타난 재점화도 별도 확인.
+    episode = cross_i if cross_i is not None else len(c)
+    events = [i for i in range(episode,len(c)) if pd.notna(pb.iloc[i]) and pb.iloc[i] >= 80
+              and (i == episode or pd.isna(pb.iloc[i-1]) or pb.iloc[i-1] < 80)]
+    def confirms(i):
+        return bool(pd.notna(relvol.iloc[i]) and relvol.iloc[i] >= 1.5 and ret.iloc[i] > 0
+                    and clv.iloc[i] >= .65 and wick.iloc[i] <= .35)
+    first_i = events[0] if events else None
+    confirmed_events = [i for i in events if confirms(i) and len(c)-1-i <= 20]
+    # 첫 접근 거래량 부족 후 실제 상단 돌파/재접근에서 확인되면 승격 허용.
+    breakouts = [i for i in range(max(episode,len(c)-21,1),len(c))
+                 if pb.iloc[i] >= 100 and pb.iloc[i-1] < 100 and confirms(i)]
+    confirmed = sorted(set(confirmed_events + breakouts))
+    confirm_i = confirmed[-1] if confirmed else None
+    confirm_age = len(c)-1-confirm_i if confirm_i is not None else None
+    rv = float(relvol.iloc[-1]) if pd.notna(relvol.iloc[-1]) else 0.0
+    first_rv = float(relvol.iloc[first_i]) if first_i is not None and pd.notna(relvol.iloc[first_i]) else None
+    near = nonflat and pct >= 80
+    # 거래량이 충분한 상단 접근 후 유지되는 경우, 매일 고거래량을 요구하지 않음.
+    walk = bool(near and (pb.tail(5)>=80).sum() >= 3 and up.iloc[-1] > up.iloc[-4]
+                and above_series.tail(3).all())
+    upper_rising = bool(up.iloc[-1] > up.iloc[-4])
+    expanding = bool(width.iloc[-1] > width.iloc[-2] and up.iloc[-1] > up.iloc[-2])
+    reject = bool(h.iloc[-1] >= up.iloc[-1] and (pct < 80 or (wick.iloc[-1] >= .5 and clv.iloc[-1] < .5)))
+    # ① 15: 현재 위치 4, 3일 유지 4, 기울기 4, 최근 돌파 3
+    s1 = (4 + 4*int(above_series.tail(3).all()) + 4*int(rising) + 3*int(age is not None and age <= 10)) if above else 0
+    # ② 10: 현재 %B
+    s2 = (10 if 80<=pct<=105 else 8 if 105<pct<=110 else 6 if 65<=pct<80 else 3 if 50<=pct<65 or 110<pct<=120 else 0) if nonflat else 0
+    # ③ 10: 절대 밴드 폭. 최근 5일 최소값은 압축 후 확장 단계도 평가.
+    base_gap = float((width.tail(5)/2).min())
+    s3 = (10 if base_gap<=3 else 8 if base_gap<=5 else 6 if base_gap<=7 else 3 if base_gap<=10 else 0) if nonflat else 0
+    # ④ 10: 날짜별 직전 120일로 계산, 압축 6 + 상승 방향 확장 4
+    q20 = width.shift(1).rolling(120).quantile(.2)
+    q40 = width.shift(1).rolling(120).quantile(.4)
+    squeezed = bool((width.tail(5)<=q20.tail(5)).any())
+    ref = width.iloc[-121:-1]
+    percentile = float((ref<=width.iloc[-1]).mean()*100)
+    s4 = (6 if squeezed else 3 if width.iloc[-1]<=q40.iloc[-1] else 0) + (4 if squeezed and expanding and above else 0) if nonflat else 0
+    # ⑤ 10: 워킹/초기 확장. 현재 상단 부근 3, 상단 상승 3, 5일 중 3회 4
+    s5 = 3*int(near) + 3*int(near and upper_rising) + 4*int(walk)
+    # ⑥ 25: 20일선 돌파 RVOL 5, 상단 확인 7, 3/20 5, 상승일 거래량 5, 종가 품질 3
+    def rv_score(r, mx):
+        if r is None or not np.isfinite(r): return 0
+        return mx if r>=2 else round(mx*.75) if r>=1.5 else round(mx*.4) if r>=1.2 else 0
+    ratio = float(v.tail(3).mean()/v.iloc[-23:-3].mean())
+    up_share = float(v.tail(3)[ret.tail(3)>0].sum()/max(1,v.tail(3).sum())*100)
+    v_cross = rv_score(cross_rv,5) if age is not None and age<=20 and ret.iloc[cross_i]>0 else 0
+    v_upper = rv_score(float(relvol.iloc[confirm_i]),7) if confirm_i is not None else 0
+    v_ratio = 5 if ratio>=1.5 else 3 if ratio>=1.2 else 1 if ratio>=1 else 0
+    v_up = (5 if up_share>=70 else 3 if up_share>=60 else 0) if ratio>=1 else 0
+    v_close = 3 if ret.iloc[-1]>0 and clv.iloc[-1]>=.7 and wick.iloc[-1]<=.3 else 1 if ret.iloc[-1]>0 and clv.iloc[-1]>=.5 else 0
+    s6 = v_cross+v_upper+v_ratio+v_up+v_close
+    # ⑦ 3, ⑧ 2: 모멘텀 보조
+    macd = c.ewm(span=12,adjust=False).mean()-c.ewm(span=26,adjust=False).mean()
+    sig = macd.ewm(span=9,adjust=False).mean(); hist = macd-sig
+    gc = bool(((hist>0)&(hist.shift(1)<=0)).tail(3).any())
+    s7 = int(hist.iloc[-1]>0)+int(gc and hist.iloc[-1]>0)+int(hist.iloc[-1]>hist.iloc[-2]>hist.iloc[-3])
+    rsi = wilder_rsi(c); r = float(rsi.iloc[-1])
+    s8 = 2 if 50<=r<70 and r>=rsi.iloc[-4] else 1 if 45<=r<75 else 0
+    # ⑨ 10: 결측이면 점수 상한을 숨기지 않고 미확인 표시
+    inv_ok = inv.get("수급점수") is not None
+    s9 = int(inv["수급점수"]) if inv_ok else 0
+    # ⑩ 5: 과열 안전장치
+    s10 = (3 if 0<=dist<=5 else 2 if 5<dist<=8 else 0) + (2 if 0<=r5<=7 else 1 if 7<r5<=12 else 0)
+    total = sum([s1,s2,s3,s4,s5,s6,s7,s8,s9,s10])
+    over = bool(dist>12 or r5>20 or r>=80 or pct>120)
+    # 최초 접근은 최근 확인 필요. 기존 워킹은 20일 이내 확인 이력으로 별도 평가.
+    eligible = bool(above and rising and near and confirm_age is not None and not reject and not over and inv_ok)
+    if not above:
+        status, stage = "⏸️ 관망(추세 미완성)", "20일선 아래/추세 미완성"
+    elif over or reject:
+        status, stage = "📌 눌림목 감시(단기과열)", "상단 밀림/돌파 실패 후보" if reject else "과열"
+    elif not inv_ok:
+        status, stage = "⚠️ 데이터 확인 대기", "수급 미확인"
+    elif near and confirm_age is None:
+        status, stage = "⚠️ 거래량 확인 대기", "상단 접근·거래량 확인 부족"
+    elif eligible and walk and total>=70:
+        status, stage = "📈 밴드 워킹(추세 지속)", "확인 거래량 이후 상단 추종"
+    elif eligible and confirm_age<=3 and age is not None and age<=10 and total>=70:
+        status, stage = "🔥 발사 대기(선취매 명당)", "상단 점화 초기"
+    elif age is not None and age<=3:
+        status, stage = "👀 관심 관찰(에너지 축적)", "20일선 돌파 초기"
     else:
-        s_ma20 = 8 + (6 if consec_3d_above else 0) + (6 if ma20_rising else 0)
-        flags = ["위(+8)"]
-        if consec_3d_above:
-            flags.append("3일연속(+6)")
-        if ma20_rising:
-            flags.append("20일선상승(+6)")
-        ma20_desc = " · ".join(flags)
-
-    # =========================================================================
-    # ② 볼린저밴드 상단 거리 — %B 지표 (15점)
-    # =========================================================================
-    bb_span = max(1e-9, up_now - lo_now)
-    pct_b = float((c_now - lo_now) / bb_span * 100.0)
-
-    if 80.0 <= pct_b <= 100.0:
-        s_bb = 15
-    elif 100.0 < pct_b <= 110.0:
-        s_bb = 13
-    elif 65.0 <= pct_b < 80.0:
-        s_bb = 10
-    elif (50.0 <= pct_b < 65.0) or (110.0 < pct_b <= 120.0):
-        s_bb = 5
-    else:
-        s_bb = 0
-
-    # =========================================================================
-    # ③ 볼린저 스퀴즈 — 최근 120거래일 밴드폭 비교 (10점)
-    # =========================================================================
-    bw_valid = bb_width.dropna()
-    bw_120 = bw_valid.tail(120)
-    curr_bw = float(bw_valid.iloc[-1])
-    prev_bw = float(bw_valid.iloc[-2])
-    q20 = float(bw_120.quantile(0.20))
-    q40 = float(bw_120.quantile(0.40))
-    width_pct = float((bw_120 <= curr_bw).mean() * 100.0)
-    hit_low20_5d = bool((bw_valid.iloc[-5:] <= q20).any())
-    bb_expanding = curr_bw > prev_bw
-
-    if hit_low20_5d and bb_expanding:
-        s_sqz = 10
-        sqz_desc = f"5일이내 하위20% + 확장시작 (현재 하위 {width_pct:.1f}%)"
-    elif hit_low20_5d:
-        s_sqz = 8
-        sqz_desc = f"5일이내 하위20% · 확장전 (현재 하위 {width_pct:.1f}%)"
-    elif curr_bw <= q40:
-        s_sqz = 5
-        sqz_desc = f"하위 20~40% 응축 (하위 {width_pct:.1f}%)"
-    else:
-        s_sqz = 0
-        sqz_desc = f"하위 40% 초과 (하위 {width_pct:.1f}%)"
-
-    # =========================================================================
-    # ④ MACD 상승 (10점)
-    # =========================================================================
-    gc_3d = any(
-        (macd.iloc[i] > signal.iloc[i]) and (macd.iloc[i - 1] <= signal.iloc[i - 1])
-        for i in (-1, -2, -3)
-    )
-    macd_above_sig = bool(macd.iloc[-1] > signal.iloc[-1])
-    hist_consec_up = bool(macd_hist.iloc[-1] > macd_hist.iloc[-2] > macd_hist.iloc[-3])
-    s_macd = (4 if gc_3d else 0) + (3 if macd_above_sig else 0) + (3 if hist_consec_up else 0)
-
-    macd_tags = []
-    if gc_3d:
-        macd_tags.append("3일내GC(+4)")
-    if macd_above_sig:
-        macd_tags.append("시그널위(+3)")
-    if hist_consec_up:
-        macd_tags.append("히스토그램연속↑(+3)")
-    macd_desc = " · ".join(macd_tags) if macd_tags else "미충족"
-
-    # =========================================================================
-    # ⑤ RSI(14) 상승 초입 (10점, 3일전 대비 하락 시 -2점)
-    # =========================================================================
-    if 55.0 <= rsi14 < 65.0:
-        s_rsi_base = 10
-    elif 50.0 <= rsi14 < 55.0:
-        s_rsi_base = 8
-    elif 65.0 <= rsi14 < 70.0:
-        s_rsi_base = 7
-    elif (45.0 <= rsi14 < 50.0) or (70.0 <= rsi14 < 75.0):
-        s_rsi_base = 3
-    else:
-        s_rsi_base = 0
-
-    rsi_falling = rsi14 < rsi_3d_ago
-    s_rsi = max(0, s_rsi_base - (2 if rsi_falling else 0))
-    rsi_desc = f"{rsi14:.1f} (3일전 {rsi_3d_ago:.1f}" + (", 하락 -2)" if rsi_falling else ", 상승/유지)")
-
-    # =========================================================================
-    # ⑥ 거래량 매집 (15점 = 비율 10점 + 상승일 거래량 비중 60%↑ 5점)
-    # =========================================================================
-    vol_ratio = float(vol.iloc[-3:].mean() / max(1.0, vol.iloc[-23:-3].mean()))
-    if 1.5 <= vol_ratio <= 3.0:
-        s_vol_base = 10
-    elif (1.2 <= vol_ratio < 1.5) or (vol_ratio > 3.0):
-        s_vol_base = 7
-    elif 1.0 <= vol_ratio < 1.2:
-        s_vol_base = 4
-    else:
-        s_vol_base = 0
-
-    last3_vol = vol.iloc[-3:]
-    last3_up = close.diff().iloc[-3:] > 0
-    up_vol_pct = float(last3_vol[last3_up].sum() / max(1.0, last3_vol.sum()) * 100.0)
-    s_vol_bonus = 5 if up_vol_pct >= 60.0 else 0
-    s_vol = s_vol_base + s_vol_bonus
-
-    # =========================================================================
-    # ⑦ 3일 외국인·기관 수급 (10점 = 누적 6점 + 2일이상 합산순매수 4점)
-    # =========================================================================
-    s_inv = int(inv["수급점수"])
-    inv_desc = f"{inv['수급상태']} · 합산순매수 {inv['순매수일수']}/3일"
-
-    # =========================================================================
-    # ⑧ 단기 과열 브레이크 (10점 = 이격률 5점 + 5일상승률 5점)
-    # =========================================================================
-    if 0.0 <= ma20_dist_pct <= 5.0:
-        s_oh_a = 5
-    elif 5.0 < ma20_dist_pct <= 8.0:
-        s_oh_a = 3
-    elif 8.0 < ma20_dist_pct <= 12.0:
-        s_oh_a = 1
-    else:
-        s_oh_a = 0
-
-    if 0.0 <= ret_5d <= 7.0:
-        s_oh_b = 5
-    elif 7.0 < ret_5d <= 12.0:
-        s_oh_b = 3
-    elif 12.0 < ret_5d <= 20.0:
-        s_oh_b = 1
-    else:
-        s_oh_b = 0
-
-    s_overheat = s_oh_a + s_oh_b
-    oh_desc = f"20일선 이격 {ma20_dist_pct:+.1f}%(+{s_oh_a}) · 5일 {ret_5d:+.1f}%(+{s_oh_b})"
-
-    # 최종 총점 (정확히 100점 만점)
-    score = int(s_ma20 + s_bb + s_sqz + s_macd + s_rsi + s_vol + s_inv + s_overheat)
-
-    # 상태 분류 (과열 0점 구간 진입 시 눌림목 감시 분류)
-    is_overheated = (ma20_dist_pct > 12.0) or (ret_5d > 20.0) or (rsi14 >= 75.0) or (pct_b > 120.0)
-    if is_overheated:
-        status = "📌 눌림목 감시(단기과열)"
-    elif score >= 70 and above_ma20:
-        status = "🔥 발사 대기(선취매 명당)"
-    elif score >= 50 and above_ma20:
-        status = "👀 관심 관찰(에너지 축적)"
-    else:
-        status = "⏸️ 관망(추세 미완성)"
-
-    score_details = [
-        {"항목": "① 20일선 안착 (20)", "현재 수치": ma20_desc, "배점 기준": "위+8 · 3일연속+6 · 20선상승+6", "획득": f"+{s_ma20}"},
-        {"항목": "② 볼린저 %B (15)", "현재 수치": f"%B {pct_b:.1f}%", "배점 기준": "80~100%(15) / 100~110%(13) / 65~80%(10)", "획득": f"+{s_bb}"},
-        {"항목": "③ 볼린저 스퀴즈 (10)", "현재 수치": sqz_desc, "배점 기준": "120일 하위20%+확장(10) / 확장전(8) / ~40%(5)", "획득": f"+{s_sqz}"},
-        {"항목": "④ MACD 상승 (10)", "현재 수치": macd_desc, "배점 기준": "3일내GC+4 · 시그널위+3 · 히스토그램연속↑+3", "획득": f"+{s_macd}"},
-        {"항목": "⑤ RSI(14) 초입 (10)", "현재 수치": rsi_desc, "배점 기준": "55~65(10) / 50~55(8) / 65~70(7), 하락시-2", "획득": f"+{s_rsi}"},
-        {"항목": "⑥ 거래량 매집 (15)", "현재 수치": f"{vol_ratio:.2f}배 · 상승일비중 {up_vol_pct:.0f}%", "배점 기준": "1.5~3배(10) + 상승일비중≥60%(+5)", "획득": f"+{s_vol}"},
-        {"항목": "⑦ 3일 외인·기관 수급 (10)", "현재 수치": inv_desc, "배점 기준": "동반+6 / 한쪽합산+(3) + 2일이상순매수(+4)", "획득": f"+{s_inv}"},
-        {"항목": "⑧ 단기 과열 브레이크 (10)", "현재 수치": oh_desc, "배점 기준": "이격0~5%(5) + 5일0~7%(5)", "획득": f"+{s_overheat}"},
-    ]
-
-    chart_df = pd.DataFrame({
-        "date": pd.to_datetime(df.index).strftime("%Y-%m-%d"),
-        "open": open_s.round(0),
-        "high": high.round(0),
-        "low": low_s.round(0),
-        "close": close.round(0),
-        "volume": vol.round(0),
-        "ma20": ma20.round(0),
-        "bb_up": bb_up.round(0),
-        "bb_lo": bb_lo.round(0),
-    }).tail(30)
-
-    metrics = {
-        "섹터": sector,
-        "종목코드": ticker,
-        "종목명": name,
-        "현재가": int(c_now),
-        "1일등락_%": round(ret_1d, 2),
-        "5일등락_%": round(ret_5d, 2),
-        "거래대금_억": int(trade_val_eok),
-        "20일선위": "O" if above_ma20 else "X",
-        "20일선이격_%": round(ma20_dist_pct, 2),
-        "볼린저_%B": round(pct_b, 1),
-        "스퀴즈백분위_%": round(width_pct, 1),
-        "RSI_14": round(rsi14, 1) if not math.isnan(rsi14) else 50.0,
-        "거래량배수": round(vol_ratio, 2),
-        "상승거래량비중_%": round(up_vol_pct, 0),
-        "수급상태": inv["수급상태"],
-        "수급점수": s_inv,
-        "수급방향": inv["수급방향"],
-        "외인3일": inv["외인3일"],
-        "기관3일": inv["기관3일"],
-        "손절가": stop_loss,
-        "손절_%": stop_pct,
-        "목표가": target_price,
-        "목표_%": target_pct,
-        "손익비": rr_ratio,
-        "패턴점수": score,
-        "상태분류": status,
-        "점수상세": score_details,
-    }
-    return metrics, chart_df.to_dict(orient="records")
+        status, stage = "👀 관심 관찰(에너지 축적)", "추세 확인/수렴 관찰"
+    # 목표/손절은 가격 예측 아닌 ATR 시나리오, 직전 고점은 참고.
+    tr = pd.concat([h-l,(h-c.shift()).abs(),(l-c.shift()).abs()],axis=1).max(axis=1)
+    atr = float(tr.tail(14).mean())
+    risk = max(atr*1.5,now*.01)
+    stop = max(1,int(math.floor(now-risk))); prev_high = float(h.iloc[-61:-1].max())
+    target = max(int(math.ceil(now))+1,int(math.ceil(prev_high if prev_high>now else now+2*max(atr,now*.005))))
+    risk_pct = (stop/now-1)*100; reward_pct=(target/now-1)*100
+    def fmt(z): return "-" if z is None or not np.isfinite(z) else f"{z:.2f}"
+    details = []
+    for title, val, rule, pts in [
+        ("① 20일선 돌파·안착 (15)",f"돌파 후 {age if age is not None else '-'}일 / 우상향 {rising}","위4 · 3일유지4 · 기울기4 · 10일내돌파3",s1),
+        ("② 상단 접근 %B (10)",f"{pct:.1f}%","80~105=10 · 105초과~110=8 · 65~80미만=6",s2),
+        ("③ 상단 이격률 (10)",f"현재 {gap:.2f}% / 최근5일 최소 {base_gap:.2f}%","최소 3/5/7/10% 이하 10/8/6/3",s3),
+        ("④ 스퀴즈·확장 (10)",f"백분위 {percentile:.1f}% / 수렴 {squeezed} / 확장 {expanding}","최근5일 하위20% 6점 · 상향확장4 · 그 외 하위40% 3",s4),
+        ("⑤ 밴드 워킹 (10)",f"최근5일 상단접근 {(pb.tail(5)>=80).sum()}회 / 워킹 {walk}","상단근접3 · 상단상승3 · 워킹4",s5),
+        ("⑥ 거래량·돌파 (25)",f"돌파 {fmt(cross_rv)}배 / 최초상단 {fmt(first_rv)}배 / 오늘 {rv:.2f}배 / 3일 {ratio:.2f}배",f"돌파 {v_cross}/5 · 상단확인 {v_upper}/7 · 3일 {v_ratio}/5 · 상승비중 {v_up}/5 · 종가 {v_close}/3",s6),
+        ("⑦ MACD (3)",f"GC {gc} / 히스토그램 {hist.iloc[-1]:.2f}","시그널위1 · 최근GC유지1 · 연속상승1",s7),
+        ("⑧ RSI (2)",f"{r:.1f}","50~70미만 상승·유지2 · 그 외 45~75미만1",s8),
+        ("⑨ 외인·기관 (10)",inv["수급상태"],"동반6/합산+3/한쪽+합산-1 · 합산+ 및 2일 이상4",s9),
+        ("⑩ 과열 방지 (5)",f"20일선 {dist:+.2f}% / 5일 {r5:+.2f}%","이격 0~5% 3 · 5~8% 2 · 5일 0~7% 2 · 7~12% 1",s10)]:
+        details.append({"항목":title,"현재 수치":val,"배점 기준":rule,"획득":f"+{pts}" if title[0]!="⑨" or inv_ok else "미확인 (0 반영)"})
+    chart = pd.DataFrame({"date":df.index.strftime("%Y-%m-%d"),"open":o,"high":h,"low":l,"close":c,"volume":v,"ma20":ma,"bb_up":up,"bb_lo":lo}).tail(30)
+    metrics = {"섹터":sector,"종목코드":ticker,"종목명":name,"현재가":int(now),"1일등락_%":round(r1,2),"5일등락_%":round(r5,2),
+        "거래대금_억":round(now*v.iloc[-1]/1e8,1),"20일선위":"O" if above else "X","20일선이격_%":round(dist,2),
+        "상단이격_%":round(gap,2),"돌파경과일":age,"볼린저_%B":round(pct,1) if nonflat else None,"스퀴즈백분위_%":round(percentile,1),
+        "RSI_14":round(r,1),"거래량배수":round(ratio,2),"당일거래량배수":round(rv,2),"최초상단거래량배수":first_rv,
+        "확인거래량배수":float(relvol.iloc[confirm_i]) if confirm_i is not None else None,"거래량확인경과일":confirm_age,
+        "상승거래량비중_%":round(up_share,1),"밴드워킹":walk,"거래량확인":confirm_i is not None,"상승단계":stage,
+        "수급상태":inv["수급상태"],"수급점수":inv.get("수급점수"),"수급방향":inv.get("수급방향"),"외인3일":inv.get("외인3일"),"기관3일":inv.get("기관3일"),
+        "손절가":stop,"손절_%":round(risk_pct,2),"목표가":target,"목표_%":round(reward_pct,2),"손익비":round(reward_pct/abs(risk_pct),2) if risk_pct<0 else None,
+        "패턴점수":int(total),"상태분류":status,"점수상세":details,"데이터상태":"정상" if inv_ok else "수급 미확인","기준일":df.index[-1].strftime("%Y-%m-%d"),"가격출처":source}
+    return metrics,chart.to_dict(orient="records")
 
 
-def build_sector_ranking(df_kr: pd.DataFrame, us_chg_map: dict) -> list[dict]:
+def build_sector_ranking(df_kr, us_chg_map):
     if df_kr.empty:
         return []
-    rows = []
-    for sec, g in df_kr.groupby("섹터"):
-        total_cnt = len(g)
-        buy_cnt = int((g["수급방향"] > 0).sum())
-        both_cnt = int((g["수급방향"] >= 10).sum())
-        sell_cnt = int((g["수급방향"] < 0).sum())
-        avg_score = round(float(g["패턴점수"].mean()), 1)
-        avg_5d = round(float(g["5일등락_%"].mean()), 1)
-        supply_score = int(g["수급점수"].sum())
-        etf = SECTOR_TO_US_ETF.get(sec, "")
-        etf_chg = us_chg_map.get(etf)
-        etf_str = f"{etf}({etf_chg:+.2f}%)" if (etf_chg is not None and not pd.isna(etf_chg)) else etf
-
-        if both_cnt >= 1 or (buy_cnt / max(1, total_cnt)) >= 0.6:
-            flow = "🔥 수급 강세"
-        elif buy_cnt > sell_cnt:
-            flow = "🟢 유입 우위"
-        elif sell_cnt > buy_cnt:
-            flow = "🔻 이탈 우위"
-        else:
-            flow = "⚖️ 혼조"
-
-        rows.append({
-            "섹터": sec,
-            "수급흐름": flow,
-            "매수우위": f"{buy_cnt}/{total_cnt}종목",
-            "수급합산": supply_score,
-            "평균점수": avg_score,
-            "5일평균_%": avg_5d,
-            "미국선행": etf_str,
-        })
-
-    rank_df = pd.DataFrame(rows).sort_values(
-        by=["수급합산", "평균점수", "5일평균_%"], ascending=[False, False, False]
-    ).reset_index(drop=True)
-    rank_df.insert(0, "순위", range(1, len(rank_df) + 1))
-    return rank_df.to_dict(orient="records")
+    rows=[]
+    for sec,g in df_kr.groupby("섹터"):
+        valid=g[g["패턴점수"].notna()]; known=valid[valid["수급점수"].notna()]
+        n=len(known); buy=int((known["수급방향"]>0).sum()); sell=int((known["수급방향"]<0).sum())
+        mean=round(float(known["수급점수"].mean()),2) if n else None
+        flow="수급 확인 부족" if n==0 or n<len(g)*.5 else ("🔥 수급 강세" if buy/n>=.6 else "🟢 유입 우위" if buy>sell else "🔻 이탈 우위" if sell>buy else "⚖️ 혼조")
+        etf=SECTOR_TO_US_ETF.get(sec,""); chg=us_chg_map.get(etf)
+        rows.append({"섹터":sec,"수급흐름":flow,"매수우위":f"{buy}/{n} 확인","수급확인":f"{n}/{len(g)}","수급평균":mean if n>=len(g)*.5 else None,
+                     "평균점수":round(float(valid["패턴점수"].mean()),1) if len(valid) else None,"5일평균_%":round(float(valid["5일등락_%"].mean()),1) if len(valid) else None,
+                     "미국선행":f"{etf}({chg:+.2f}%)" if chg is not None and pd.notna(chg) else etf})
+    rank=pd.DataFrame(rows).sort_values(["수급평균","평균점수","5일평균_%"],ascending=False,na_position="last").reset_index(drop=True)
+    rank.insert(0,"순위",[i+1 if pd.notna(v) else None for i,v in enumerate(rank["수급평균"])])
+    return rank.to_dict(orient="records")
 
 
 def run_cloud_scan() -> dict:
@@ -789,9 +701,9 @@ def run_cloud_scan() -> dict:
             charts_map[res["종목코드"]] = chart_30d
         us_etf = SECTOR_TO_US_ETF.get(sec, "")
         us_etf_chg = us_chg_map.get(us_etf)
-        us_fire = (us_etf_chg is not None and not pd.isna(us_etf_chg) and us_etf_chg >= 1.2) or (sec in hot_sectors)
+        us_fire = (us_etf_chg is not None and not pd.isna(us_etf_chg) and us_etf_chg >= 1.2)
         res["미국선행ETF"] = f"{us_etf}({us_etf_chg:+.2f}%)" if (us_etf_chg is not None and not pd.isna(us_etf_chg)) else us_etf
-        res["미국불씨"] = "🔥 점화" if us_fire else "-"
+        res["미국불씨"] = ("ETF 강세" if us_fire else "ETF 강세 미확인") + (" · 관련 뉴스(방향 미판정)" if sec in hot_sectors else "")
         res["최종우선순위"] = (
             "👑 최우선 타깃"
             if (res.get("상태분류") == "🔥 발사 대기(선취매 명당)" and us_fire)
@@ -832,16 +744,20 @@ def run_cloud_scan() -> dict:
         else:
             vix_tag = f" | 😌 VIX 안정({vix_val:.1f})"
 
-    if (nq_val >= 0.7 or kr_night_val >= 0.7) and krw_val <= 0.1:
-        idx_sig = f"🟢 [지수/시초가 강세] NQ=F({nq_val:+.2f}%){night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
+    nq_tag = f"NQ=F({nq_val:+.2f}%)" if pd.notna(us_chg_map.get("NQ=F")) else "NQ=F(미확인)"
+    if pd.isna(us_chg_map.get("KRW=X")) or (pd.isna(us_chg_map.get("NQ=F")) and night_chg is None and pd.isna(ewy_chg)):
+        idx_sig = "🟡 [시장 데이터 확인 대기] 주요 지표 조회 실패"
+    elif (nq_val >= 0.7 or kr_night_val >= 0.7) and krw_val <= 0.1:
+        idx_sig = f"🟢 [지수/시초가 강세] {nq_tag}{night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
     elif (nq_val <= -0.7 or kr_night_val <= -0.7) and krw_val >= 0.2:
-        idx_sig = f"🔴 [코스피 인버스 경보] NQ=F({nq_val:+.2f}%){night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
+        idx_sig = f"🔴 [코스피 인버스 경보] {nq_tag}{night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
     else:
-        idx_sig = f"🟡 [지수 관망/섹터 선별] NQ=F({nq_val:+.2f}%){night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
+        idx_sig = f"🟡 [지수 관망/섹터 선별] {nq_tag}{night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
 
     return {
-        "version": "V5.9 Cloud",
+        "version": "V6.0 Cloud",
         "updated_at": now_str,
+        "coverage": {"total": len(kr_rows), "valid": sum(r.get("패턴점수") is not None for r in kr_rows), "investor": sum(r.get("수급점수") is not None for r in kr_rows)},
         "index_signal": idx_sig,
         "correlation": corr_info,
         "sector_ranking": sector_ranking,
