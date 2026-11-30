@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-📱 Korea Quant V7.3 Cloud — 100점 패턴 · 돌파 거래량 · 밴드 워킹
+📱 Korea Quant V7.4 Cloud — 타깃 종목 클릭 차트 연동
 """
 import pandas as pd
 import plotly.graph_objects as go
@@ -9,7 +9,7 @@ import streamlit as st
 from v5_cloud_scanner import run_cloud_scan, KR_UNIVERSE, parse_universe_csv, run_backtest
 
 st.set_page_config(
-    page_title="Korea Quant V7.3",
+    page_title="Korea Quant V7.4",
     page_icon="📡",
     layout="centered",
     initial_sidebar_state="collapsed",
@@ -44,7 +44,7 @@ st.markdown(
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v73(universe) -> dict:
+def get_cached_scan_v74(universe) -> dict:
     return run_cloud_scan(universe)
 
 
@@ -84,7 +84,111 @@ def render_score_detail(row: pd.Series) -> None:
         st.caption("점수 세부 내역이 없습니다. 상단 [🔄 지금 다시 스캔]을 눌러주세요.")
 
 
-st.markdown("### 📡 Korea Quant V7.3 Cloud")
+def sync_chart_tab_selection() -> None:
+    """When the dedicated chart selector changes, mirror it to the target tab."""
+    selected = st.session_state.get("chart_stock_selector")
+    if selected:
+        st.session_state["target_chart_code"] = str(selected)
+
+
+def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: str = "stock_chart") -> None:
+    """Render a selected stock's candlestick, Bollinger bands, MA20 and volume chart."""
+    chart_data = charts_map.get(str(code), [])
+    if not chart_data:
+        st.warning(f"{row.get('종목명', code)} 차트 데이터가 없습니다. 가격 데이터 수집 상태를 확인하세요.")
+        return
+
+    cdf = pd.DataFrame(chart_data).copy()
+    required = {"date", "close"}
+    if not required.issubset(cdf.columns):
+        st.warning("차트 데이터에 날짜 또는 종가가 없어 차트를 표시할 수 없습니다.")
+        return
+
+    for col in ("open", "high", "low", "close", "volume", "ma20", "bb_up", "bb_lo"):
+        if col in cdf.columns:
+            cdf[col] = pd.to_numeric(cdf[col], errors="coerce")
+
+    cdf = cdf.dropna(subset=["date", "close"]).sort_values("date")
+    if cdf.empty:
+        st.warning("표시 가능한 차트 데이터가 없습니다.")
+        return
+
+    st.markdown(f"#### 📈 {row.get('종목명', code)} 주가 차트")
+    st.caption("일봉 · 캔들 · 20일 이동평균선 · 볼린저밴드 · 거래량")
+
+    latest = cdf.iloc[-1]
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("기준일", str(latest["date"]))
+    k2.metric("종가", f"{int(latest['close']):,}원")
+    ma20_value = latest.get("ma20")
+    k3.metric("20일선", f"{int(ma20_value):,}원" if pd.notna(ma20_value) else "미확인")
+    pct_b = row.get("볼린저_%B")
+    k4.metric("볼린저 %B", f"{float(pct_b):.1f}%" if pd.notna(pct_b) else "미확인")
+
+    fig = make_subplots(
+        rows=2, cols=1, shared_xaxes=True,
+        vertical_spacing=0.035, row_heights=[0.73, 0.27],
+    )
+
+    if {"open", "high", "low", "close"}.issubset(cdf.columns):
+        fig.add_trace(go.Candlestick(
+            x=cdf["date"], open=cdf["open"], high=cdf["high"],
+            low=cdf["low"], close=cdf["close"], name="일봉 캔들",
+            increasing_line_color="#d94b4b", increasing_fillcolor="#d94b4b",
+            decreasing_line_color="#3979c6", decreasing_fillcolor="#3979c6",
+        ), row=1, col=1)
+    else:
+        fig.add_trace(go.Scatter(
+            x=cdf["date"], y=cdf["close"], mode="lines", name="종가",
+            line=dict(color="#263238", width=2),
+        ), row=1, col=1)
+
+    if "ma20" in cdf.columns:
+        fig.add_trace(go.Scatter(
+            x=cdf["date"], y=cdf["ma20"], mode="lines", name="20일선",
+            line=dict(color="#e0a800", width=2.2),
+        ), row=1, col=1)
+    if "bb_up" in cdf.columns:
+        fig.add_trace(go.Scatter(
+            x=cdf["date"], y=cdf["bb_up"], mode="lines", name="볼린저 상단",
+            line=dict(color="#8b929a", width=1.2, dash="dot"),
+        ), row=1, col=1)
+    if "bb_lo" in cdf.columns:
+        fig.add_trace(go.Scatter(
+            x=cdf["date"], y=cdf["bb_lo"], mode="lines", name="볼린저 하단",
+            line=dict(color="#8b929a", width=1.2, dash="dot"),
+        ), row=1, col=1)
+
+    if "volume" in cdf.columns:
+        if {"open", "close"}.issubset(cdf.columns):
+            vol_colors = ["#d94b4b" if c >= o else "#3979c6" for o, c in zip(cdf["open"], cdf["close"])]
+        else:
+            vol_colors = ["#90a4ae"] * len(cdf)
+        fig.add_trace(go.Bar(
+            x=cdf["date"], y=cdf["volume"], name="거래량",
+            marker_color=vol_colors, showlegend=False,
+            hovertemplate="거래량: %{y:,.0f}<extra></extra>",
+        ), row=2, col=1)
+
+    fig.update_layout(
+        height=510,
+        margin=dict(l=8, r=8, t=42, b=8),
+        title=dict(text=f"{row.get('종목명', code)} ({code})", x=0.01, xanchor="left", font=dict(size=16)),
+        xaxis_rangeslider_visible=False,
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+        hovermode="x unified",
+        plot_bgcolor="white", paper_bgcolor="white",
+        uirevision=f"{key_prefix}_{code}",
+    )
+    fig.update_xaxes(type="category", nticks=8, showgrid=False, row=1, col=1)
+    fig.update_xaxes(type="category", nticks=8, showgrid=False, row=2, col=1)
+    fig.update_yaxes(tickformat=",", showgrid=True, gridcolor="#eeeeee", title_text="주가", row=1, col=1)
+    fig.update_yaxes(tickformat="~s", showgrid=True, gridcolor="#f2f2f2", title_text="거래량", row=2, col=1)
+    st.plotly_chart(fig, use_container_width=True, key=f"{key_prefix}_{code}")
+
+
+
+st.markdown("### 📡 Korea Quant V7.4 Cloud")
 
 universe = tuple(KR_UNIVERSE)
 with st.sidebar:
@@ -103,14 +207,14 @@ with st.sidebar:
 col_btn, col_info = st.columns([1.2, 1.8])
 with col_btn:
     if st.button("🔄 지금 다시 스캔", use_container_width=True, type="primary"):
-        get_cached_scan_v73.clear()
+        get_cached_scan_v74.clear()
         st.rerun()
 
-with st.spinner(f"{len(universe)}종목 V7.3 통합 분석 중..."):
-    data = get_cached_scan_v73(universe)
+with st.spinner(f"{len(universe)}종목 V7.4 분석 중..."):
+    data = get_cached_scan_v74(universe)
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V7.3 · 최신 수급 응답 선택 · 거래일 정합성 · 외인/기관 타깃 반영")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V7.4 · 타깃 종목 클릭 시 차트 바로보기 · 차트 탭 종목 선택 연동")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
@@ -176,8 +280,9 @@ with tab1:
     elif sel_stat == "⚠️ 확인 대기":
         view = view[view["최종우선순위"].str.contains("확인 대기", na=False)]
 
-    st.caption(f"조회 결과: {len(view)}종목 (종목 아래 버튼을 누르면 10개 항목 점수 세부 내역이 펼쳐집니다)")
+    st.caption(f"조회 결과: {len(view)}종목 · 종목명 버튼을 누르면 해당 종목 차트가 바로 펼쳐집니다.")
 
+    selected_target_code = str(st.session_state.get("target_chart_code", ""))
     for _, r in view.iterrows():
         prio = str(r.get("최종우선순위", ""))
         if "최우선" in prio:
@@ -239,6 +344,25 @@ with tab1:
             """,
             unsafe_allow_html=True,
         )
+        chart_col, hint_col = st.columns([1.0, 2.4])
+        with chart_col:
+            if st.button(
+                f"📈 {r.get('종목명')} 차트 보기",
+                key=f"target_chart_button_{str(r.get('종목코드'))}",
+                use_container_width=True,
+            ):
+                st.session_state["target_chart_code"] = str(r.get("종목코드"))
+                st.session_state["chart_stock_selector"] = str(r.get("종목코드"))
+                selected_target_code = str(r.get("종목코드"))
+        with hint_col:
+            if selected_target_code == str(r.get("종목코드")):
+                st.caption("선택된 종목 · 아래 차트 표시 중")
+        if selected_target_code == str(r.get("종목코드")):
+            with st.container(border=True):
+                render_stock_chart(str(r.get("종목코드")), r, charts_map, key_prefix="target_chart")
+                if st.button("차트 닫기", key=f"close_target_chart_{str(r.get('종목코드'))}"):
+                    st.session_state.pop("target_chart_code", None)
+                    st.rerun()
         with st.expander(f"🔍 {r.get('종목명')} 점수 세부 내역 ({r.get('패턴점수')} / 100점)"):
             render_score_detail(r)
 
@@ -387,9 +511,24 @@ with tab4:
 
 with tab5:
     if not df_kr.empty:
-        stock_labels = [f"[{r['섹터']}] {r['종목명']} ({r['종목코드']}) - {r['패턴점수']}점" for _, r in df_kr.iterrows()]
-        sel_idx = st.selectbox("종목 선택 (우선순위순)", range(len(stock_labels)), format_func=lambda i: stock_labels[i])
-        row = df_kr.iloc[sel_idx]
+        stock_codes = df_kr["종목코드"].astype(str).tolist()
+        code_to_label = {
+            str(r["종목코드"]): f"[{r['섹터']}] {r['종목명']} ({r['종목코드']}) - {r['패턴점수']}점"
+            for _, r in df_kr.iterrows()
+        }
+        preferred_code = str(st.session_state.get("target_chart_code", stock_codes[0]))
+        if preferred_code not in stock_codes:
+            preferred_code = stock_codes[0]
+        default_index = stock_codes.index(preferred_code)
+        selected_code = st.selectbox(
+            "종목 선택 (타깃에서 선택한 종목과 연동)",
+            stock_codes,
+            index=default_index,
+            format_func=lambda code: code_to_label.get(str(code), str(code)),
+            key="chart_stock_selector",
+            on_change=sync_chart_tab_selection,
+        )
+        row = df_kr[df_kr["종목코드"].astype(str) == str(selected_code)].iloc[0]
         code = str(row["종목코드"])
 
         m1, m2, m3 = st.columns(3)
@@ -401,65 +540,7 @@ with tab5:
             f"**{row.get('수급상태', '-')}** | 🛡️ 손절: **{int(row.get('손절가', 0)):,}원 ({row.get('손절_%', 0):+.1f}%)** | "
             f"🎯 참고 목표: **{int(row.get('목표가', 0)):,}원 ({row.get('목표_%', 0):+.1f}%)**"
         )
-
-        chart_data = charts_map.get(code, [])
-        if chart_data:
-            cdf = pd.DataFrame(chart_data)
-            fig = make_subplots(
-                rows=2, cols=1, shared_xaxes=True,
-                vertical_spacing=0.04, row_heights=[0.74, 0.26]
-            )
-
-            if {"open", "high", "low", "close"}.issubset(cdf.columns):
-                fig.add_trace(go.Candlestick(
-                    x=cdf["date"], open=cdf["open"], high=cdf["high"],
-                    low=cdf["low"], close=cdf["close"], name="캔들",
-                    increasing_line_color="#e53935", increasing_fillcolor="#e53935",
-                    decreasing_line_color="#1e88e5", decreasing_fillcolor="#1e88e5",
-                ), row=1, col=1)
-
-            fig.add_trace(go.Scatter(
-                x=cdf["date"], y=cdf["close"], mode="lines", name="종가",
-                line=dict(color="#000000", width=1.8),
-            ), row=1, col=1)
-
-            fig.add_trace(go.Scatter(
-                x=cdf["date"], y=cdf["ma20"], mode="lines", name="20일선",
-                line=dict(color="#FFD600", width=2.6),
-            ), row=1, col=1)
-
-            fig.add_trace(go.Scatter(
-                x=cdf["date"], y=cdf["bb_up"], mode="lines", name="밴드상단",
-                line=dict(color="#9e9e9e", width=1.1, dash="dot"),
-            ), row=1, col=1)
-            fig.add_trace(go.Scatter(
-                x=cdf["date"], y=cdf["bb_lo"], mode="lines", name="밴드하단",
-                line=dict(color="#9e9e9e", width=1.1, dash="dot"),
-            ), row=1, col=1)
-
-            if "volume" in cdf.columns:
-                vol_colors = [
-                    "#ef5350" if c >= o else "#42a5f5"
-                    for o, c in zip(cdf["open"], cdf["close"])
-                ]
-                fig.add_trace(go.Bar(
-                    x=cdf["date"], y=cdf["volume"], name="거래량",
-                    marker_color=vol_colors, showlegend=False,
-                ), row=2, col=1)
-
-            fig.update_layout(
-                height=440,
-                margin=dict(l=8, r=8, t=28, b=10),
-                xaxis_rangeslider_visible=False,
-                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-                plot_bgcolor="white",
-                paper_bgcolor="white",
-            )
-            fig.update_xaxes(type="category", nticks=6)
-            fig.update_yaxes(tickformat=",", showgrid=True, gridcolor="#eeeeee", row=1, col=1)
-            fig.update_yaxes(tickformat=",", showgrid=True, gridcolor="#f2f2f2", row=2, col=1)
-            st.plotly_chart(fig, use_container_width=True)
-
+        render_stock_chart(code, row, charts_map, key_prefix="chart_tab")
         st.caption("손절·목표 가격은 ATR 및 직전 고점 기반 가정값이며 실제 체결가 또는 예상 수익률이 아닙니다.")
         st.markdown(f"##### 📋 {row['종목명']} 점수 세부 내역")
         render_score_detail(row)

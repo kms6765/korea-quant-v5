@@ -1504,7 +1504,7 @@ def run_cloud_scan(universe=None) -> dict:
     apply_integrated_ranking(kr_rows, links, event_scores, market_risk, market_known)
     df_kr = (pd.DataFrame(kr_rows).sort_values(['_rank','통합점수','타깃종합점수','수급평가점수','패턴점수','거래량배수'],ascending=[True,False,False,False,False,False],na_position='last').drop(columns=['_rank']).reset_index(drop=True))
     return {
-        "version": "V7.3 Cloud",
+        "version": "V7.4 Cloud · chart-linked",
         "supply_stocks":supply_stocks,"supply_sectors":supply_sectors,
         "us_links": links, "events": events, "event_scores":event_scores,
         "market_risk":bool(market_risk), "market_known":bool(market_known),
