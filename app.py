@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-📱 Korea Quant V7.0 Cloud — 100점 패턴 · 돌파 거래량 · 밴드 워킹
+📱 Korea Quant V7.1 Cloud — 100점 패턴 · 돌파 거래량 · 밴드 워킹
 """
 import pandas as pd
 import plotly.graph_objects as go
@@ -9,7 +9,7 @@ import streamlit as st
 from v5_cloud_scanner import run_cloud_scan, KR_UNIVERSE, parse_universe_csv, run_backtest
 
 st.set_page_config(
-    page_title="Korea Quant V7.0",
+    page_title="Korea Quant V7.1",
     page_icon="📡",
     layout="centered",
     initial_sidebar_state="collapsed",
@@ -44,7 +44,7 @@ st.markdown(
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v70(universe) -> dict:
+def get_cached_scan_v71(universe) -> dict:
     return run_cloud_scan(universe)
 
 
@@ -70,7 +70,7 @@ def render_score_detail(row: pd.Series) -> None:
         st.caption("점수 세부 내역이 없습니다. 상단 [🔄 지금 다시 스캔]을 눌러주세요.")
 
 
-st.markdown("### 📡 Korea Quant V7.0 Cloud")
+st.markdown("### 📡 Korea Quant V7.1 Cloud")
 
 universe = tuple(KR_UNIVERSE)
 with st.sidebar:
@@ -89,14 +89,14 @@ with st.sidebar:
 col_btn, col_info = st.columns([1.2, 1.8])
 with col_btn:
     if st.button("🔄 지금 다시 스캔", use_container_width=True, type="primary"):
-        get_cached_scan_v70.clear()
+        get_cached_scan_v71.clear()
         st.rerun()
 
-with st.spinner(f"{len(universe)}종목 V7.0 통합 분석 중..."):
-    data = get_cached_scan_v70(universe)
+with st.spinner(f"{len(universe)}종목 V7.1 통합 분석 중..."):
+    data = get_cached_scan_v71(universe)
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V7.0 · 일봉 확정 · 순환매 · 미국 시차 · 정책/뉴스")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V7.1 · 일봉 확정 · 순환매 · 미국 시차 · 정책/뉴스")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
@@ -128,7 +128,7 @@ df_us_news = pd.DataFrame(data.get("us_news", []))
 df_kr_policy = pd.DataFrame(data.get("kr_policy_news", []))
 charts_map = data.get("charts_30d", {})
 
-tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs(["🔥 수급·타깃", "🇰🇷 정책·정부", "🌙 야간·미장", "📰 미국속보", "📈 차트", "🔎 테마·연계", "🧪 백테스트"])
+tab1, tab8, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs(["🔥 타깃", "💰 수급·순환매", "🇰🇷 정책·정부", "🌙 야간·미장", "📰 미국속보", "📈 차트", "🔎 테마·연계", "🧪 백테스트"])
 if data.get("market_risk"):
     st.warning("시장 위험 경보: 신규 진입 후보를 위험 확인 대기로 분류했습니다. 내부 기준이며 매매 지시가 아닙니다.")
 elif not data.get("market_known"):
@@ -137,23 +137,7 @@ else:
     st.caption("시장 위험 경보 없음은 안전을 보장하지 않습니다. 지표 결측·시각을 함께 확인하세요.")
 
 with tab1:
-    if not df_rank.empty:
-        st.markdown("##### 🏆 관심 섹터 순환매 (100점)")
-        rm = data.get("rotation_meta", {})
-        st.caption(f"기준일 {rm.get('기준일') or '미확인'} · 동일 기준일/27일 이력 {rm.get('비교종목',0)}/{rm.get('전체종목',0)}종목. 관심종목 기준이며 시장 전체 순위가 아닙니다.")
-        if df_rank["순환점수"].isna().all():
-            st.warning("확인 가능한 종합 순환매 순위가 없습니다. 가격 기반 잠정 점수(80점)와 데이터 확인률을 참고하세요.")
-        st.dataframe(df_rank[["순위","섹터","순환단계","순환점수","가격순환점수","RS3_%p","점유율변화배수","수급강도_%","상승비율_%","RS순위개선","가격확인","수급확인"]], use_container_width=True, hide_index=True)
-        st.caption("RS=관심종목 동일가중 수익률 대비 초과수익률. 거래대금=종가×거래량 추정. 점유율 변화=최근 3일 평균 / 직전 20일 평균. 양의 RS순위개선=3거래일 전보다 상승. 수급 미확인 시 종합점수/순위 미부여.")
-        with st.expander("🔍 섹터별 세부 점수·수급·순환 변화"):
-            sec_name = st.selectbox("세부 섹터", df_rank["섹터"].tolist(), key="rotation_detail")
-            sr = df_rank.loc[df_rank["섹터"]==sec_name].iloc[0]
-            st.dataframe(pd.DataFrame(sr["점수상세"]),hide_index=True,use_container_width=True)
-            st.write(f"3일 RS: {sr['이전RS3_%p']} → {sr['RS3_%p']} %p · RS 순위: {sr['3일전RS순위']} → {sr['RS순위']}")
-            st.write(f"3일 평균 거래대금 점유율: {sr['거래대금점유율_%']}% · 20일선 돌파 확산: {sr['20일선돌파비율_%']}%")
-            st.write(f"수급: {sr['수급흐름']} · {sr['매수우위']} · 미국 참고: {sr['미국선행']}")
-        st.caption("거래량·과열·수급 필터 유지. 기본 정렬=패턴 70% + 섹터 30%; 통합점수는 미국 시차 가감점(±5) 및 뉴스·정책 가감점(±2)을 더하고 0~100으로 제한합니다. 섹터 미확인 종목은 통합점수 미산정.")
-
+    st.caption("종목 진입 우선순위입니다. 별도의 외인·기관·섹터·미국 연계 순위는 수급·순환매 탭에서 확인하세요.")
     st.divider()
     c1, c2 = st.columns(2)
     with c1:
@@ -220,6 +204,7 @@ with tab1:
                     <b>총점 {r.get('패턴점수')}점</b> · 추정 거래대금 {tv:,}억<br>
                     20일선: <b>{r.get('20일선위')}</b>({ma20_gap:+.1f}%) · %B: <b>{r.get('볼린저_%B')}%</b> · 스퀴즈: {r.get('스퀴즈백분위_%')}% · RSI: <b>{r.get('RSI_14')}</b> · 거래량: {r.get('거래량배수')}배<br>
                     섹터 순환: <b>{sec_text}</b> · {r.get('섹터순환단계','-')} · 통합점수 <b>{combined_text}</b> · 미국 {r.get("미국가감점",0):+.1f} · 뉴스/정책 {r.get("뉴스정책가감점",0):+.1f}<br>
+                    수급 연계(100점): <b>{r.get('수급연계점수') if pd.notna(r.get('수급연계점수')) else '미산정'}</b> · {r.get('수급연계구분','-')}<br>
                     상승 단계: <b>{r.get('상승단계','-')}</b> · 상단 이격 {r.get('상단이격_%','-')}% · 당일 거래량 {r.get('당일거래량배수','-')}배<br>
                     기준일: {r.get('기준일','-')} ({r.get('가격출처','-')}) · 수급(3일): <b>{r.get('수급상태', '-')}</b> | 미선행: <b>{r.get('미국선행ETF')}</b> {r.get('미국불씨')}
                 </div>
@@ -234,6 +219,79 @@ with tab1:
         )
         with st.expander(f"🔍 {r.get('종목명')} 점수 세부 내역 ({r.get('패턴점수')} / 100점)"):
             render_score_detail(r)
+
+with tab8:
+    st.subheader("수급 · 섹터 순환매 · 미국 연계")
+    st.caption("종목 외인·기관 수급 40점 + 국내 섹터 수급 35점 + 미국 관련 섹터 주가 강도 25점. 기존 진입 점수와 별도이며, 미국 점수는 미국 투자자 순매수 데이터가 아닙니다.")
+    ss=pd.DataFrame(data.get('supply_stocks',[]))
+    sc=pd.DataFrame(data.get('supply_sectors',[]))
+    if not ss.empty and not sc.empty:
+        m1,m2,m3=st.columns(3)
+        m1.metric('수급 비교 가능',f"{int(ss['수급비교가능'].sum())}/{len(ss)}")
+        m2.metric('국내 섹터 확인',f"{sc['국내섹터수급점수'].notna().sum()}/{len(sc)}")
+        m3.metric('미국 시차 기준 충족',f"{int(sc['미국연계검증'].sum())}/{len(sc)}")
+        if not ss['수급비교가능'].any():
+            st.warning('가격 기준일과 일치하는 외인·기관 수급이 없습니다. 아래 조회 상태를 확인하세요. 미확인 값은 0점/0주로 대체하지 않습니다.')
+        st.markdown('##### ① 섹터별 수급·미국 연계 순위 (60점)')
+        sector_order=st.selectbox('섹터 정렬',['국내+미국 연계','국내 수급','외인 수급','기관 수급','거래대금 비중','기존 순환매'],key='supply_sector_sort')
+        sortcols={'국내+미국 연계':'섹터연계점수','국내 수급':'국내섹터수급점수','외인 수급':'섹터외인강도_%','기관 수급':'섹터기관강도_%','거래대금 비중':'거래대금점유율변화배수','기존 순환매':'순환점수'}
+        if sector_order=='국내+미국 연계':
+            sc=sc.assign(_group=sc['섹터연계점수구분'].map({'시차 기준 충족':0,'잠정':1,'미산정':2})).sort_values(['_group','섹터연계점수'],ascending=[True,False],na_position='last').drop(columns='_group')
+        else: sc=sc.sort_values(sortcols[sector_order],ascending=False,na_position='last')
+        sc_cols=['섹터','섹터연계순위','섹터연계점수','섹터연계점수구분','국내섹터수급순위','국내섹터수급점수','섹터외인강도_%','섹터기관강도_%','거래대금점유율변화배수','미국티커','미국등락률_%','미국연계점수','미국연계상태','순환매순위','순환단계','수급확인']
+        st.dataframe(sc[['섹터','섹터연계순위','섹터연계점수','섹터연계점수구분','국내섹터수급점수','섹터외인강도_%','섹터기관강도_%','미국등락률_%','미국연계점수','순환매순위','수급확인']],hide_index=True,use_container_width=True)
+        with st.expander('섹터 전체 수치 · 연계 티커 및 순환 단계'):
+            st.dataframe(sc[sc_cols],hide_index=True,use_container_width=True)
+        st.caption('섹터 점수는 국내 35 + 미국 25 = 60점. 순위는 시차 기준 충족/잠정 그룹별로 산정하며, 국내 순위는 미국 확인 여부와 무관합니다.')
+        with st.expander('섹터 점수 세부 내역'):
+            chosen=st.selectbox('섹터 선택',sc['섹터'].tolist(),key='supply_sector_detail')
+            rr=sc.loc[sc['섹터']==chosen].iloc[0]
+            st.dataframe(pd.DataFrame([{'항목':k,'획득':rr.get(f),'배점':mx} for k,f,mx in [('외인 강도','섹터외인점수',10),('기관 강도','섹터기관점수',10),('거래대금 점유율 변화','섹터거래대금점수',10),('순매수 종목 확산','섹터매수확산점수',5),('미국 관련 가격 강도','미국연계점수',25)]]),hide_index=True,use_container_width=True)
+            st.write(f"미국 기준시각: {rr.get('미국기준시각') or '-'} / {rr.get('미국연계상태')}")
+        st.markdown('##### ② 종목별 외인·기관·거래량 및 연계 순위 (100점)')
+        x,y=st.columns(2)
+        with x: sf=st.selectbox('수급 섹터',['전체']+sorted(ss['섹터'].unique()),key='supply_stock_sector')
+        with y: mode=st.selectbox('정렬 기준',['수급연계 100점','국내 수급 75점','외인 3일 강도','기관 3일 강도','당일 거래량 배수','3일 거래량 배수','거래대금','외인 1일 순매수(주)','기관 1일 순매수(주)','외인 5일 순매수(주)','기관 5일 순매수(주)'],key='supply_stock_sort')
+        fields={'수급연계 100점':'수급연계점수','국내 수급 75점':'국내수급점수','외인 3일 강도':'외인강도_%','기관 3일 강도':'기관강도_%','당일 거래량 배수':'당일거래량배수','3일 거래량 배수':'거래량배수','거래대금':'거래대금_억','외인 1일 순매수(주)':'외인1일','기관 1일 순매수(주)':'기관1일','외인 5일 순매수(주)':'외인5일','기관 5일 순매수(주)':'기관5일'}
+        view_supply=ss.copy() if sf=='전체' else ss[ss['섹터']==sf].copy()
+        if mode=='수급연계 100점':
+            view_supply=view_supply.assign(_group=view_supply['수급연계구분'].map({'시차 기준 충족':0,'잠정':1,'미산정':2})).sort_values(['_group','수급연계점수'],ascending=[True,False],na_position='last').drop(columns='_group')
+        else: view_supply=view_supply.sort_values(fields[mode],ascending=False,na_position='last')
+        cols=['종목명','섹터','수급연계순위','수급연계점수','수급연계구분','국내수급순위','국내수급점수','종목수급점수','국내섹터수급점수','미국연계점수','외인순위','기관순위','외인강도_%','기관강도_%','외인1일','기관1일','외인3일','기관3일','외인5일','기관5일','당일거래량배수','거래량배수','거래대금_억','수급기준일','수급상태']
+        st.dataframe(view_supply.reindex(columns=['종목명','섹터','수급연계순위','수급연계점수','수급연계구분','외인강도_%','기관강도_%','외인3일','기관3일','당일거래량배수','국내섹터수급점수','미국연계점수','수급상태']),hide_index=True,use_container_width=True)
+        with st.expander('종목별 1·3·5일 수급 및 전체 순위'):
+            st.dataframe(view_supply.reindex(columns=cols),hide_index=True,use_container_width=True)
+        st.caption('수급 강도 = 3일 순매수 주수 ÷ 동일 3일 거래량 × 100. 1/3/5일 값은 주 단위이며 순매수 금액이 아닙니다. 거래대금은 종가×거래량 추정. 순위는 전체 관심종목 기준입니다.')
+        if not view_supply.empty:
+            with st.expander('종목별 점수 세부 내역'):
+                code=st.selectbox('수급 종목',view_supply['종목코드'].tolist(),format_func=lambda k:str(view_supply.loc[view_supply['종목코드']==k,'종목명'].iloc[0]),key='supply_stock_detail')
+                r=view_supply.loc[view_supply['종목코드']==code].iloc[0]
+                st.dataframe(pd.DataFrame([{'항목':n,'획득':r.get(f),'배점':mx} for n,f,mx in [('외인 강도','외인점수',15),('기관 강도','기관점수',15),('합산 순매수 지속','수급지속점수',10),('국내 섹터','국내섹터수급점수',35),('미국 관련 섹터','미국연계점수',25)]]),hide_index=True,use_container_width=True)
+                st.write(f"미국: {r.get('미국티커') or '-'} / {r.get('미국기준시각') or '-'} / {r.get('미국연계상태')}")
+        with st.expander('조회 실패 및 기준일 진단'):
+            st.dataframe(ss.loc[~ss['수급비교가능'],['섹터','종목명','기준일','가격기준일','수급기준일','수급상태','데이터상태']],hide_index=True,use_container_width=True)
+        st.download_button('종목 수급 CSV',ss.to_csv(index=False).encode('utf-8-sig'),'supply_stocks.csv','text/csv')
+        st.download_button('섹터 수급 CSV',sc.to_csv(index=False).encode('utf-8-sig'),'supply_sectors.csv','text/csv')
+    else:
+        st.info('수급 분석 결과가 없습니다.')
+    st.divider()
+    if not df_rank.empty:
+        st.markdown("##### 🏆 관심 섹터 순환매 (100점)")
+        rm = data.get("rotation_meta", {})
+        st.caption(f"기준일 {rm.get('기준일') or '미확인'} · 동일 기준일/27일 이력 {rm.get('비교종목',0)}/{rm.get('전체종목',0)}종목. 관심종목 기준이며 시장 전체 순위가 아닙니다.")
+        if df_rank["순환점수"].isna().all():
+            st.warning("확인 가능한 종합 순환매 순위가 없습니다. 가격 기반 잠정 점수(80점)와 데이터 확인률을 참고하세요.")
+        st.dataframe(df_rank[["순위","섹터","순환단계","순환점수","가격순환점수","RS3_%p","점유율변화배수","수급강도_%","상승비율_%","RS순위개선","가격확인","수급확인"]], use_container_width=True, hide_index=True)
+        st.caption("RS=관심종목 동일가중 수익률 대비 초과수익률. 거래대금=종가×거래량 추정. 점유율 변화=최근 3일 평균 / 직전 20일 평균. 양의 RS순위개선=3거래일 전보다 상승. 수급 미확인 시 종합점수/순위 미부여.")
+        with st.expander("🔍 섹터별 세부 점수·수급·순환 변화"):
+            sec_name = st.selectbox("세부 섹터", df_rank["섹터"].tolist(), key="rotation_detail")
+            sr = df_rank.loc[df_rank["섹터"]==sec_name].iloc[0]
+            st.dataframe(pd.DataFrame(sr["점수상세"]),hide_index=True,use_container_width=True)
+            st.write(f"3일 RS: {sr['이전RS3_%p']} → {sr['RS3_%p']} %p · RS 순위: {sr['3일전RS순위']} → {sr['RS순위']}")
+            st.write(f"3일 평균 거래대금 점유율: {sr['거래대금점유율_%']}% · 20일선 돌파 확산: {sr['20일선돌파비율_%']}%")
+            st.write(f"수급: {sr['수급흐름']} · {sr['매수우위']} · 미국 참고: {sr['미국선행']}")
+        st.caption("거래량·과열·수급 필터 유지. 기본 정렬=패턴 70% + 섹터 30%; 통합점수는 미국 시차 가감점(±5) 및 뉴스·정책 가감점(±2)을 더하고 0~100으로 제한합니다. 섹터 미확인 종목은 통합점수 미산정.")
+
 
 with tab2:
     st.markdown("##### 🏛️ 국내 정부 부처·정책 관련 뉴스 (최근 3일)")
@@ -415,7 +473,7 @@ with tab6:
 
 with tab7:
     st.subheader("단기 가격·거래량 백테스트")
-    st.warning("과거 외인·기관 수급, 당시 정책/뉴스, 당시 종목 구성 이력이 없어 가격·거래량 90점 전략만 검증합니다. V7.0 전체 전략의 수익률이 아닙니다.")
+    st.warning("과거 외인·기관 수급, 당시 정책/뉴스, 당시 종목 구성 이력이 없어 가격·거래량 90점 전략만 검증합니다. V7.1 전체 전략의 수익률이 아닙니다.")
     st.caption("신호일 확정 종가까지 평가 → 다음 거래일 시가 가정 진입 → 1·3·5·10거래일째 종가 가정 청산. 종목별 10일 신호 중복 제외. 거래비용은 입력한 왕복 비율 차감. 체결·상하한가·기업행동은 완전 재현하지 못합니다.")
     options={r[1]:r for r in universe}
     with st.form('backtest_v70'):
