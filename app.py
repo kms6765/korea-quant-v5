@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-📱 Korea Quant V6.0 Cloud — 100점 패턴 · 돌파 거래량 · 밴드 워킹
+📱 Korea Quant V6.1 Cloud — 100점 패턴 · 돌파 거래량 · 밴드 워킹
 """
 import pandas as pd
 import plotly.graph_objects as go
@@ -9,7 +9,7 @@ import streamlit as st
 from v5_cloud_scanner import run_cloud_scan
 
 st.set_page_config(
-    page_title="Korea Quant V6.0",
+    page_title="Korea Quant V6.1",
     page_icon="📡",
     layout="centered",
     initial_sidebar_state="collapsed",
@@ -44,7 +44,7 @@ st.markdown(
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v60() -> dict:
+def get_cached_scan_v61() -> dict:
     return run_cloud_scan()
 
 
@@ -65,7 +65,7 @@ def render_score_detail(row: pd.Series) -> None:
         st.caption("점수 세부 내역이 없습니다. 상단 [🔄 지금 다시 스캔]을 눌러주세요.")
 
 
-st.markdown("### 📡 Korea Quant V6.0 Cloud")
+st.markdown("### 📡 Korea Quant V6.1 Cloud")
 
 col_btn, col_info = st.columns([1.2, 1.8])
 with col_btn:
@@ -73,11 +73,11 @@ with col_btn:
         st.cache_data.clear()
         st.rerun()
 
-with st.spinner("10대 섹터(55종목) V6.0 정밀 100점 채점·수급·정책 스캔 중..."):
-    data = get_cached_scan_v60()
+with st.spinner("10대 섹터(55종목) V6.1 정밀 100점 채점·수급·정책 스캔 중..."):
+    data = get_cached_scan_v61()
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V6.0 · 일봉 확정 기준 · 거래량 확인 · 밴드 워킹")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V6.1 · 일봉 확정 기준 · 밴드 워킹 · 섹터 순환매")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
@@ -113,10 +113,21 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs(["🔥 수급·타깃", "🇰🇷 정책�
 
 with tab1:
     if not df_rank.empty:
-        st.markdown("##### 🏆 10대 관심 섹터 수급 평균 순위")
-        show_rank = df_rank[["순위", "섹터", "수급흐름", "매수우위", "수급확인", "수급평균", "평균점수", "5일평균_%", "미국선행"]]
-        st.dataframe(show_rank, use_container_width=True, hide_index=True)
-        st.caption("관심종목 수급 평균 기준이며 시장 전체 순환매 순위는 아닙니다. 확인률 50% 미만은 순위 제외.")
+        st.markdown("##### 🏆 10대 관심 섹터 순환매 (100점)")
+        rm = data.get("rotation_meta", {})
+        st.caption(f"기준일 {rm.get('기준일') or '미확인'} · 동일 기준일/27일 이력 {rm.get('비교종목',0)}/{rm.get('전체종목',0)}종목. 관심종목 기준이며 시장 전체 순위가 아닙니다.")
+        if df_rank["순환점수"].isna().all():
+            st.warning("확인 가능한 종합 순환매 순위가 없습니다. 가격 기반 잠정 점수(80점)와 데이터 확인률을 참고하세요.")
+        st.dataframe(df_rank[["순위","섹터","순환단계","순환점수","가격순환점수","RS3_%p","점유율변화배수","수급강도_%","상승비율_%","RS순위개선","가격확인","수급확인"]], use_container_width=True, hide_index=True)
+        st.caption("RS=관심종목 동일가중 수익률 대비 초과수익률. 거래대금=종가×거래량 추정. 점유율 변화=최근 3일 평균 / 직전 20일 평균. 양의 RS순위개선=3거래일 전보다 상승. 수급 미확인 시 종합점수/순위 미부여.")
+        with st.expander("🔍 섹터별 세부 점수·수급·순환 변화"):
+            sec_name = st.selectbox("세부 섹터", df_rank["섹터"].tolist(), key="rotation_detail")
+            sr = df_rank.loc[df_rank["섹터"]==sec_name].iloc[0]
+            st.dataframe(pd.DataFrame(sr["점수상세"]),hide_index=True,use_container_width=True)
+            st.write(f"3일 RS: {sr['이전RS3_%p']} → {sr['RS3_%p']} %p · RS 순위: {sr['3일전RS순위']} → {sr['RS순위']}")
+            st.write(f"3일 평균 거래대금 점유율: {sr['거래대금점유율_%']}% · 20일선 돌파 확산: {sr['20일선돌파비율_%']}%")
+            st.write(f"수급: {sr['수급흐름']} · {sr['매수우위']} · 미국 참고: {sr['미국선행']}")
+        st.caption("종목의 기존 거래량·과열·수급 필터 및 최우선 조건 유지. 동일 상태 내 정렬은 패턴 70% + 섹터 30%; 섹터 미확인 종목은 동일 상태의 확인 종목 다음에 배치합니다.")
 
     st.divider()
     c1, c2 = st.columns(2)
@@ -168,6 +179,10 @@ with tab1:
         tgt_pct = r.get("목표_%", 0) or 0
         rr = r.get("손익비", 0) or 0
 
+        sector_score = r.get("섹터순환점수")
+        combined = r.get("종합정렬점수")
+        sec_text = f"{sector_score:.0f}/100" if pd.notna(sector_score) else "미확인"
+        combined_text = f"{combined:.1f}" if pd.notna(combined) else "미산정"
         st.markdown(
             f"""
             <div class="stock-card">
@@ -177,8 +192,9 @@ with tab1:
                 </div>
                 <div class="card-sub">
                     <b>{price:,}원</b> (<span style="color:{d1_color};font-weight:700;">{d1:+.2f}%</span> · 5일 {d5:+.1f}%) |
-                    <b>총점 {r.get('패턴점수')}점</b> · 거래대금 {tv:,}억<br>
+                    <b>총점 {r.get('패턴점수')}점</b> · 추정 거래대금 {tv:,}억<br>
                     20일선: <b>{r.get('20일선위')}</b>({ma20_gap:+.1f}%) · %B: <b>{r.get('볼린저_%B')}%</b> · 스퀴즈: {r.get('스퀴즈백분위_%')}% · RSI: <b>{r.get('RSI_14')}</b> · 거래량: {r.get('거래량배수')}배<br>
+                    섹터 순환: <b>{sec_text}</b> · {r.get('섹터순환단계','-')} · 종합정렬 {combined_text}<br>
                     상승 단계: <b>{r.get('상승단계','-')}</b> · 상단 이격 {r.get('상단이격_%','-')}% · 당일 거래량 {r.get('당일거래량배수','-')}배<br>
                     기준일: {r.get('기준일','-')} ({r.get('가격출처','-')}) · 수급(3일): <b>{r.get('수급상태', '-')}</b> | 미선행: <b>{r.get('미국선행ETF')}</b> {r.get('미국불씨')}
                 </div>

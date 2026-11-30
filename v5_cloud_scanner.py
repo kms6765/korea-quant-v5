@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V6.0 Cloud Engine — 일봉 확정 기준, 100점 패턴 및 거래량 필수 확인
+Korea Quant V6.1 Cloud Engine — 일봉 확정 기준, 100점 패턴 및 거래량 필수 확인
 가중치와 임계값은 백테스트 전 초기 설정이다.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -668,6 +668,116 @@ def build_sector_ranking(df_kr, us_chg_map):
     return rank.to_dict(orient="records")
 
 
+def build_rotation_ranking(df_kr, charts_map, us_chg_map):
+    """Same-date, fixed-cohort rotation for the configured watchlist, no new API calls.
+
+    Current and t-3 RS ranks use identical members. Turnover is close*volume,
+    not official trading value. Missing observations never become zero flow.
+    """
+    if df_kr.empty:
+        return [], {"기준일": None, "비교종목": 0, "전체종목": 0}
+    latest_dates = [str(r["date"]) for bars in charts_map.values() if bars for r in bars[-1:]]
+    latest = max(latest_dates, default=None)
+    panels = {}
+    # Use a common 27-session calendar from the most frequent latest-date history.
+    from collections import Counter
+    calendars = Counter(tuple(str(r['date']) for r in bars[-27:]) for bars in charts_map.values()
+                        if len(bars)>=27 and str(bars[-1]['date'])==latest)
+    calendar = sorted(calendars, key=lambda k:(-calendars[k],k))[0] if calendars else ()
+    for _, row in df_kr.iterrows():
+        code = str(row['종목코드'])
+        bars = charts_map.get(code, [])[-27:]
+        if not calendar or pd.isna(row.get('패턴점수')) or row.get('기준일')!=latest or tuple(str(b['date']) for b in bars)!=calendar:
+            continue
+        try:
+            a = pd.DataFrame(bars)[['close','volume','ma20']].astype(float)
+            if not np.isfinite(a.to_numpy()).all() or (a[['close','ma20']]<=0).any().any() or (a.volume<0).any() or (a.volume.iloc[-3:]<=0).any():
+                continue
+            panels[code] = a
+        except (KeyError, ValueError, TypeError):
+            continue
+    total = len(df_kr); count = len(panels)
+    meta = {"기준일":latest,"비교종목":count,"전체종목":total,"비교일수":len(calendar),"비교종목코드":list(panels),"기준":"관심종목 동일가중 수익률 / 종가×거래량 추정 거래대금"}
+    enough = count >= math.ceil(total*.7)
+    groups = {sec:g for sec,g in df_kr.groupby('섹터')}
+    members = {sec:[str(code) for code in g['종목코드'] if str(code) in panels] for sec,g in groups.items()}
+    valid_secs = [sec for sec, ids in members.items() if enough and len(ids)>=max(2,math.ceil(len(groups[sec])*.6))]
+    if len(valid_secs)<2: valid_secs=[]
+    closes = pd.DataFrame({k:v.close for k,v in panels.items()})
+    turnover = pd.DataFrame({k:v.close*v.volume for k,v in panels.items()})
+    def rel(ids,n,lag=0):
+        r=closes.iloc[-1-lag]/closes.iloc[-1-lag-n]-1
+        return float((r[ids].mean()-r.mean())*100)
+    rs3 = {s:rel(members[s],3) for s in valid_secs}
+    prev_rs3 = {s:rel(members[s],3,3) for s in valid_secs}
+    def ranks(vals):
+        return {k:1+sum(x>v+1e-9 for x in vals.values()) for k,v in vals.items()}
+    curr_rank, prev_rank = ranks(rs3), ranks(prev_rs3)
+    rows=[]
+    for sec,g in groups.items():
+        ids=members[sec]; valid=g[g['종목코드'].astype(str).isin(ids)]
+        known=valid[valid['수급점수'].notna()]
+        # Normalized by each stock's own 3-day volume, then equal weighted.
+        flow_vals=[]
+        for _,r in known.iterrows():
+            f,o=r.get('외인3일'),r.get('기관3일')
+            if pd.notna(f) and pd.notna(o):
+                denom=panels[str(r['종목코드'])].volume.tail(3).sum()
+                if denom>0: flow_vals.append((float(f)+float(o))/denom*100)
+        n=len(flow_vals); buy=int((known['수급방향']>0).sum()); sell=int((known['수급방향']<0).sum())
+        flow_ok=bool(ids and n>=math.ceil(len(ids)*.5))
+        flow=float(np.mean(flow_vals)) if flow_ok else None
+        etf=SECTOR_TO_US_ETF.get(sec,''); chg=us_chg_map.get(etf)
+        row={"섹터":sec,"순위":None,"순환점수":None,"가격순환점수":None,"순환단계":"데이터 부족",
+             "기준일":latest,"가격확인":f"{len(ids)}/{len(g)}","수급확인":f"{n}/{len(ids)}","수급강도_%":round(flow,2) if flow is not None else None,
+             "수급흐름":"수급 확인 부족" if not flow_ok else ("유입 우위" if buy>sell else "이탈 우위" if sell>buy else "혼조"),
+             "매수우위":f"{buy}/{len(known)} 확인","수급평균":round(float(known['수급점수'].mean()),2) if flow_ok else None,
+             "평균점수":round(float(valid['패턴점수'].mean()),1) if len(valid) else None,
+             "5일평균_%":round(float(valid['5일등락_%'].mean()),1) if len(valid) else None,
+             "미국선행":f"{etf}({chg:+.2f}%)" if chg is not None and pd.notna(chg) else etf,
+             "RS1_%p":None,"RS3_%p":None,"이전RS3_%p":None,"거래대금점유율_%":None,"점유율변화배수":None,"상승비율_%":None,"20일선돌파비율_%":None,"RS순위":None,"3일전RS순위":None,"RS순위개선":None,"점수상세":[]}
+        if sec not in valid_secs:
+            rows.append(row); continue
+        r1,r3=rel(ids,1),rs3[sec]
+        share=turnover[ids].sum(axis=1)/turnover.sum(axis=1).replace(0,np.nan)
+        recent,base=float(share.iloc[-3:].mean()),float(share.iloc[-23:-3].mean())
+        if not np.isfinite(recent) or not np.isfinite(base) or base<=0:
+            rows.append(row); continue
+        mult=recent/base
+        breadth=float((closes[ids].iloc[-1]>closes[ids].iloc[-2]).mean()*100)
+        cross_pct=100*sum(bool(((panels[k].close>panels[k].ma20)&(panels[k].close.shift(1)<=panels[k].ma20.shift(1))).tail(3).any()) for k in ids)/len(ids)
+        improve=prev_rank[sec]-curr_rank[sec]
+        def rs_score(v,mx): return mx if v>=2 else round(mx*.75) if v>=1 else round(mx*.5) if v>0 else 0
+        s1=rs_score(r1,8)+rs_score(r3,12)
+        s2=25 if mult>=1.5 else 20 if mult>=1.25 else 15 if mult>=1.1 else 8 if mult>1 else 0
+        s3=None if flow is None else (20 if flow>=5 else 15 if flow>=2 else 10 if flow>0 else 0)
+        s4=10 if breadth>=80 else 7 if breadth>=60 else 4 if breadth>=50 else 0
+        s5=10 if cross_pct>=50 else 7 if cross_pct>=30 else 4 if cross_pct>0 else 0
+        s6=(15 if improve>=3 else 10 if improve==2 else 6 if improve==1 else 0) if r3>prev_rs3[sec]+1e-9 else 0
+        price_score=s1+s2+s4+s5+s6
+        full=price_score+s3 if s3 is not None else None
+        if r3>0 and r3>prev_rs3[sec] and improve>0 and mult>=1.1 and breadth>=50:
+            stage='순환 진입 후보'
+        elif r3<=0 and r3>prev_rs3[sec] and improve>0 and mult>=1.1:
+            stage='회복 감시'
+        elif r3>0 and mult>=1 and breadth>=50:
+            stage='주도 유지'
+        elif r3<prev_rs3[sec] and (improve<0 or mult<1):
+            stage='약화·이탈 주의'
+        else: stage='혼조·관찰'
+        if flow is None: stage+=' (수급 미확인)'
+        elif flow<0: stage+=' (합산 순매도 우위)'
+        row.update({"순환점수":full,"가격순환점수":price_score,"순환단계":stage,"RS1_%p":round(r1,2),"RS3_%p":round(r3,2),"이전RS3_%p":round(prev_rs3[sec],2),
+                    "거래대금점유율_%":round(recent*100,2),"점유율변화배수":round(mult,3),"상승비율_%":round(breadth,1),"20일선돌파비율_%":round(cross_pct,1),"RS순위":curr_rank[sec],"3일전RS순위":prev_rank[sec],"RS순위개선":improve,
+                    "점수상세":[{"항목":a,"배점":m,"획득":p} for a,m,p in [('상대강도',20,s1),('거래대금 점유율 변화',25,s2),('외인·기관 순매수 강도',20,s3),('상승 종목 비율',10,s4),('20일선 돌파 확산',10,s5),('RS순위 개선',15,s6)]]})
+        rows.append(row)
+    rows.sort(key=lambda r:(r['순환점수'] is not None,r['순환점수'] if r['순환점수'] is not None else -1,r['가격순환점수'] if r['가격순환점수'] is not None else -1),reverse=True)
+    for r in rows:
+        if r['순환점수'] is not None:
+            r['순위']=1+sum(x['순환점수'] is not None and x['순환점수']>r['순환점수'] for x in rows)
+    return rows,meta
+
+
 def run_cloud_scan() -> dict:
     now_str = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST")
 
@@ -712,14 +822,21 @@ def run_cloud_scan() -> dict:
         res["_rank"] = PRIORITY_RANK.get(res["최종우선순위"], 9)
         kr_rows.append(res)
 
-    df_kr = (
-        pd.DataFrame(kr_rows)
-        .sort_values(by=["_rank", "패턴점수", "거래량배수"], ascending=[True, False, False])
-        .drop(columns=["_rank"])
-        .reset_index(drop=True)
-    )
-
-    sector_ranking = build_sector_ranking(df_kr, us_chg_map)
+    df_kr = pd.DataFrame(kr_rows)
+    sector_ranking, rotation_meta = build_rotation_ranking(df_kr, charts_map, us_chg_map)
+    sector_map = {r["섹터"]:r for r in sector_ranking}
+    for res in kr_rows:
+        info=sector_map.get(res["섹터"],{})
+        sector_score=info.get("순환점수")
+        pattern=res.get("패턴점수")
+        # No sector promotion: preserve V6.0 eligibility; only reorder within status.
+        # Stale/missing price not eligible for combined ranking.
+        aligned=res["종목코드"] in rotation_meta.get("비교종목코드",[]) and res.get("기준일")==rotation_meta.get("기준일")
+        res["섹터순환점수"]=sector_score if aligned else None
+        res["섹터순환단계"]=info.get("순환단계","데이터 부족") if aligned else "기준일 미확인"
+        res["종합정렬점수"]=round(.7*pattern+.3*sector_score,2) if aligned and pattern is not None and sector_score is not None else None
+    df_kr=(pd.DataFrame(kr_rows).sort_values(["_rank","종합정렬점수","패턴점수","거래량배수"],ascending=[True,False,False,False],na_position="last")
+           .drop(columns=["_rank"]).reset_index(drop=True))
 
     nq_val = 0.0 if pd.isna(us_chg_map.get("NQ=F")) else float(us_chg_map.get("NQ=F"))
     krw_val = 0.0 if pd.isna(us_chg_map.get("KRW=X")) else float(us_chg_map.get("KRW=X"))
@@ -755,12 +872,13 @@ def run_cloud_scan() -> dict:
         idx_sig = f"🟡 [지수 관망/섹터 선별] {nq_tag}{night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
 
     return {
-        "version": "V6.0 Cloud",
+        "version": "V6.1 Cloud",
         "updated_at": now_str,
         "coverage": {"total": len(kr_rows), "valid": sum(r.get("패턴점수") is not None for r in kr_rows), "investor": sum(r.get("수급점수") is not None for r in kr_rows)},
         "index_signal": idx_sig,
         "correlation": corr_info,
         "sector_ranking": sector_ranking,
+        "rotation_meta": rotation_meta,
         "kr_all": df_kr.to_dict(orient="records"),
         "us_quotes": df_us.to_dict(orient="records"),
         "us_news": df_us_news.to_dict(orient="records"),
