@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-📱 Korea Quant V7.4 Cloud — 타깃 종목 클릭 차트 연동
+📱 Korea Quant V7.5 Cloud — 타깃 종목 클릭 차트 연동
 """
 import pandas as pd
 import plotly.graph_objects as go
@@ -9,7 +9,7 @@ import streamlit as st
 from v5_cloud_scanner import run_cloud_scan, KR_UNIVERSE, parse_universe_csv, run_backtest
 
 st.set_page_config(
-    page_title="Korea Quant V7.4",
+    page_title="Korea Quant V7.5",
     page_icon="📡",
     layout="centered",
     initial_sidebar_state="collapsed",
@@ -188,7 +188,7 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
 
 
 
-st.markdown("### 📡 Korea Quant V7.4 Cloud")
+st.markdown("### 📡 Korea Quant V7.5 Cloud")
 
 universe = tuple(KR_UNIVERSE)
 with st.sidebar:
@@ -210,11 +210,11 @@ with col_btn:
         get_cached_scan_v74.clear()
         st.rerun()
 
-with st.spinner(f"{len(universe)}종목 V7.4 분석 중..."):
+with st.spinner(f"{len(universe)}종목 V7.5 분석 중..."):
     data = get_cached_scan_v74(universe)
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V7.4 · 타깃 종목 클릭 시 차트 바로보기 · 차트 탭 종목 선택 연동")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V7.5 · 타깃·차트 연동 · 수급·순환매 통합판")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
@@ -246,7 +246,7 @@ df_us_news = pd.DataFrame(data.get("us_news", []))
 df_kr_policy = pd.DataFrame(data.get("kr_policy_news", []))
 charts_map = data.get("charts_30d", {})
 
-tab1, tab8, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs(["🔥 타깃", "💰 수급·순환매", "🇰🇷 정책·정부", "🌙 야간·미장", "📰 미국속보", "📈 차트", "🔎 테마·연계", "🧪 백테스트"])
+tab1, tab5, tab8, tab2, tab3, tab4, tab6, tab7 = st.tabs(["🔥 타깃", "📈 차트", "💰 수급·순환매", "🇰🇷 정책·정부", "🌙 야간·미장", "📰 미국속보", "🔎 테마·연계", "🧪 백테스트"])
 if data.get("market_risk"):
     st.warning("시장 위험 경보: 신규 진입 후보를 위험 확인 대기로 분류했습니다. 내부 기준이며 매매 지시가 아닙니다.")
 elif not data.get("market_known"):
@@ -308,14 +308,11 @@ with tab1:
         rr = r.get("손익비", 0) or 0
 
         sector_score = r.get("섹터순환점수")
-        combined = r.get("통합점수")
-        sec_text = f"{sector_score:.0f}/100" if pd.notna(sector_score) else "미확인"
-        combined_text = f"{combined:.1f}" if pd.notna(combined) else "미산정"
-        target_total = r.get('통합점수')
-        target_text = f"{target_total:.1f}" if pd.notna(target_total) else "미산정(수급 확인 필요)"
-        foreign_text = f"외인 1/3/5일 {_flow_text(r.get('외인1일'))} / {_flow_text(r.get('외인3일'))} / {_flow_text(r.get('외인5일'))}"
-        institution_text = f"기관 1/3/5일 {_flow_text(r.get('기관1일'))} / {_flow_text(r.get('기관3일'))} / {_flow_text(r.get('기관5일'))}"
-        supply_text = f"{r.get('수급평가점수'):.1f}/100 ({r.get('타깃수급반영범위','수급 미확인')}, {r.get('수급평가커버리지','0/100')} 커버리지)" if pd.notna(r.get('수급평가점수')) else "미산정"
+        sec_text = f"{sector_score:.0f}점" if pd.notna(sector_score) else "미확인"
+        target_total = r.get("통합점수")
+        target_text = f"{target_total:.1f}점" if pd.notna(target_total) else "미산정"
+        supply_val = r.get("수급평가점수")
+        supply_text = f"{supply_val:.1f}점" if pd.notna(supply_val) else "미확인"
         st.markdown(
             f"""
             <div class="stock-card">
@@ -325,15 +322,10 @@ with tab1:
                 </div>
                 <div class="card-sub">
                     <b>{price:,}원</b> (<span style="color:{d1_color};font-weight:700;">{d1:+.2f}%</span> · 5일 {d5:+.1f}%) |
-                    기술 패턴 <b>{r.get('기술패턴환산점수','-')} / 100점</b> · 기존 상세 {r.get('패턴점수')}점 · 추정 거래대금 {tv:,}억<br>
-                    <b>타깃 종합점수 {target_text}</b> · 수급 평가 {supply_text}<br>
-                    20일선: <b>{r.get('20일선위')}</b>({ma20_gap:+.1f}%) · %B: <b>{r.get('볼린저_%B')}%</b> · 스퀴즈: {r.get('스퀴즈백분위_%')}% · RSI: <b>{r.get('RSI_14')}</b> · 거래량: {r.get('거래량배수')}배<br>
-                    섹터 순환: <b>{sec_text}</b> · {r.get('섹터순환단계','-')} · 통합점수 <b>{combined_text}</b> · 미국 {r.get("미국가감점",0):+.1f} · 뉴스/정책 {r.get("뉴스정책가감점",0):+.1f}<br>
-                    수급 연계(100점): <b>{r.get('수급연계점수') if pd.notna(r.get('수급연계점수')) else '부분/미산정'}</b> · {r.get('수급연계구분','-')}<br>
-                    {foreign_text}<br>{institution_text}<br>
-                    수급 상태: <b>{r.get('수급상태상세','수급 미확인')}</b> · 기준일 {r.get('수급기준일','-')} · 데이터 출처 {r.get('수급출처','-')}<br>
-                    상승 단계: <b>{r.get('상승단계','-')}</b> · 상단 이격 {r.get('상단이격_%','-')}% · 당일 거래량 {r.get('당일거래량배수','-')}배<br>
-                    기준일: {r.get('기준일','-')} ({r.get('가격출처','-')}) · 수급(3일): <b>{r.get('수급상태', '-')}</b> | 미선행: <b>{r.get('미국선행ETF')}</b> {r.get('미국불씨')}
+                    <b>통합 {target_text}</b> (기술 {r.get('기술패턴환산점수','-')} · 수급 {supply_text}) · 거래대금 {tv:,}억<br>
+                    단계: <b>{r.get('상승단계','-')}</b> · 20일선 <b>{r.get('20일선위')}</b>({ma20_gap:+.1f}%) · %B <b>{r.get('볼린저_%B')}%</b> · 상단폭 {r.get('상단이격_%','-')}% · 거래량 {r.get('거래량배수')}배<br>
+                    수급: <b>{r.get('수급상태상세','수급 미확인')}</b> (기준 {r.get('수급기준일','-')}) · 섹터순환 {sec_text}({r.get('섹터순환단계','-')})<br>
+                    미국/뉴스: <b>{r.get('미국선행ETF')}</b> (가감 {r.get("미국가감점",0):+.1f} / 뉴스 {r.get("뉴스정책가감점",0):+.1f}) · 기준일 {r.get('기준일','-')}
                 </div>
                 <div class="card-plan">
                     🛡️ 가정 손절 <b>{stop_p:,}원</b> ({stop_pct:+.1f}%) &nbsp;|&nbsp;

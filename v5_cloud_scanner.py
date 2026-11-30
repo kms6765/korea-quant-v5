@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V7.3 Cloud Engine — 투자자 수급 최신 응답 선택 및 거래일 정합성 복구
+Korea Quant V7.5 Cloud Engine — 투자자 수급 최신 응답 선택 및 거래일 정합성 복구
 가중치와 임계값은 백테스트 전 초기 설정이다.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -170,16 +170,6 @@ PRIORITY_RANK = {
 }
 
 
-def _parse_int(val) -> int:
-    if val is None:
-        return 0
-    s = str(val).replace(",", "").replace("+", "").strip()
-    try:
-        return int(float(s))
-    except Exception:
-        return 0
-
-
 def translate_en_to_ko(text: str) -> str:
     if not text:
         return ""
@@ -254,7 +244,7 @@ def fetch_yahoo_quote(item: tuple) -> dict:
         if not np.isfinite(price) or not np.isfinite(prev) or price <= 0 or prev <= 0:
             raise ValueError("quote incomplete")
         stamp = pd.to_datetime(meta.get('regularMarketTime'), unit='s', utc=True)
-        if pd.isna(stamp) or not pd.Timedelta(0)<=pd.Timestamp.now(tz='UTC')-stamp<=pd.Timedelta(days=4):
+        if pd.isna(stamp) or not -pd.Timedelta(minutes=5)<=pd.Timestamp.now(tz='UTC')-stamp<=pd.Timedelta(days=4):
             raise ValueError('quote stale or undated')
         chg = (price - prev) / prev * 100.0
         return {"섹터": sec, "티커": sym, "명칭": nm, "현재가": round(price, 2), "등락률_%": round(chg, 2), "상태": "OK", "시세시각":str(stamp.tz_convert(KST))}
@@ -890,24 +880,6 @@ def score_kr_history(item, df, inv=None, source="test", history_len=30):
     return metrics,chart.to_dict(orient="records")
 
 
-def build_sector_ranking(df_kr, us_chg_map):
-    if df_kr.empty:
-        return []
-    rows=[]
-    for sec,g in df_kr.groupby("섹터"):
-        valid=g[g["패턴점수"].notna()]; known=valid[valid["수급점수"].notna()]
-        n=len(known); buy=int((known["수급방향"]>0).sum()); sell=int((known["수급방향"]<0).sum())
-        mean=round(float(known["수급점수"].mean()),2) if n else None
-        flow="수급 확인 부족" if n==0 or n<len(g)*.5 else ("🔥 수급 강세" if buy/n>=.6 else "🟢 유입 우위" if buy>sell else "🔻 이탈 우위" if sell>buy else "⚖️ 혼조")
-        etf=SECTOR_TO_US_ETF.get(sec,""); chg=us_chg_map.get(etf)
-        rows.append({"섹터":sec,"수급흐름":flow,"매수우위":f"{buy}/{n} 확인","수급확인":f"{n}/{len(g)}","수급평균":mean if n>=len(g)*.5 else None,
-                     "평균점수":round(float(valid["패턴점수"].mean()),1) if len(valid) else None,"5일평균_%":round(float(valid["5일등락_%"].mean()),1) if len(valid) else None,
-                     "미국선행":f"{etf}({chg:+.2f}%)" if chg is not None and pd.notna(chg) else etf})
-    rank=pd.DataFrame(rows).sort_values(["수급평균","평균점수","5일평균_%"],ascending=False,na_position="last").reset_index(drop=True)
-    rank.insert(0,"순위",[i+1 if pd.notna(v) else None for i,v in enumerate(rank["수급평균"])])
-    return rank.to_dict(orient="records")
-
-
 def build_rotation_ranking(df_kr, charts_map, us_chg_map):
     """Same-date, fixed-cohort rotation for the configured watchlist, no new API calls.
 
@@ -1182,7 +1154,7 @@ def build_event_signals(us_rows, policy_rows, asof=None):
 def apply_integrated_ranking(rows, links, event_scores, market_risk=False, market_known=True):
     links={r['섹터']:r for r in links}
     for r in rows:
-        sec=r['섹터']; base=r.get('타깃종합점수', r.get('종합정렬점수'))
+        sec=r['섹터']; base=r.get('타깃종합점수')
         us=links.get(sec,{}).get('미국가감점',0); news=event_scores.get(sec,0)
         # The target composite already includes the US-related supply component
         # when available. Do not add the same US move a second time.
@@ -1502,9 +1474,9 @@ def run_cloud_scan(universe=None) -> dict:
     market_risk = (pd.notna(vix_val) and float(vix_val)>=25) or (pd.notna(us_chg_map.get('NQ=F')) and nq_val<=-1.5) or (pd.notna(us_chg_map.get('KRW=X')) and krw_val>=1)
     market_known = all(pd.notna(x) for x in (vix_val, us_chg_map.get('NQ=F'), us_chg_map.get('KRW=X')))
     apply_integrated_ranking(kr_rows, links, event_scores, market_risk, market_known)
-    df_kr = (pd.DataFrame(kr_rows).sort_values(['_rank','통합점수','타깃종합점수','수급평가점수','패턴점수','거래량배수'],ascending=[True,False,False,False,False,False],na_position='last').drop(columns=['_rank']).reset_index(drop=True))
+    df_kr = (pd.DataFrame(kr_rows).sort_values(['_rank','통합점수','기술패턴환산점수','수급평가점수','패턴점수','거래량배수'],ascending=[True,False,False,False,False,False],na_position='last').drop(columns=['_rank']).reset_index(drop=True))
     return {
-        "version": "V7.4 Cloud · chart-linked",
+        "version": "V7.5 Cloud · 정리판",
         "supply_stocks":supply_stocks,"supply_sectors":supply_sectors,
         "us_links": links, "events": events, "event_scores":event_scores,
         "market_risk":bool(market_risk), "market_known":bool(market_known),
