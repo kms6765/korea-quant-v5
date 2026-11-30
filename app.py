@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-📱 Korea Quant V5.6 Cloud — 종목별 점수 세부 내역 + 캔들·거래량 통합판
+📱 Korea Quant V5.7 Cloud — 10대 섹터(화장품 추가) · 거래량 200% · 미국속보 한글번역
 """
 import pandas as pd
 import plotly.graph_objects as go
@@ -9,7 +9,7 @@ import streamlit as st
 from v5_cloud_scanner import run_cloud_scan
 
 st.set_page_config(
-    page_title="Korea Quant V5.6",
+    page_title="Korea Quant V5.7",
     page_icon="📡",
     layout="centered",
     initial_sidebar_state="collapsed",
@@ -44,12 +44,11 @@ st.markdown(
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v56() -> dict:
+def get_cached_scan_v57() -> dict:
     return run_cloud_scan()
 
 
 def render_score_detail(row: pd.Series) -> None:
-    """종목별 8대 채점 항목 세부 내역 표 출력"""
     details = row.get("점수상세", [])
     if isinstance(details, list) and len(details) > 0:
         ddf = pd.DataFrame(details)
@@ -57,14 +56,14 @@ def render_score_detail(row: pd.Series) -> None:
         f3 = int(row.get("외인3일", 0) or 0)
         o3 = int(row.get("기관3일", 0) or 0)
         st.caption(
-            f"📌 최종 점수: **{row.get('패턴점수')}점** (최대 100점 상한 적용) | "
+            f"📌 최종 점수: **{row.get('패턴점수')}점** (최대 100점 상한) | "
             f"최근 3일 순매수 — 외국인 `{f3:+,}주` · 기관 `{o3:+,}주`"
         )
     else:
         st.caption("점수 세부 내역이 없습니다. 상단 [🔄 지금 다시 스캔]을 눌러주세요.")
 
 
-st.markdown("### 📡 Korea Quant V5.6 Cloud")
+st.markdown("### 📡 Korea Quant V5.7 Cloud")
 
 col_btn, col_info = st.columns([1.2, 1.8])
 with col_btn:
@@ -72,11 +71,11 @@ with col_btn:
         st.cache_data.clear()
         st.rerun()
 
-with st.spinner("야간선물·VIX·SOX + 9대 섹터(43종목) 수급·정부정책 스캔 중..."):
-    data = get_cached_scan_v56()
+with st.spinner("10대 섹터(55종목) 수급·거래량200%·미국속보 한글번역 스캔 중..."):
+    data = get_cached_scan_v57()
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V5.6 · 점수상세 · 캔들+거래량")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V5.7 · 10대 섹터 55종목 · 거래량 200%")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
@@ -96,10 +95,10 @@ charts_map = data.get("charts_30d", {})
 
 tab1, tab2, tab3, tab4, tab5 = st.tabs(["🔥 수급·타깃", "🇰🇷 정책·정부", "🌙 야간·미장", "📰 미국속보", "📈 차트"])
 
-# [탭 1] 9대 섹터 수급 순위표 + 종목 카드 + 클릭 시 점수 세부 내역 펼침
+# [탭 1] 10대 섹터 수급 순위표 + 종목 카드
 with tab1:
     if not df_rank.empty:
-        st.markdown("##### 🏆 9대 섹터 수급·자금 흐름 순위")
+        st.markdown("##### 🏆 10대 섹터 수급·자금 흐름 순위")
         show_rank = df_rank[["순위", "섹터", "수급흐름", "매수우위", "평균점수", "5일평균_%", "미국선행"]]
         st.dataframe(show_rank, use_container_width=True, hide_index=True)
 
@@ -196,7 +195,7 @@ with tab2:
     else:
         st.info("수집된 국내 정책 뉴스가 없습니다. [지금 다시 스캔]을 눌러주세요.")
 
-# [탭 3] 야간선물 · EWY · 미국 매크로(VIX/SOX) & 9대 섹터 ETF
+# [탭 3] 야간선물 · EWY · 미국 매크로(VIX/SOX) & 10대 섹터 ETF
 with tab3:
     if not df_us.empty:
         st.markdown("##### 🌙 야간선물 · EWY · 공포지수(VIX) · 반도체(SOX)")
@@ -213,13 +212,13 @@ with tab3:
             )
         st.caption("※ VIX 20 미만 안정 / 20~25 경계 / 25 이상 공포 · EWY는 미장 한국 야간선물 대용 지표")
         st.divider()
-        st.markdown("##### 📊 9대 섹터 선행 ETF & 대장주 (전일 대비 1일 등락)")
+        st.markdown("##### 📊 10대 섹터 선행 ETF & 대장주 (전일 대비 1일 등락)")
         etf_df = df_us[df_us["섹터"] != "매크로"][["섹터", "티커", "명칭", "현재가", "등락률_%"]]
         st.dataframe(etf_df, use_container_width=True, hide_index=True)
 
-# [탭 4] 미국 원천뉴스 속보 (9대 분야)
+# [탭 4] 미국 원천뉴스 속보 (자동 한글 번역 + 원문 병기)
 with tab4:
-    st.markdown("##### 🇺🇸 미국 원천뉴스 속보 (9대 분야)")
+    st.markdown("##### 🇺🇸 미국 원천뉴스 속보 — 한글 자동 번역 (10대 분야)")
     if not df_us_news.empty:
         nc1, nc2 = st.columns([1.4, 1.0])
         with nc1:
@@ -236,11 +235,12 @@ with tab4:
 
         for _, r in nview.iterrows():
             tag = "🔥 HOT" if r["긴급도"] == "🔥 HOT" else "일반"
-            st.markdown(f"**[{r['섹터']} · {tag}]** [{r['헤드라인']}]({r['링크']})")
-            st.caption(f"키워드: {r['키워드']} | {r['발행시각']}")
+            ko_title = r.get("한글제목") or r.get("헤드라인", "")
+            st.markdown(f"**[{r['섹터']} · {tag}]** [{ko_title}]({r['링크']})")
+            st.caption(f"원문: {r.get('헤드라인', '')} | 키워드: {r['키워드']} | {r['발행시각']}")
             st.divider()
 
-# [탭 5] 30일 캔들+거래량 차트 & 점수 세부 내역 동시 표시
+# [탭 5] 30일 캔들+거래량 차트 & 점수 세부 내역
 with tab5:
     if not df_kr.empty:
         stock_labels = [f"[{r['섹터']}] {r['종목명']} ({r['종목코드']}) - {r['패턴점수']}점" for _, r in df_kr.iterrows()]
@@ -266,7 +266,6 @@ with tab5:
                 vertical_spacing=0.04, row_heights=[0.74, 0.26]
             )
 
-            # 1) 캔들 (양봉 빨강 / 음봉 파랑)
             if {"open", "high", "low", "close"}.issubset(cdf.columns):
                 fig.add_trace(go.Candlestick(
                     x=cdf["date"], open=cdf["open"], high=cdf["high"],
@@ -275,19 +274,16 @@ with tab5:
                     decreasing_line_color="#1e88e5", decreasing_fillcolor="#1e88e5",
                 ), row=1, col=1)
 
-            # 2) 종가선 (검정색)
             fig.add_trace(go.Scatter(
                 x=cdf["date"], y=cdf["close"], mode="lines", name="종가",
                 line=dict(color="#000000", width=1.8),
             ), row=1, col=1)
 
-            # 3) 20일선 (노란색)
             fig.add_trace(go.Scatter(
                 x=cdf["date"], y=cdf["ma20"], mode="lines", name="20일선",
                 line=dict(color="#FFD600", width=2.6),
             ), row=1, col=1)
 
-            # 4) 볼린저밴드 상·하단
             fig.add_trace(go.Scatter(
                 x=cdf["date"], y=cdf["bb_up"], mode="lines", name="밴드상단",
                 line=dict(color="#9e9e9e", width=1.1, dash="dot"),
@@ -297,7 +293,6 @@ with tab5:
                 line=dict(color="#9e9e9e", width=1.1, dash="dot"),
             ), row=1, col=1)
 
-            # 5) 하단 거래량 막대
             if "volume" in cdf.columns:
                 vol_colors = [
                     "#ef5350" if c >= o else "#42a5f5"

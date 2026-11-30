@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V5.6 Cloud Engine
-- 9대 섹터 43종목 + 야간선물(네이버)/EWY + VIX/SOX + 정부정책
-- 종목별 8대 채점 항목 세부 내역(점수상세) 생성
-- 차트용 OHLC + 거래량(volume) 30일 데이터 생성
+Korea Quant V5.7 Cloud Engine
+- 10대 섹터 55종목 (화장품 섹터 신설 + 섹터별 핵심주 7종목 보강)
+- 거래량 매집 만점 기준 상향: 최근 3일 평균 / 직전 20일 평균 >= 2.0배(200%)
+- 미국 원천뉴스 영문 헤드라인 자동 한글 번역
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -51,9 +51,12 @@ US_WATCHLIST = [
     ("금융·보험", "XLF", "미국 금융 섹터 ETF"),
     ("통신", "IYZ", "미국 통신 섹터 ETF"),
     ("통신", "TMUS", "T-모바일 (미국 통신)"),
+    ("화장품", "ELF", "엘프뷰티 (미국 뷰티 대장)"),
+    ("화장품", "EL", "에스티로더 (글로벌 화장품)"),
 ]
 
 KR_UNIVERSE = [
+    # 로봇 (8)
     ("로봇", "277810", ".KQ", "레인보우로보틱스"),
     ("로봇", "454910", ".KS", "두산로보틱스"),
     ("로봇", "108490", ".KQ", "로보티즈"),
@@ -61,42 +64,63 @@ KR_UNIVERSE = [
     ("로봇", "058610", ".KQ", "에스피지"),
     ("로봇", "348340", ".KQ", "뉴로메카"),
     ("로봇", "389500", ".KQ", "에스비비테크"),
+    ("로봇", "381620", ".KQ", "제닉스로보틱스"),
+    # 보안 (6)
     ("보안", "053800", ".KQ", "안랩"),
     ("보안", "411080", ".KQ", "샌즈랩"),
     ("보안", "434480", ".KQ", "모니터랩"),
     ("보안", "263860", ".KQ", "지니언스"),
     ("보안", "042510", ".KQ", "라온시큐어"),
+    ("보안", "456010", ".KQ", "아이씨티케이"),
+    # 자동차 (5)
     ("자동차", "005380", ".KS", "현대차"),
     ("자동차", "000270", ".KS", "기아"),
     ("자동차", "012330", ".KS", "현대모비스"),
     ("자동차", "005850", ".KS", "에스엘"),
     ("자동차", "204320", ".KS", "HL만도"),
+    # 바이오 (7)
     ("바이오", "207940", ".KS", "삼성바이오로직스"),
     ("바이오", "068270", ".KS", "셀트리온"),
     ("바이오", "196170", ".KQ", "알테오젠"),
     ("바이오", "000250", ".KQ", "삼천당제약"),
     ("바이오", "000100", ".KS", "유한양행"),
+    ("바이오", "397030", ".KQ", "에이프릴바이오"),
+    ("바이오", "053030", ".KQ", "바이넥스"),
+    # 반도체 (6)
     ("반도체", "005930", ".KS", "삼성전자"),
     ("반도체", "000660", ".KS", "SK하이닉스"),
     ("반도체", "042700", ".KS", "한미반도체"),
     ("반도체", "058470", ".KQ", "리노공업"),
     ("반도체", "036930", ".KQ", "주성엔지니어링"),
+    ("반도체", "403870", ".KQ", "HPSP"),
+    # 전력·원전 (4)
     ("전력·원전", "267260", ".KS", "HD현대일렉트릭"),
     ("전력·원전", "298040", ".KS", "효성중공업"),
     ("전력·원전", "010120", ".KS", "LS ELECTRIC"),
     ("전력·원전", "034020", ".KS", "두산에너빌리티"),
+    # 방산·조선 (5)
     ("방산·조선", "012450", ".KS", "한화에어로스페이스"),
     ("방산·조선", "079550", ".KS", "LIG넥스원"),
+    ("방산·조선", "064350", ".KS", "현대로템"),
     ("방산·조선", "042660", ".KS", "한화오션"),
     ("방산·조선", "329180", ".KS", "HD현대중공업"),
+    # 금융·보험 (4)
     ("금융·보험", "105560", ".KS", "KB금융"),
     ("금융·보험", "055550", ".KS", "신한지주"),
     ("금융·보험", "138040", ".KS", "메리츠금융지주"),
     ("금융·보험", "005830", ".KS", "DB손해보험"),
+    # 통신 (5)
     ("통신", "017670", ".KS", "SK텔레콤"),
     ("통신", "030200", ".KS", "KT"),
     ("통신", "032640", ".KS", "LG유플러스"),
     ("통신", "032500", ".KQ", "케이엠더블유"),
+    ("통신", "073490", ".KQ", "LIG아큐버"),
+    # 화장품 (5)
+    ("화장품", "278470", ".KS", "에이피알"),
+    ("화장품", "257720", ".KQ", "실리콘투"),
+    ("화장품", "192820", ".KS", "코스맥스"),
+    ("화장품", "161890", ".KS", "한국콜마"),
+    ("화장품", "090430", ".KS", "아모레퍼시픽"),
 ]
 
 US_NEWS_QUERIES = [
@@ -109,6 +133,7 @@ US_NEWS_QUERIES = [
     ("전력·원전", '"data center power" OR "nuclear power" OR "Eaton Corporation" OR "Generac" when:2d'),
     ("방산·조선", '"defense contract" OR "US Navy" OR "Lockheed Martin" OR "shipbuilding" when:2d'),
     ("통신", '"5G" OR "6G" OR "T-Mobile" OR "Verizon" OR "telecom AI network" when:2d'),
+    ("화장품", '"K-beauty" OR "e.l.f. Beauty" OR "Estee Lauder" OR "cosmetics export" when:2d'),
 ]
 
 KR_POLICY_QUERIES = [
@@ -117,14 +142,14 @@ KR_POLICY_QUERIES = [
     ("원전·전력망", '(산업부 OR 한전 OR 정부) (원전 OR SMR OR 전력망 OR 데이터센터) (수주 OR 착공 OR 계획 OR 확정) when:3d'),
     ("방산·조선·수출", '(방사청 OR 국방부 OR 산업부) (방산 OR K-방산 OR 조선 OR MRO OR 수출) (계약 OR 수주 OR 지원) when:3d'),
     ("금융·밸류업·금리", '(금융위원회 OR 기재부 OR 한국은행) (밸류업 OR 기준금리 OR 세제 OR 배당 OR 공매도) when:3d'),
-    ("바이오·자동차·관세", '(복지부 OR 식약처 OR 정부) (바이오 OR 신약 OR 전기차 OR 관세 OR 지원) when:3d'),
+    ("바이오·화장품·관세", '(복지부 OR 식약처 OR 정부) (바이오 OR 신약 OR K뷰티 OR 화장품 OR 관세 OR 수출지원) when:3d'),
 ]
 
 US_HOT_KW = [
     "nvidia", "tsmc", "export", "tariff", "powell", "fed", "cpi", "yield",
     "boston dynamics", "atlas", "optimus", "humanoid", "contract", "deal",
     "fda", "approval", "hack", "breach", "surge", "jump",
-    "blackout", "grid", "nuclear", "navy", "defense", "6g", "spectrum"
+    "blackout", "grid", "nuclear", "navy", "defense", "6g", "spectrum", "k-beauty"
 ]
 
 KR_POLICY_HOT_KW = [
@@ -142,6 +167,7 @@ SECTOR_TO_US_ETF = {
     "방산·조선": "ITA",
     "금융·보험": "XLF",
     "통신": "IYZ",
+    "화장품": "ELF",
 }
 
 PRIORITY_RANK = {
@@ -161,6 +187,26 @@ def _parse_int(val) -> int:
         return int(float(s))
     except Exception:
         return 0
+
+
+def translate_en_to_ko(text: str) -> str:
+    """영문 뉴스 헤드라인 한글 자동 번역 (실패 시 원문 반환)"""
+    if not text:
+        return ""
+    try:
+        url = (
+            "https://translate.googleapis.com/translate_a/single"
+            f"?client=gtx&sl=en&tl=ko&dt=t&q={urllib.parse.quote(text)}"
+        )
+        r = requests.get(url, headers=HEADERS, timeout=5)
+        if r.ok:
+            data = r.json()
+            translated = "".join(seg[0] for seg in data[0] if seg and seg[0])
+            if translated:
+                return translated.strip()
+    except Exception:
+        pass
+    return text
 
 
 def fetch_kospi_night_futures() -> dict:
@@ -332,15 +378,17 @@ def fetch_us_news(item: tuple) -> list[dict]:
     rows = []
     try:
         root = ET.fromstring(requests.get(url, headers=HEADERS, timeout=10).content)
-        for node in root.findall(".//item")[:4]:
+        for node in root.findall(".//item")[:3]:
             title = (node.findtext("title") or "").strip()
             pub = (node.findtext("pubDate") or "").strip()
             link = (node.findtext("link") or "").strip()
             hits = [k for k in US_HOT_KW if k in title.lower()]
+            ko_title = translate_en_to_ko(title)
             rows.append({
                 "섹터": sector,
                 "긴급도": "🔥 HOT" if hits else "일반",
                 "키워드": ", ".join(hits) if hits else "-",
+                "한글제목": ko_title,
                 "헤드라인": title,
                 "발행시각": pub,
                 "링크": link,
@@ -412,6 +460,7 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
     rs = gain / loss.replace(0, np.nan)
     rsi14 = float((100 - (100 / (1 + rs))).iloc[-1])
 
+    # 거래량 매집 배수: 최근 3거래일 평균 ÷ 직전 20거래일 평균
     vol_ratio = float(vol.tail(3).mean() / max(1.0, vol.tail(23).head(20).mean()))
 
     c_now = float(close.iloc[-1])
@@ -432,7 +481,7 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
     target_pct = round((target_price / c_now - 1.0) * 100.0, 1)
     rr_ratio = round(target_pct / abs(stop_pct), 2) if stop_pct < 0 else 0.0
 
-    # 항목별 채점 계산
+    # 항목별 채점 계산 (거래량 기준 200% 상향 적용)
     above_ma20 = c_now >= m20_now
     s_ma20 = 25 if above_ma20 else 0
 
@@ -455,9 +504,9 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
 
     s_rsi = 7 if (48.0 <= rsi14 <= 66.0) else 0
 
-    if vol_ratio >= 1.5:
+    if vol_ratio >= 2.0:
         s_vol = 15
-    elif vol_ratio >= 1.15:
+    elif vol_ratio >= 1.5:
         s_vol = 10
     else:
         s_vol = 0
@@ -495,7 +544,7 @@ def analyze_kr_item(item: tuple) -> tuple[dict, list[dict]]:
         {"항목": "③ 볼린저 스퀴즈", "현재 수치": f"하위 {width_pct:.1f}%", "배점 기준": "≤35% (20점) / ≤55% (10점)", "획득": f"+{s_sqz}"},
         {"항목": "④ MACD 상승", "현재 수치": "양전·확대 (O)" if macd_ok else "미충족 (X)", "배점 기준": "히스토그램 양수·상승 (8점)", "획득": f"+{s_macd}"},
         {"항목": "⑤ RSI(14) 초입", "현재 수치": f"{rsi14:.1f}", "배점 기준": "48~66 구간 (7점)", "획득": f"+{s_rsi}"},
-        {"항목": "⑥ 거래량 매집", "현재 수치": f"{vol_ratio:.2f}배", "배점 기준": "≥1.5배 (15점) / ≥1.15배 (10점)", "획득": f"+{s_vol}"},
+        {"항목": "⑥ 거래량 매집 (3일/20일)", "현재 수치": f"{vol_ratio:.2f}배 ({int(vol_ratio * 100)}%)", "배점 기준": "≥2.0배(200%) 15점 / ≥1.5배 10점", "획득": f"+{s_vol}"},
         {"항목": "⑦ 3일 외인·기관 수급", "현재 수치": inv["수급상태"], "배점 기준": "동반+10 / 단독+5 / 동반매도-5", "획득": f"{s_inv:+d}"},
         {"항목": "⑧ 단기 과열 브레이크", "현재 수치": overheat_val, "배점 기준": "과열 시 -20점 감점", "획득": f"{s_overheat:+d}" if s_overheat else "0"},
     ]
@@ -586,7 +635,7 @@ def build_sector_ranking(df_kr: pd.DataFrame, us_chg_map: dict) -> list[dict]:
 def run_cloud_scan() -> dict:
     now_str = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST")
 
-    with ThreadPoolExecutor(max_workers=10) as ex:
+    with ThreadPoolExecutor(max_workers=12) as ex:
         fut_night = ex.submit(fetch_kospi_night_futures)
         us_rows = list(ex.map(fetch_yahoo_quote, US_WATCHLIST))
         us_news_lists = list(ex.map(fetch_us_news, US_NEWS_QUERIES))
@@ -667,7 +716,7 @@ def run_cloud_scan() -> dict:
         idx_sig = f"🟡 [지수 관망/섹터 선별] NQ=F({nq_val:+.2f}%){night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
 
     return {
-        "version": "V5.6 Cloud",
+        "version": "V5.7 Cloud",
         "updated_at": now_str,
         "index_signal": idx_sig,
         "correlation": corr_info,
