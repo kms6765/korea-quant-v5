@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-📱 Korea Quant V6.1 Cloud — 100점 패턴 · 돌파 거래량 · 밴드 워킹
+📱 Korea Quant V7.0 Cloud — 100점 패턴 · 돌파 거래량 · 밴드 워킹
 """
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
-from v5_cloud_scanner import run_cloud_scan
+from v5_cloud_scanner import run_cloud_scan, KR_UNIVERSE, parse_universe_csv, run_backtest
 
 st.set_page_config(
-    page_title="Korea Quant V6.1",
+    page_title="Korea Quant V7.0",
     page_icon="📡",
     layout="centered",
     initial_sidebar_state="collapsed",
@@ -44,8 +44,13 @@ st.markdown(
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v61() -> dict:
-    return run_cloud_scan()
+def get_cached_scan_v70(universe) -> dict:
+    return run_cloud_scan(universe)
+
+
+@st.cache_data(ttl=3600, show_spinner=False, max_entries=6)
+def cached_backtest(items, cost, threshold, gap):
+    return run_backtest(items, cost, threshold, gap)
 
 
 def render_score_detail(row: pd.Series) -> None:
@@ -65,26 +70,40 @@ def render_score_detail(row: pd.Series) -> None:
         st.caption("점수 세부 내역이 없습니다. 상단 [🔄 지금 다시 스캔]을 눌러주세요.")
 
 
-st.markdown("### 📡 Korea Quant V6.1 Cloud")
+st.markdown("### 📡 Korea Quant V7.0 Cloud")
+
+universe = tuple(KR_UNIVERSE)
+with st.sidebar:
+    st.header("관심종목 확장")
+    st.caption("기본 55종목 + 직접 분류한 추가 최대 45종목. 전체 시장 자동 스캔은 아닙니다.")
+    st.download_button("추가 종목 CSV 양식", data="섹터,종목코드,시장,종목명\n".encode("utf-8-sig"), file_name="universe_template.csv", mime="text/csv")
+    extra = st.file_uploader("관심종목 CSV (UTF-8)", type=["csv"])
+    if extra is not None:
+        try:
+            universe = parse_universe_csv(extra.getvalue())
+            st.success(f"총 {len(universe)}종목 적용")
+        except Exception as exc:
+            st.error(f"추가 목록 미적용: {exc}")
+    st.caption("섹터 분류는 사용자가 확인해야 합니다. 기존 종목코드는 중복 등록되지 않습니다.")
 
 col_btn, col_info = st.columns([1.2, 1.8])
 with col_btn:
     if st.button("🔄 지금 다시 스캔", use_container_width=True, type="primary"):
-        st.cache_data.clear()
+        get_cached_scan_v70.clear()
         st.rerun()
 
-with st.spinner("10대 섹터(55종목) V6.1 정밀 100점 채점·수급·정책 스캔 중..."):
-    data = get_cached_scan_v61()
+with st.spinner(f"{len(universe)}종목 V7.0 통합 분석 중..."):
+    data = get_cached_scan_v70(universe)
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V6.1 · 일봉 확정 기준 · 밴드 워킹 · 섹터 순환매")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V7.0 · 일봉 확정 · 순환매 · 미국 시차 · 정책/뉴스")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
 corr = data.get("correlation", {})
 st.markdown(
     f'<div class="signal-box {sig_cls}">{sig}<br>'
-    f'<span style="font-size:0.81rem;font-weight:500;">🔗 20일 NQ=F vs KOSPI 상관계수: {corr.get("상관계수_20일", "-")} ({corr.get("동조화판정", "")})</span></div>',
+    f'<span style="font-size:0.81rem;font-weight:500;">🔗 동일 날짜 NQ=F vs KOSPI 참고 상관: {corr.get("상관계수_20일", "-")} ({corr.get("동조화판정", "")})</span></div>',
     unsafe_allow_html=True,
 )
 
@@ -109,11 +128,17 @@ df_us_news = pd.DataFrame(data.get("us_news", []))
 df_kr_policy = pd.DataFrame(data.get("kr_policy_news", []))
 charts_map = data.get("charts_30d", {})
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs(["🔥 수급·타깃", "🇰🇷 정책·정부", "🌙 야간·미장", "📰 미국속보", "📈 차트"])
+tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs(["🔥 수급·타깃", "🇰🇷 정책·정부", "🌙 야간·미장", "📰 미국속보", "📈 차트", "🔎 테마·연계", "🧪 백테스트"])
+if data.get("market_risk"):
+    st.warning("시장 위험 경보: 신규 진입 후보를 위험 확인 대기로 분류했습니다. 내부 기준이며 매매 지시가 아닙니다.")
+elif not data.get("market_known"):
+    st.warning("주요 시장 지표 미확인: 최우선 타깃 승격을 보류합니다.")
+else:
+    st.caption("시장 위험 경보 없음은 안전을 보장하지 않습니다. 지표 결측·시각을 함께 확인하세요.")
 
 with tab1:
     if not df_rank.empty:
-        st.markdown("##### 🏆 10대 관심 섹터 순환매 (100점)")
+        st.markdown("##### 🏆 관심 섹터 순환매 (100점)")
         rm = data.get("rotation_meta", {})
         st.caption(f"기준일 {rm.get('기준일') or '미확인'} · 동일 기준일/27일 이력 {rm.get('비교종목',0)}/{rm.get('전체종목',0)}종목. 관심종목 기준이며 시장 전체 순위가 아닙니다.")
         if df_rank["순환점수"].isna().all():
@@ -127,7 +152,7 @@ with tab1:
             st.write(f"3일 RS: {sr['이전RS3_%p']} → {sr['RS3_%p']} %p · RS 순위: {sr['3일전RS순위']} → {sr['RS순위']}")
             st.write(f"3일 평균 거래대금 점유율: {sr['거래대금점유율_%']}% · 20일선 돌파 확산: {sr['20일선돌파비율_%']}%")
             st.write(f"수급: {sr['수급흐름']} · {sr['매수우위']} · 미국 참고: {sr['미국선행']}")
-        st.caption("종목의 기존 거래량·과열·수급 필터 및 최우선 조건 유지. 동일 상태 내 정렬은 패턴 70% + 섹터 30%; 섹터 미확인 종목은 동일 상태의 확인 종목 다음에 배치합니다.")
+        st.caption("거래량·과열·수급 필터 유지. 기본 정렬=패턴 70% + 섹터 30%; 통합점수는 미국 시차 가감점(±5) 및 뉴스·정책 가감점(±2)을 더하고 0~100으로 제한합니다. 섹터 미확인 종목은 통합점수 미산정.")
 
     st.divider()
     c1, c2 = st.columns(2)
@@ -180,7 +205,7 @@ with tab1:
         rr = r.get("손익비", 0) or 0
 
         sector_score = r.get("섹터순환점수")
-        combined = r.get("종합정렬점수")
+        combined = r.get("통합점수")
         sec_text = f"{sector_score:.0f}/100" if pd.notna(sector_score) else "미확인"
         combined_text = f"{combined:.1f}" if pd.notna(combined) else "미산정"
         st.markdown(
@@ -194,7 +219,7 @@ with tab1:
                     <b>{price:,}원</b> (<span style="color:{d1_color};font-weight:700;">{d1:+.2f}%</span> · 5일 {d5:+.1f}%) |
                     <b>총점 {r.get('패턴점수')}점</b> · 추정 거래대금 {tv:,}억<br>
                     20일선: <b>{r.get('20일선위')}</b>({ma20_gap:+.1f}%) · %B: <b>{r.get('볼린저_%B')}%</b> · 스퀴즈: {r.get('스퀴즈백분위_%')}% · RSI: <b>{r.get('RSI_14')}</b> · 거래량: {r.get('거래량배수')}배<br>
-                    섹터 순환: <b>{sec_text}</b> · {r.get('섹터순환단계','-')} · 종합정렬 {combined_text}<br>
+                    섹터 순환: <b>{sec_text}</b> · {r.get('섹터순환단계','-')} · 통합점수 <b>{combined_text}</b> · 미국 {r.get("미국가감점",0):+.1f} · 뉴스/정책 {r.get("뉴스정책가감점",0):+.1f}<br>
                     상승 단계: <b>{r.get('상승단계','-')}</b> · 상단 이격 {r.get('상단이격_%','-')}% · 당일 거래량 {r.get('당일거래량배수','-')}배<br>
                     기준일: {r.get('기준일','-')} ({r.get('가격출처','-')}) · 수급(3일): <b>{r.get('수급상태', '-')}</b> | 미선행: <b>{r.get('미국선행ETF')}</b> {r.get('미국불씨')}
                 </div>
@@ -212,7 +237,7 @@ with tab1:
 
 with tab2:
     st.markdown("##### 🏛️ 국내 정부 부처·정책 관련 뉴스 (최근 3일)")
-    st.caption("검색 키워드 기준 분류입니다. 공식 발표 확인 및 종목 수혜 점수화는 아직 미적용.")
+    st.caption("뉴스 헤드라인 기반 방향 추정은 테마·연계 탭에서 확인할 수 있습니다. 공식 발표 및 개별 기업 직접 수혜는 미확인입니다.")
     if not df_kr_policy.empty:
         pc1, pc2 = st.columns([1.4, 1.0])
         with pc1:
@@ -250,13 +275,13 @@ with tab3:
             )
         st.caption("VIX 구간은 내부 참고 기준 · EWY는 미국 상장 한국 주식 ETF이며 야간선물과 동일하지 않습니다.")
         st.divider()
-        st.markdown("##### 📊 10대 섹터 선행 ETF & 대장주 (전일 대비 1일 등락)")
+        st.markdown("##### 📊 관심 섹터 ETF & 대장주 (전일 대비 1일 등락)")
         etf_df = df_us[df_us["섹터"] != "매크로"][["섹터", "티커", "명칭", "현재가", "등락률_%"]]
         st.dataframe(etf_df, use_container_width=True, hide_index=True)
 
 with tab4:
     st.markdown("##### 🇺🇸 미국 관련 뉴스 — 한글 자동 번역 (10대 분야)")
-    st.caption("HOT은 중요 키워드 포함 표시이며 호재 판정이 아닙니다. 뉴스만으로 최우선 승격하지 않습니다.")
+    st.caption("HOT은 중요 키워드 포함 표시이며 호재 판정이 아닙니다. 테마·연계 탭에서 방향 추정을 확인하세요. 뉴스만으로 최우선 승격하지 않습니다.")
     if not df_us_news.empty:
         nc1, nc2 = st.columns([1.4, 1.0])
         with nc1:
@@ -356,3 +381,62 @@ with tab5:
         st.caption("손절·목표 가격은 ATR 및 직전 고점 기반 가정값이며 실제 체결가 또는 예상 수익률이 아닙니다.")
         st.markdown(f"##### 📋 {row['종목명']} 점수 세부 내역")
         render_score_detail(row)
+
+
+with tab6:
+    st.subheader("미국 → 한국 시차 연계")
+    st.caption("한국 개장(09:00 KST) 이전에 확정된 최근 미국 정규장 종가만 매칭. 최대 80쌍, 앞 70% / 뒤 30% 상관을 표시합니다. 인과관계 또는 예측 성능을 증명하지 않습니다.")
+    links=data.get('us_links',[])
+    if links:
+        st.dataframe(pd.DataFrame([{k:v for k,v in r.items() if k!='연계상세'} for r in links]),hide_index=True,use_container_width=True)
+        details=[a for r in links for a in r['연계상세']]
+        if details:
+            st.dataframe(pd.DataFrame(details),hide_index=True,use_container_width=True)
+        st.caption("30쌍 이상, 학습상관 ≥0.2, 뒤 검증상관 >0인 종목의 아직 국내 확정 일봉에 반영되지 않은 미국 수익률만 가감점에 사용합니다. 매핑은 사업 연관성 가설입니다.")
+    st.divider()
+    st.subheader("정부 정책 · 미국 뉴스 방향 후보")
+    events=pd.DataFrame(data.get('events',[]))
+    if events.empty:
+        st.info("신선도와 시각 조건을 통과한 뉴스가 없습니다. 뉴스 없음이 호재·악재 없음이라는 뜻은 아닙니다.")
+    else:
+        st.dataframe(events[['구분','제목','관련섹터','방향','가감점','경과시간','근거키워드','발행시각','검증','링크']], hide_index=True,use_container_width=True)
+        st.download_button("이벤트 CSV 다운로드",events.to_csv(index=False).encode('utf-8-sig'),"event_snapshot.csv","text/csv")
+        watch=set(r[0] for r in universe)
+        discovered=sorted({sec.strip() for txt in events['관련섹터'] for sec in txt.split(',') if sec.strip() not in watch and sec.strip()!='미분류'})
+        st.write("현재 관심목록 외 뉴스 테마 후보: " + (', '.join(discovered) if discovered else '없음'))
+        st.caption("신규 테마는 추가 검색 키워드 기반 후보입니다. 종목 자동 수혜 매핑은 하지 않으며 사이드바 CSV로 확장할 수 있습니다.")
+    st.divider()
+    st.subheader("스캔 결과 보관")
+    st.caption("클라우드에 영구 저장하지 않습니다. CSV로 내려받아 날짜별 기록을 직접 보관하세요.")
+    if not df_all.empty:
+        export=df_all.drop(columns=['점수상세'],errors='ignore').copy()
+        export.insert(0,'스캔시각',data.get('updated_at'))
+        st.download_button("종목 통합 스냅샷 CSV",export.to_csv(index=False).encode('utf-8-sig'),"quant_snapshot.csv","text/csv")
+
+with tab7:
+    st.subheader("단기 가격·거래량 백테스트")
+    st.warning("과거 외인·기관 수급, 당시 정책/뉴스, 당시 종목 구성 이력이 없어 가격·거래량 90점 전략만 검증합니다. V7.0 전체 전략의 수익률이 아닙니다.")
+    st.caption("신호일 확정 종가까지 평가 → 다음 거래일 시가 가정 진입 → 1·3·5·10거래일째 종가 가정 청산. 종목별 10일 신호 중복 제외. 거래비용은 입력한 왕복 비율 차감. 체결·상하한가·기업행동은 완전 재현하지 못합니다.")
+    options={r[1]:r for r in universe}
+    with st.form('backtest_v70'):
+        codes=st.multiselect("검증 종목 (최대 10개)",list(options),format_func=lambda k:f"{options[k][3]} ({k})",default=list(options)[:2],max_selections=10)
+        threshold=st.slider("가격 패턴 최소 점수 (90점 만점)",0,90,65)
+        cost=st.number_input("왕복 비용 가정 (%)",min_value=0.0,max_value=5.0,value=.3,step=.05)
+        gap=st.number_input("다음날 최대 허용 갭 상승 (%)",min_value=0.0,max_value=20.0,value=5.0,step=.5)
+        submit=st.form_submit_button("백테스트 실행")
+    if submit and codes:
+        with st.spinner("과거 일봉 수집 및 단기 신호 검증 중..."):
+            st.session_state['bt_v70']=cached_backtest(tuple(options[c] for c in codes),float(cost),int(threshold),float(gap))
+            st.session_state['bt_params_v70']=f"{', '.join(codes)} / 최소 {threshold}점 / 비용 {cost}% / 갭 {gap}%"
+    bt=st.session_state.get('bt_v70')
+    if bt is not None:
+        st.caption(st.session_state.get('bt_params_v70',''))
+        st.dataframe(pd.DataFrame(bt['summary']),hide_index=True,use_container_width=True)
+        st.dataframe(pd.DataFrame(bt['coverage']),hide_index=True,use_container_width=True)
+        if bt['trades']:
+            trades=pd.DataFrame(bt['trades'])
+            st.dataframe(trades,hide_index=True,use_container_width=True)
+            st.download_button("백테스트 거래 CSV",trades.to_csv(index=False).encode('utf-8-sig'),"backtest_trades.csv","text/csv")
+        else:
+            st.info("조건을 충족한 거래 표본이 없습니다. 0% 수익률로 해석하면 안 됩니다.")
+        st.caption("현재 관심종목을 과거에 적용하는 생존편향 가능성 및 데이터 공급자 수정주가 차이가 있습니다. 수익률은 거래별 표본이며 포트폴리오 누적 성과가 아닙니다.")

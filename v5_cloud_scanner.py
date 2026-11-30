@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V6.1 Cloud Engine — 일봉 확정 기준, 100점 패턴 및 거래량 필수 확인
+Korea Quant V7.0 Cloud Engine — 일봉 확정 기준, 100점 패턴 및 거래량 필수 확인
 가중치와 임계값은 백테스트 전 초기 설정이다.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -253,8 +253,11 @@ def fetch_yahoo_quote(item: tuple) -> dict:
         prev = float(meta.get("previousClose") or meta.get("chartPreviousClose") or 0)
         if not np.isfinite(price) or not np.isfinite(prev) or price <= 0 or prev <= 0:
             raise ValueError("quote incomplete")
+        stamp = pd.to_datetime(meta.get('regularMarketTime'), unit='s', utc=True)
+        if pd.isna(stamp) or not pd.Timedelta(0)<=pd.Timestamp.now(tz='UTC')-stamp<=pd.Timedelta(days=4):
+            raise ValueError('quote stale or undated')
         chg = (price - prev) / prev * 100.0
-        return {"섹터": sec, "티커": sym, "명칭": nm, "현재가": round(price, 2), "등락률_%": round(chg, 2), "상태": "OK"}
+        return {"섹터": sec, "티커": sym, "명칭": nm, "현재가": round(price, 2), "등락률_%": round(chg, 2), "상태": "OK", "시세시각":str(stamp.tz_convert(KST))}
     except Exception as e:
         return {"섹터": sec, "티커": sym, "명칭": nm, "현재가": None, "등락률_%": None, "상태": f"ERR({type(e).__name__})"}
 
@@ -489,12 +492,12 @@ def analyze_kr_item(item):
         if (pd.Timestamp(now.date()) - df.index[-1]).days > 7:
             return unavailable(item, "가격 데이터 7일 초과 지연")
         inv = fetch_naver_investor_3d(ticker, df.index[-3:])
-        return score_kr_history(item, df, inv, source)
+        return score_kr_history(item, df, inv, source, history_len=100)
     except Exception as exc:
         return unavailable(item, f"분석 실패: {type(exc).__name__}")
 
 
-def score_kr_history(item, df, inv=None, source="test"):
+def score_kr_history(item, df, inv=None, source="test", history_len=30):
     """외부 호출 없는 점수 함수. 미래 데이터 없이 입력 마지막 봉까지 평가."""
     sector, ticker, _, name = item
     if len(df) < 144:
@@ -637,7 +640,7 @@ def score_kr_history(item, df, inv=None, source="test"):
         ("⑨ 외인·기관 (10)",inv["수급상태"],"동반6/합산+3/한쪽+합산-1 · 합산+ 및 2일 이상4",s9),
         ("⑩ 과열 방지 (5)",f"20일선 {dist:+.2f}% / 5일 {r5:+.2f}%","이격 0~5% 3 · 5~8% 2 · 5일 0~7% 2 · 7~12% 1",s10)]:
         details.append({"항목":title,"현재 수치":val,"배점 기준":rule,"획득":f"+{pts}" if title[0]!="⑨" or inv_ok else "미확인 (0 반영)"})
-    chart = pd.DataFrame({"date":df.index.strftime("%Y-%m-%d"),"open":o,"high":h,"low":l,"close":c,"volume":v,"ma20":ma,"bb_up":up,"bb_lo":lo}).tail(30)
+    chart = pd.DataFrame({"date":df.index.strftime("%Y-%m-%d"),"open":o,"high":h,"low":l,"close":c,"volume":v,"ma20":ma,"bb_up":up,"bb_lo":lo}).tail(history_len)
     metrics = {"섹터":sector,"종목코드":ticker,"종목명":name,"현재가":int(now),"1일등락_%":round(r1,2),"5일등락_%":round(r5,2),
         "거래대금_억":round(now*v.iloc[-1]/1e8,1),"20일선위":"O" if above else "X","20일선이격_%":round(dist,2),
         "상단이격_%":round(gap,2),"돌파경과일":age,"볼린저_%B":round(pct,1) if nonflat else None,"스퀴즈백분위_%":round(percentile,1),
@@ -646,7 +649,7 @@ def score_kr_history(item, df, inv=None, source="test"):
         "상승거래량비중_%":round(up_share,1),"밴드워킹":walk,"거래량확인":confirm_i is not None,"상승단계":stage,
         "수급상태":inv["수급상태"],"수급점수":inv.get("수급점수"),"수급방향":inv.get("수급방향"),"외인3일":inv.get("외인3일"),"기관3일":inv.get("기관3일"),
         "손절가":stop,"손절_%":round(risk_pct,2),"목표가":target,"목표_%":round(reward_pct,2),"손익비":round(reward_pct/abs(risk_pct),2) if risk_pct<0 else None,
-        "패턴점수":int(total),"상태분류":status,"점수상세":details,"데이터상태":"정상" if inv_ok else "수급 미확인","기준일":df.index[-1].strftime("%Y-%m-%d"),"가격출처":source}
+        "가격패턴충족":bool(above and rising and near and confirm_age is not None and not reject and not over and (walk or (confirm_age<=3 and age is not None and age<=10))),"패턴점수":int(total),"상태분류":status,"점수상세":details,"데이터상태":"정상" if inv_ok else "수급 미확인","기준일":df.index[-1].strftime("%Y-%m-%d"),"가격출처":source}
     return metrics,chart.to_dict(orient="records")
 
 
@@ -778,15 +781,230 @@ def build_rotation_ranking(df_kr, charts_map, us_chg_map):
     return rows,meta
 
 
-def run_cloud_scan() -> dict:
+# V7.0: all weights are initial rules, not estimated probabilities.
+SECTOR_TERMS = {
+    '반도체': ('반도체','hbm','semiconductor','nvidia','tsmc','micron','ai chip'),
+    '로봇': ('로봇','robot','optimus','humanoid'),
+    '보안': ('사이버보안','정보보안','cybersecurity','palo alto','crowdstrike'),
+    '자동차': ('자동차','완성차','auto tariff','hyundai motor','vehicle','automotive'),
+    '바이오': ('바이오','신약','제약','biotech','fda','drug','eli lilly'),
+    '전력·원전': ('전력','원전','전력망','nuclear','grid','data center power','generac'),
+    '방산·조선': ('방산','조선','shipbuilding','defense','us navy','lockheed'),
+    '금융·보험': ('금융','은행','보험','밸류업','banking','bank','financial','insurance'),
+    '통신': ('통신','6g','5g','telecom','spectrum','t-mobile'),
+    '화장품': ('화장품','뷰티','cosmetics','k-beauty','estee lauder','e.l.f.'),
+    '2차전지': ('2차전지','이차전지','배터리','battery','lithium'),
+    'AI·소프트웨어': ('소프트웨어','인공지능','software','artificial intelligence','palantir'),
+    '우주항공': ('우주항공','위성','satellite','space launch'),
+    '에너지': ('정유','석유','oil refinery','crude oil','energy'),
+}
+# Additional search-only themes: no assumed equity membership.
+EXTRA_US_NEWS = [('신규 테마', '"battery investment" OR "software contract" OR "satellite launch" OR "energy investment" when:2d')]
+EXTRA_POLICY = [('신규 테마', '(정부 OR 산업부 OR 과기정통부) (배터리 OR 우주항공 OR 소프트웨어 OR 에너지) (확정 OR 지원 OR 규제) when:3d')]
+POS = ('contract awarded','wins contract','secures contract','receives approval','fda approves','approved by','raises guidance','subsidy approved','funding approved','investment announced','수주 확정','계약 체결','허가 획득','승인 획득','예산 확정','지원 확정','보조금 확정','규제 완화','규제완화','세액공제 확대','투자 확정')
+NEG = ('export ban','export restrictions','tariff hike','tariffs imposed','rejects','rejected','denies approval','approval denied','contract cancelled','contract canceled','cuts guidance','sanctions','수출 규제','수출규제','관세 인상','관세 부과','승인 거절','승인 취소','계약 취소','수주 취소','지원 축소','예산 삭감','규제 강화','규제강화','실적 하향')
+UNCERTAIN = ('may ','could ','might ','rumor','reportedly','considering','proposal','proposed','not ','거론','검토','추진','가능성','전망','예정','미확정','부인','아니다')
+
+
+def parse_universe_csv(raw, base=None, max_extra=45):
+    """UTF-8 CSV, user-supplied membership; no inferred business relationship."""
+    import io
+    base = list(KR_UNIVERSE if base is None else base)
+    if len(raw)>200_000: raise ValueError('CSV 200KB 이하')
+    df=pd.read_csv(io.BytesIO(raw), dtype=str, encoding='utf-8-sig').fillna('')
+    required=['섹터','종목코드','시장','종목명']
+    if not set(required)<=set(df.columns): raise ValueError('필수 열: '+', '.join(required))
+    if len(df)>max_extra: raise ValueError(f'추가 목록은 {max_extra}개 이하')
+    seen={r[1] for r in base}
+    for sec,code,market,name in df[required].itertuples(index=False,name=None):
+        sec,code,market,name=(s.strip() for s in (sec,code,market,name))
+        if not re.fullmatch(r'\d{6}',code) or market not in ('KOSPI','KOSDAQ','.KS','.KQ') or not sec or not name or len(sec)>40 or len(name)>60 or any(ch in sec+name for ch in '<>&\n\r'):
+            raise ValueError(f'잘못된 종목 행: {code}')
+        if code in seen: continue
+        base.append((sec,code,{'KOSPI':'.KS','KOSDAQ':'.KQ'}.get(market,market),name)); seen.add(code)
+    return tuple(base)
+
+
+def fetch_us_history(symbol):
+    """US-listed cash instrument daily returns, only after conservative 16:00 NY close."""
+    try:
+        url=f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=1d&range=6mo'
+        response=requests.get(url,headers=HEADERS,timeout=10); response.raise_for_status()
+        r=response.json()['chart']['result'][0]
+        dates=pd.to_datetime(r['timestamp'],unit='s',utc=True).tz_convert('America/New_York').tz_localize(None).normalize()
+        c=pd.Series(r['indicators']['quote'][0]['close'],index=dates,dtype=float).sort_index()
+        c=c[~c.index.duplicated(keep='last')]; c=c.where(c>0)
+        times=(c.index+pd.Timedelta(hours=16)).tz_localize('America/New_York').tz_convert('UTC')
+        ret=c.pct_change(fill_method=None)
+        out=pd.Series(ret.to_numpy()*100,index=times).dropna()
+        return out.loc[out.index<=pd.Timestamp.now(tz='UTC')]
+    except Exception:
+        return pd.Series(dtype=float,index=pd.DatetimeIndex([],tz='UTC'))
+
+
+def lead_pairs(us, kr):
+    """Each KR open matches the most recent preceding US cash close. No same-date join."""
+    if us.empty or kr.empty: return pd.DataFrame(columns=['US','KR','US시각'])
+    dates=pd.DatetimeIndex(kr.index).tz_localize(None).normalize()
+    opens=(dates+pd.Timedelta(hours=9)).tz_localize(KST).tz_convert('UTC')
+    a=pd.DataFrame({'개장':opens,'KR':kr.to_numpy()}).sort_values('개장')
+    b=pd.DataFrame({'US시각':us.index,'US':us.to_numpy()}).sort_values('US시각')
+    m=pd.merge_asof(a,b,left_on='개장',right_on='US시각',direction='backward',allow_exact_matches=False,tolerance=pd.Timedelta(days=4)).dropna()
+    # Same US session cannot be reused on multiple Korean trading dates.
+    return m.drop_duplicates('US시각',keep='first')
+
+
+def build_us_links(kr_rows, charts, histories, asof=None):
+    asof=pd.Timestamp(asof or datetime.now(KST)).tz_convert('UTC')
+    result=[]
+    latest=max((str(v[-1]["date"]) for v in charts.values() if v),default=None)
+    for sector in sorted({r['섹터'] for r in kr_rows}):
+        group=[r for r in kr_rows if r['섹터']==sector]
+        members=[r['종목코드'] for r in group if charts.get(r['종목코드']) and str(charts[r['종목코드']][-1]['date'])==latest]
+        if len(members)<max(2,math.ceil(len(group)*.6)): members=[]
+        series=[]
+        for code in members:
+            frame=pd.DataFrame(charts[code]); s=pd.Series(frame.close.to_numpy(dtype=float),index=pd.to_datetime(frame.date))
+            series.append(s.pct_change(fill_method=None)*100)
+        kr=pd.concat(series,axis=1).dropna().mean(axis=1) if len(series)>=2 else pd.Series(dtype=float)
+        symbols=[s for sec,s,_ in US_WATCHLIST if sec==sector]
+        rows=[]
+        for sym in symbols:
+            us=histories.get(sym,pd.Series(dtype=float)); us=us.loc[us.index<=asof].sort_index().dropna() if not us.empty else us
+            paired=lead_pairs(us,kr).tail(80); n=len(paired); split=int(n*.7)
+            def corr(frame):
+                if len(frame)<8 or frame.US.std()==0 or frame.KR.std()==0: return None
+                z=frame.US.corr(frame.KR); return round(float(z),3) if np.isfinite(z) else None
+            train=corr(paired.iloc[:split]); hold=corr(paired.iloc[split:]); full=corr(paired)
+            # Only use a fresh US move after the latest available Korean close.
+            last_kr=(pd.Timestamp(kr.index[-1])+pd.Timedelta(hours=15,minutes=30)).tz_localize(KST).tz_convert('UTC') if not kr.empty else None
+            recent=not us.empty and asof-us.index[-1]<=pd.Timedelta(days=4) and last_kr is not None and us.index[-1]>last_kr
+            accepted=n>=30 and train is not None and hold is not None and train>=.2 and hold>0
+            change=float(us.iloc[-1]) if recent else None
+            rows.append({'섹터':sector,'미국티커':sym,'표본':n,'학습상관':train,'검증상관':hold,'전체상관':full,'연계확인':accepted,'미반영미국수익률_%':round(change,2) if change is not None else None,'미국종가시각':str(us.index[-1].tz_convert(KST)) if not us.empty else None})
+        active=[r['미반영미국수익률_%'] for r in rows if r['연계확인'] and r['미반영미국수익률_%'] is not None]
+        # Equal weighting, do not select the best in-sample asset.
+        adj=float(np.clip(np.mean(active)*2,-5,5)) if active else 0.0
+        result.append({'섹터':sector,'미국가감점':round(adj,2),'미국연계상태':'시차 연계 후보' if active else '미확인/이미 반영','연계상세':rows})
+    return result
+
+
+def classify_event(title):
+    t=title.lower()
+    p=[x for x in POS if x in t]; n=[x for x in NEG if x in t]
+    u=[x for x in UNCERTAIN if x in t]
+    if (p and n) or u: return '방향 보류',0, p+n+u
+    if n: return '부정 후보',-1,n
+    if p: return '긍정 후보',1,p
+    return '방향 미확인',0,[]
+
+
+def build_event_signals(us_rows, policy_rows, asof=None):
+    from email.utils import parsedate_to_datetime
+    from collections import defaultdict
+    now=pd.Timestamp(asof or datetime.now(KST)).tz_convert('UTC')
+    events=[]; seen=set()
+    for kind,rows in [('미국',us_rows),('정책',policy_rows)]:
+        for r in rows:
+            title=str(r.get('헤드라인') or r.get('제목') or '')
+            try:
+                pub=pd.Timestamp(parsedate_to_datetime(r.get('발행시각','')))
+                if pub.tzinfo is None: continue
+                age=(now-pub).total_seconds()/3600
+                if not 0<=age<=(48 if kind=='미국' else 72): continue
+            except Exception: continue
+            normalized=re.sub(r'[^\w]+',' ',title.lower().rsplit(' - ',1)[0]).strip()
+            if not normalized or normalized in seen: continue
+            seen.add(normalized)
+            clean=title.rsplit(' - ',1)[0].lower()
+            sectors=[s for s,terms in SECTOR_TERMS.items() if any(k in clean for k in terms)]
+            direction,sign,hits=classify_event(clean)
+            # Multiple possible sectors or uncertain statements never receive an automatic directional score.
+            value=sign*(2 if age<=24 else 1) if len(sectors)==1 else 0
+            events.append({'구분':kind,'제목':r.get('한글제목') or title,'원문':title,'관련섹터':', '.join(sectors) or '미분류','방향':direction,'가감점':value,'경과시간':round(age,1),'근거키워드':', '.join(hits),'발행시각':str(pub.tz_convert(KST)),'링크':r.get('링크',''),'검증':'헤드라인 추정 / 원문·공식 발표 미확인'})
+    # Max one strongest item per direction per sector; do not count syndicated stories repeatedly.
+    grouped=defaultdict(list)
+    for e in events:
+        if e['가감점']: grouped[e['관련섹터']].append(e['가감점'])
+    scores={s:max([0]+v)+min([0]+v) for s,v in grouped.items()}
+    return sorted(events,key=lambda e:e['경과시간']),scores
+
+
+def apply_integrated_ranking(rows, links, event_scores, market_risk=False, market_known=True):
+    links={r['섹터']:r for r in links}
+    for r in rows:
+        sec=r['섹터']; base=r.get('종합정렬점수'); us=links.get(sec,{}).get('미국가감점',0); news=event_scores.get(sec,0)
+        # Positive events on already extended stocks do not add points (rough prepricing proxy).
+        if pd.notna(r.get('5일등락_%')) and r['5일등락_%']>12: news=min(0,news)
+        r.update({'미국가감점':us,'뉴스정책가감점':news,'통합점수':round(float(np.clip(base+us+news,0,100)),2) if base is not None and pd.notna(base) else None,'위험주의':'시장 위험/신규 진입 보류 후보' if market_risk else '별도 위험 경보 없음'})
+        # Require original domestic eligibility + sector score + non-negative news and validated fresh US link.
+        if r.get('최종우선순위')=='👑 최우선 타깃': r['최종우선순위']=r.get('상태분류','')
+        if (r.get('상태분류')=='🔥 발사 대기(선취매 명당)' and r.get('거래량확인') is True and base is not None and pd.notna(base)
+            and (r.get('섹터순환점수') or 0)>=60 and us>=1 and news>=0 and not market_risk and market_known):
+            r['최종우선순위']='👑 최우선 타깃'
+        if market_risk and r.get('최종우선순위') in ('🔥 발사 대기(선취매 명당)','📈 밴드 워킹(추세 지속)'):
+            r['최종우선순위']='⚠️ 시장 위험 확인 대기'
+        r['_rank']=PRIORITY_RANK.get(r.get('최종우선순위'), 6 if market_risk else 9)
+    return rows
+
+
+def backtest_history(item, df, cost_pct=.3, min_score=65, max_gap=5, horizons=(1,3,5,10)):
+    """Price/volume-only event study. Score <=90; never use current investor/news retrospectively."""
+    df=df.sort_index(); df=df[~df.index.duplicated(keep='last')]
+    out=[]; skipped=0; opportunities=0; last_signal=-100
+    for i in range(143,len(df)-max(horizons)):
+        # fixed warmup window consistent with scanner; only data through signal close.
+        r,_=score_kr_history(item,df.iloc[max(0,i-179):i+1],missing_investor(),'historical')
+        if r.get('패턴점수') is None: continue
+        if not (r.get('가격패턴충족') and r['패턴점수']>=min_score): continue
+        if i-last_signal<max(horizons): continue  # nonoverlap per ticker
+        opportunities+=1; last_signal=i
+        prev=float(df['종가'].iloc[i]); entry=float(df['시가'].iloc[i+1]); gap=(entry/prev-1)*100
+        entry_row=df.iloc[i+1]
+        if not np.isfinite(entry) or entry<=0 or gap>max_gap or entry_row['거래량']<=0 or (gap>=29 and entry_row['고가']==entry):
+            skipped+=1; continue
+        row={'종목코드':item[1],'종목명':item[3],'신호일':str(df.index[i].date()),'진입일':str(df.index[i+1].date()),'가격점수_90':r['패턴점수'],'진입가':entry,'갭_%':round(gap,2),'상단이격_%':r.get('상단이격_%'),'거래량배수':r.get('확인거래량배수')}
+        for h in horizons:
+            end=df.iloc[i+h]; end_price=float(end['종가']);
+            if not np.isfinite(end_price) or end_price<=0 or end['거래량']<=0:
+                row[f'{h}일순수익_%']=None; continue
+            row[f'{h}일순수익_%']=round((end_price/entry-1)*100-cost_pct,4)
+        out.append(row)
+    return out,{'신호':opportunities,'진입제외':skipped,'거래':len(out),'일봉수':len(df)}
+
+
+def summarize_backtest(rows,horizons=(1,3,5,10)):
+    df=pd.DataFrame(rows); out=[]
+    for h in horizons:
+        s=pd.to_numeric(df.get(f'{h}일순수익_%',pd.Series(dtype=float)),errors='coerce').dropna()
+        out.append({'보유일':h,'표본':len(s),'평균순수익_%':round(float(s.mean()),3) if len(s) else None,'중앙값_%':round(float(s.median()),3) if len(s) else None,'승률_%':round(float((s>0).mean()*100),2) if len(s) else None,'최악거래_%':round(float(s.min()),3) if len(s) else None})
+    return out
+
+
+def run_backtest(items,cost_pct=.3,min_score=65,max_gap=5):
+    rows=[]; report=[]
+    for item in items[:10]:
+        df=completed_daily_bars(fetch_naver_ohlcv(item[1],count=520))
+        if df is None or len(df)<155:
+            report.append({'종목코드':item[1],'상태':'데이터 부족'}); continue
+        trades,stats=backtest_history(item,df,cost_pct,min_score,max_gap)
+        rows.extend(trades); report.append({'종목코드':item[1],'상태':'완료',**stats})
+    return {'trades':rows,'summary':summarize_backtest(rows),'coverage':report}
+
+
+def run_cloud_scan(universe=None) -> dict:
+    universe = tuple(KR_UNIVERSE if universe is None else universe)
+    if not universe: raise ValueError('관심종목이 비어 있습니다')
     now_str = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST")
 
     with ThreadPoolExecutor(max_workers=12) as ex:
         fut_night = ex.submit(fetch_kospi_night_futures)
         us_rows = list(ex.map(fetch_yahoo_quote, US_WATCHLIST))
-        us_news_lists = list(ex.map(fetch_us_news, US_NEWS_QUERIES))
-        kr_policy_lists = list(ex.map(fetch_kr_policy_news, KR_POLICY_QUERIES))
-        kr_results = list(ex.map(analyze_kr_item, KR_UNIVERSE))
+        us_news_lists = list(ex.map(fetch_us_news, US_NEWS_QUERIES + EXTRA_US_NEWS))
+        kr_policy_lists = list(ex.map(fetch_kr_policy_news, KR_POLICY_QUERIES + EXTRA_POLICY))
+        kr_results = list(ex.map(analyze_kr_item, universe))
+        syms = [sym for sec,sym,_ in US_WATCHLIST if sec != "매크로"]
+        histories = dict(zip(syms, ex.map(fetch_us_history, syms)))
         night_row = fut_night.result()
 
     if night_row.get("상태") == "OK":
@@ -795,7 +1013,7 @@ def run_cloud_scan() -> dict:
     df_us = pd.DataFrame(us_rows)
     us_chg_map = df_us.set_index("티커")["등락률_%"].to_dict()
     us_price_map = df_us.set_index("티커")["현재가"].to_dict()
-    corr_info = calc_nq_kospi_correlation(20)
+    corr_info = calc_nq_kospi_correlation(20)  # descriptive only, not used for ranking
 
     df_us_news = pd.DataFrame([row for sub in us_news_lists for row in sub])
     df_kr_policy = pd.DataFrame([row for sub in kr_policy_lists for row in sub])
@@ -813,7 +1031,7 @@ def run_cloud_scan() -> dict:
         us_etf_chg = us_chg_map.get(us_etf)
         us_fire = (us_etf_chg is not None and not pd.isna(us_etf_chg) and us_etf_chg >= 1.2)
         res["미국선행ETF"] = f"{us_etf}({us_etf_chg:+.2f}%)" if (us_etf_chg is not None and not pd.isna(us_etf_chg)) else us_etf
-        res["미국불씨"] = ("ETF 강세" if us_fire else "ETF 강세 미확인") + (" · 관련 뉴스(방향 미판정)" if sec in hot_sectors else "")
+        res["미국불씨"] = ("ETF 강세(참고)" if us_fire else "ETF 강세 미확인") + (" · 관련 뉴스(방향 미판정)" if sec in hot_sectors else "")
         res["최종우선순위"] = (
             "👑 최우선 타깃"
             if (res.get("상태분류") == "🔥 발사 대기(선취매 명당)" and us_fire)
@@ -835,8 +1053,6 @@ def run_cloud_scan() -> dict:
         res["섹터순환점수"]=sector_score if aligned else None
         res["섹터순환단계"]=info.get("순환단계","데이터 부족") if aligned else "기준일 미확인"
         res["종합정렬점수"]=round(.7*pattern+.3*sector_score,2) if aligned and pattern is not None and sector_score is not None else None
-    df_kr=(pd.DataFrame(kr_rows).sort_values(["_rank","종합정렬점수","패턴점수","거래량배수"],ascending=[True,False,False,False],na_position="last")
-           .drop(columns=["_rank"]).reset_index(drop=True))
 
     nq_val = 0.0 if pd.isna(us_chg_map.get("NQ=F")) else float(us_chg_map.get("NQ=F"))
     krw_val = 0.0 if pd.isna(us_chg_map.get("KRW=X")) else float(us_chg_map.get("KRW=X"))
@@ -871,8 +1087,17 @@ def run_cloud_scan() -> dict:
     else:
         idx_sig = f"🟡 [지수 관망/섹터 선별] {nq_tag}{night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
 
+    links = build_us_links(kr_rows, charts_map, histories)
+    events, event_scores = build_event_signals(df_us_news.to_dict('records'), df_kr_policy.to_dict('records'))
+    market_risk = (pd.notna(vix_val) and float(vix_val)>=25) or (pd.notna(us_chg_map.get('NQ=F')) and nq_val<=-1.5) or (pd.notna(us_chg_map.get('KRW=X')) and krw_val>=1)
+    market_known = all(pd.notna(x) for x in (vix_val, us_chg_map.get('NQ=F'), us_chg_map.get('KRW=X')))
+    apply_integrated_ranking(kr_rows, links, event_scores, market_risk, market_known)
+    df_kr = (pd.DataFrame(kr_rows).sort_values(['_rank','통합점수','종합정렬점수','패턴점수','거래량배수'],ascending=[True,False,False,False,False],na_position='last').drop(columns=['_rank']).reset_index(drop=True))
     return {
-        "version": "V6.1 Cloud",
+        "version": "V7.0 Cloud",
+        "us_links": links, "events": events, "event_scores":event_scores,
+        "market_risk":bool(market_risk), "market_known":bool(market_known),
+        "universe":list(universe),
         "updated_at": now_str,
         "coverage": {"total": len(kr_rows), "valid": sum(r.get("패턴점수") is not None for r in kr_rows), "investor": sum(r.get("수급점수") is not None for r in kr_rows)},
         "index_signal": idx_sig,
@@ -883,5 +1108,5 @@ def run_cloud_scan() -> dict:
         "us_quotes": df_us.to_dict(orient="records"),
         "us_news": df_us_news.to_dict(orient="records"),
         "kr_policy_news": df_kr_policy.to_dict(orient="records"),
-        "charts_30d": charts_map,
+        "charts_30d": {k:v[-30:] for k,v in charts_map.items()},
     }
