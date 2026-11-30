@@ -112,6 +112,7 @@ KR_UNIVERSE = [
 ]
 
 US_NEWS_QUERIES = [
+    ("🇺🇸 미장 메인", '"Wall Street" OR "S&P 500" OR "Nasdaq" OR "Stock market today" OR "Fed" when:1d'),
     ("매크로·연준", '"Federal Reserve" OR "Powell" OR "US tariff" OR "CPI" OR "Treasury yield" when:2d'),
     ("반도체·AI", '"NVIDIA" OR "TSMC" OR "AI chips" OR "semiconductor export" OR "Micron" when:2d'),
     ("로봇", '"Boston Dynamics" OR "Tesla Optimus" OR "humanoid robot" when:2d'),
@@ -124,9 +125,15 @@ US_NEWS_QUERIES = [
     ("화장품", '"K-beauty" OR "e.l.f. Beauty" OR "Estee Lauder" OR "cosmetics export" when:2d'),
 ]
 
+KR_MAIN_QUERIES = [
+    ("증시시황", '(코스피 OR 코스닥 OR 증시 마감 OR 외국인 순매수 OR 기관 순매수) when:1d'),
+    ("주도주·실적", '(삼성전자 OR SK하이닉스 OR 현대차 OR 한화에어로스페이스 OR 알테오젠 OR 에이피알) (주가 OR 실적 OR 수주 OR 급등 OR 목표가) when:1d'),
+    ("특징주·테마", '(특징주 OR 신고가 OR 상한가 OR 수급) (반도체 OR 로봇 OR 바이오 OR 방산 OR 원전 OR 보안) when:1d'),
+]
+
 KR_POLICY_QUERIES = [
-    ("반도체·AI·로봇", '(산업통상자원부 OR 과기정통부 OR 정부) (반도체 OR AI OR 로봇 OR 첨단전략산업) (지원 OR 보조금 OR 예산 OR 발표) when:3d'),
-    ("통신·6G·인프라", '(과기정통부 OR 방통위 OR 정부) (통신 OR 6G OR 주파수 OR AI데이터센터 OR 통신요금 OR 망사용료) when:3d'),
+    ("반도체·AI·로봇", '(산업통상자원부 OR 과기정통부 OR 정부) (반도체 OR AI OR 로봇 OR 첨단전략산업) (지원 OR 보조금 OR 예산 OR 확정) when:3d'),
+    ("통신·6G·인프라", '(과기정통부 OR 방통위 OR 정부) (통신 OR 6G OR 주파수 OR AI데이터센터 OR 망사용료) when:3d'),
     ("원전·전력망", '(산업부 OR 한전 OR 정부) (원전 OR SMR OR 전력망 OR 데이터센터) (수주 OR 착공 OR 계획 OR 확정) when:3d'),
     ("방산·조선·수출", '(방사청 OR 국방부 OR 산업부) (방산 OR K-방산 OR 조선 OR MRO OR 수출) (계약 OR 수주 OR 지원) when:3d'),
     ("금융·밸류업·금리", '(금융위원회 OR 기재부 OR 한국은행) (밸류업 OR 기준금리 OR 세제 OR 배당 OR 공매도) when:3d'),
@@ -134,16 +141,42 @@ KR_POLICY_QUERIES = [
 ]
 
 US_HOT_KW = [
-    "nvidia", "tsmc", "export", "tariff", "powell", "fed", "cpi", "yield",
+    "s&p", "nasdaq", "nvidia", "tsmc", "export", "tariff", "powell", "fed", "cpi", "yield",
     "boston dynamics", "atlas", "optimus", "humanoid", "contract", "deal",
     "fda", "approval", "hack", "breach", "surge", "jump",
     "blackout", "grid", "nuclear", "navy", "defense", "6g", "spectrum", "k-beauty"
+]
+
+KR_MAIN_HOT_KW = [
+    "코스피", "코스닥", "외국인", "기관", "신고가", "급등", "실적", "수주",
+    "반도체", "HBM", "AI", "로봇", "방산", "원전", "바이오", "금리", "환율"
 ]
 
 KR_POLICY_HOT_KW = [
     "확정", "발표", "예산", "보조금", "지원", "수주", "계약",
     "밸류업", "기준금리", "통과", "규제완화", "세액공제", "승인", "착공", "주파수"
 ]
+
+KR_TIER1_PRESS = (
+    "네이버증권", "연합인포맥스", "연합뉴스", "한국경제", "매일경제", "서울경제",
+    "머니투데이", "이데일리", "파이낸셜뉴스", "조선비즈", "아시아경제", "헤럴드경제",
+    "SBS Biz", "한국경제TV", "MTN", "뉴시스", "뉴스1", "디지털타임스", "전자신문"
+)
+
+KR_NOISE_KW = (
+    "[표]", "[공시]", "[코스닥공시]", "[유가증권공시]", "[인사]", "[부고]", "[포토]",
+    "분양", "아파트", "로또", "날씨", "운세", "뉴스와이어", "보도자료", "주식초고수"
+)
+
+US_TIER1_PRESS = (
+    "CNBC", "Reuters", "Bloomberg", "The Wall Street Journal", "WSJ",
+    "MarketWatch", "Yahoo Finance", "Barron's", "Financial Times", "Investor's Business Daily"
+)
+
+US_NOISE_PRESS = (
+    "PR Newswire", "GlobeNewswire", "Business Wire", "ACCESSWIRE",
+    "MarketBeat", "TipRanks", "Zacks", "Motley Fool"
+)
 
 SECTOR_TO_US_ETF = {
     "로봇": "BOTZ",
@@ -610,27 +643,208 @@ def calc_nq_kospi_correlation(days: int = 20) -> dict:
         return {"상관계수_20일": None, "동조화판정": "조회실패"}
 
 
+def _split_title_press(raw_title: str, default_press: str = "-") -> tuple[str, str]:
+    t = re.sub(r"\s+", " ", (raw_title or "")).strip()
+    if " - " in t:
+        head, tail = t.rsplit(" - ", 1)
+        if 1 <= len(tail.strip()) <= 30:
+            return head.strip(), tail.strip()
+    return t, default_press
+
+
+def _norm_news_key(title: str) -> str:
+    clean = re.sub(r"\[[^\]]*\]", "", title or "")
+    clean = re.sub(r"[^0-9A-Za-z가-힣]+", "", clean).lower()
+    return clean[:16]
+
+
+def _detect_kr_sector(title: str) -> str:
+    low = (title or "").lower()
+    for sec, terms in SECTOR_TERMS.items():
+        if any(k in low for k in terms):
+            return sec
+    return "증시전체"
+
+
+def fetch_naver_finance_main_news(limit: int = 15) -> list[dict]:
+    """네이버증권 주요뉴스 직접 수집 (모바일 API -> 웹 메인뉴스 백업)."""
+    rows = []
+    seen = set()
+    api_urls = [
+        "https://m.stock.naver.com/api/news/list?category=mainnews&pageSize=20",
+        "https://m.stock.naver.com/front-api/news/list?category=mainnews&pageSize=20",
+    ]
+    for url in api_urls:
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=7)
+            if not r.ok:
+                continue
+            payload = r.json()
+            items = payload if isinstance(payload, list) else (
+                payload.get("items") or payload.get("datas") or payload.get("result") or []
+            )
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                title = re.sub(r"<[^>]+>", "", str(it.get("tit") or it.get("title") or "")).strip()
+                if not title or any(nk in title for nk in KR_NOISE_KW):
+                    continue
+                key = _norm_news_key(title)
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                press = str(it.get("ohnm") or it.get("officeName") or "네이버증권").strip()
+                oid = str(it.get("oid") or it.get("officeId") or "").strip()
+                aid = str(it.get("aid") or it.get("articleId") or "").strip()
+                link = str(it.get("link") or it.get("url") or "").strip()
+                if not link and oid and aid:
+                    link = f"https://n.news.naver.com/mnews/article/{oid}/{aid}"
+                dt_raw = str(it.get("dt") or it.get("datetime") or "").strip()
+                if len(dt_raw) >= 12 and dt_raw[:12].isdigit():
+                    pub = f"{dt_raw[:4]}-{dt_raw[4:6]}-{dt_raw[6:8]} {dt_raw[8:10]}:{dt_raw[10:12]}"
+                else:
+                    pub = dt_raw or datetime.now(KST).strftime("%Y-%m-%d %H:%M")
+                sec = _detect_kr_sector(title)
+                hits = [k for k in KR_MAIN_HOT_KW if k.lower() in title.lower()]
+                rows.append({
+                    "구분": "네이버증권 메인",
+                    "섹터": sec,
+                    "중요도": "📌 메인시황" if sec == "증시전체" else "🔥 주도섹터",
+                    "언론사": press,
+                    "키워드": ", ".join(hits[:4]) if hits else "-",
+                    "제목": title,
+                    "발행시각": pub,
+                    "링크": link or "https://finance.naver.com/news/mainnews.naver",
+                })
+                if len(rows) >= limit:
+                    return rows
+            if rows:
+                return rows
+        except Exception:
+            continue
+
+    try:
+        r = requests.get("https://finance.naver.com/news/mainnews.naver", headers=HEADERS, timeout=7)
+        if r.ok:
+            html = r.content.decode("euc-kr", errors="ignore")
+            matches = re.findall(
+                r'<dd class="articleSubject">\s*<a href="([^"]+)"[^>]*>([^<]+)</a>',
+                html,
+            )
+            for href, raw_t in matches:
+                title = re.sub(r"\s+", " ", raw_t).strip()
+                if not title or any(nk in title for nk in KR_NOISE_KW):
+                    continue
+                key = _norm_news_key(title)
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                link = href if href.startswith("http") else f"https://finance.naver.com{href}"
+                sec = _detect_kr_sector(title)
+                hits = [k for k in KR_MAIN_HOT_KW if k.lower() in title.lower()]
+                rows.append({
+                    "구분": "네이버증권 메인",
+                    "섹터": sec,
+                    "중요도": "📌 메인시황" if sec == "증시전체" else "🔥 주도섹터",
+                    "언론사": "네이버증권",
+                    "키워드": ", ".join(hits[:4]) if hits else "-",
+                    "제목": title,
+                    "발행시각": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
+                    "링크": link,
+                })
+                if len(rows) >= limit:
+                    break
+    except Exception:
+        pass
+    return rows
+
+
+def fetch_kr_main_news() -> list[dict]:
+    """네이버증권 주요뉴스 + 메이저 경제언론 증시 메인 헤드라인 통합 수집."""
+    rows = fetch_naver_finance_main_news(limit=12)
+    seen = {_norm_news_key(r["제목"]) for r in rows}
+
+    for cat, query in KR_MAIN_QUERIES:
+        url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=ko&gl=KR&ceid=KR:ko"
+        try:
+            root = ET.fromstring(requests.get(url, headers=HEADERS, timeout=10).content)
+            candidates = []
+            for node in root.findall(".//item")[:10]:
+                raw_title = (node.findtext("title") or "").strip()
+                pub = (node.findtext("pubDate") or "").strip()
+                link = (node.findtext("link") or "").strip()
+                title, press = _split_title_press(raw_title, "경제뉴스")
+                if not title or any(nk in title for nk in KR_NOISE_KW):
+                    continue
+                is_tier1 = any(p in press for p in KR_TIER1_PRESS)
+                candidates.append((0 if is_tier1 else 1, title, press, pub, link))
+            candidates.sort(key=lambda x: x[0])
+
+            added = 0
+            for _, title, press, pub, link in candidates:
+                key = _norm_news_key(title)
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                sec = _detect_kr_sector(title)
+                hits = [k for k in KR_MAIN_HOT_KW if k.lower() in title.lower()]
+                rows.append({
+                    "구분": cat,
+                    "섹터": sec,
+                    "중요도": "📌 메인시황" if cat == "증시시황" else ("🔥 주도섹터" if hits else "주요뉴스"),
+                    "언론사": press,
+                    "키워드": ", ".join(hits[:4]) if hits else "-",
+                    "제목": title,
+                    "발행시각": pub,
+                    "링크": link,
+                })
+                added += 1
+                if added >= 4:
+                    break
+        except Exception:
+            continue
+    return rows
+
+
 def fetch_us_news(item: tuple) -> list[dict]:
     sector, query = item
     url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=en-US&gl=US&ceid=US:en"
     rows = []
+    seen = set()
     try:
         root = ET.fromstring(requests.get(url, headers=HEADERS, timeout=10).content)
-        for node in root.findall(".//item")[:3]:
-            title = (node.findtext("title") or "").strip()
+        candidates = []
+        for node in root.findall(".//item")[:10]:
+            raw_title = (node.findtext("title") or "").strip()
             pub = (node.findtext("pubDate") or "").strip()
             link = (node.findtext("link") or "").strip()
+            title, press = _split_title_press(raw_title, "US Market")
+            if not title or any(np_name.lower() in press.lower() for np_name in US_NOISE_PRESS):
+                continue
+            is_tier1 = any(tp.lower() in press.lower() for tp in US_TIER1_PRESS)
+            candidates.append((0 if is_tier1 else 1, title, press, pub, link))
+        candidates.sort(key=lambda x: x[0])
+
+        limit = 5 if sector == "🇺🇸 미장 메인" else 3
+        for _, title, press, pub, link in candidates:
+            key = _norm_news_key(title)
+            if not key or key in seen:
+                continue
+            seen.add(key)
             hits = [k for k in US_HOT_KW if k in title.lower()]
             ko_title = translate_en_to_ko(title)
             rows.append({
                 "섹터": sector,
-                "긴급도": "🔥 HOT" if hits else "일반",
-                "키워드": ", ".join(hits) if hits else "-",
+                "긴급도": "📌 메인" if sector == "🇺🇸 미장 메인" else ("🔥 HOT" if hits else "일반"),
+                "언론사": press,
+                "키워드": ", ".join(hits[:4]) if hits else "-",
                 "한글제목": ko_title,
                 "헤드라인": title,
                 "발행시각": pub,
                 "링크": link,
             })
+            if len(rows) >= limit:
+                break
     except Exception:
         pass
     return rows
@@ -640,21 +854,38 @@ def fetch_kr_policy_news(item: tuple) -> list[dict]:
     theme, query = item
     url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=ko&gl=KR&ceid=KR:ko"
     rows = []
+    seen = set()
     try:
         root = ET.fromstring(requests.get(url, headers=HEADERS, timeout=10).content)
-        for node in root.findall(".//item")[:4]:
-            title = (node.findtext("title") or "").strip()
+        candidates = []
+        for node in root.findall(".//item")[:10]:
+            raw_title = (node.findtext("title") or "").strip()
             pub = (node.findtext("pubDate") or "").strip()
             link = (node.findtext("link") or "").strip()
+            title, press = _split_title_press(raw_title, "경제정책")
+            if not title or any(nk in title for nk in KR_NOISE_KW):
+                continue
+            is_tier1 = any(p in press for p in KR_TIER1_PRESS)
             hits = [k for k in KR_POLICY_HOT_KW if k in title]
+            candidates.append((0 if is_tier1 else 1, 0 if hits else 1, title, press, hits, pub, link))
+        candidates.sort(key=lambda x: (x[0], x[1]))
+
+        for _, _, title, press, hits, pub, link in candidates:
+            key = _norm_news_key(title)
+            if not key or key in seen:
+                continue
+            seen.add(key)
             rows.append({
                 "테마": theme,
                 "중요도": "🏛️ 핵심정책" if hits else "정책동향",
-                "키워드": ", ".join(hits) if hits else "-",
+                "언론사": press,
+                "키워드": ", ".join(hits[:4]) if hits else "-",
                 "제목": title,
                 "발행시각": pub,
                 "링크": link,
             })
+            if len(rows) >= 4:
+                break
     except Exception:
         pass
     return rows
@@ -1379,6 +1610,7 @@ def run_cloud_scan(universe=None) -> dict:
 
     with ThreadPoolExecutor(max_workers=5) as ex:
         fut_night = ex.submit(fetch_kospi_night_futures)
+        fut_kr_main = ex.submit(fetch_kr_main_news)
         us_rows = list(ex.map(fetch_yahoo_quote, US_WATCHLIST))
         us_news_lists = list(ex.map(fetch_us_news, US_NEWS_QUERIES + EXTRA_US_NEWS))
         kr_policy_lists = list(ex.map(fetch_kr_policy_news, KR_POLICY_QUERIES + EXTRA_POLICY))
@@ -1386,6 +1618,7 @@ def run_cloud_scan(universe=None) -> dict:
         syms = [sym for sec,sym,_ in US_WATCHLIST if sec != "매크로"]
         histories = dict(zip(syms, ex.map(fetch_us_history, syms)))
         night_row = fut_night.result()
+        kr_main_rows = fut_kr_main.result()
 
     if night_row.get("상태") == "OK":
         us_rows = [night_row] + us_rows
@@ -1395,6 +1628,7 @@ def run_cloud_scan(universe=None) -> dict:
     us_price_map = df_us.set_index("티커")["현재가"].to_dict()
     corr_info = calc_nq_kospi_correlation(20)  # descriptive only, not used for ranking
 
+    df_kr_main = pd.DataFrame(kr_main_rows)
     df_us_news = pd.DataFrame([row for sub in us_news_lists for row in sub])
     df_kr_policy = pd.DataFrame([row for sub in kr_policy_lists for row in sub])
     hot_sectors = set(df_us_news.loc[df_us_news["긴급도"] == "🔥 HOT", "섹터"].tolist()) if not df_us_news.empty else set()
@@ -1470,13 +1704,13 @@ def run_cloud_scan(universe=None) -> dict:
     links = build_us_links(kr_rows, charts_map, histories)
     supply_stocks, supply_sectors = build_supply_rankings(kr_rows, charts_map, sector_ranking, rotation_meta, links)
     attach_supply_to_targets(kr_rows, supply_stocks)
-    events, event_scores = build_event_signals(df_us_news.to_dict('records'), df_kr_policy.to_dict('records'))
+    events, event_scores = build_event_signals(df_us_news.to_dict('records'), df_kr_main.to_dict('records') + df_kr_policy.to_dict('records'))
     market_risk = (pd.notna(vix_val) and float(vix_val)>=25) or (pd.notna(us_chg_map.get('NQ=F')) and nq_val<=-1.5) or (pd.notna(us_chg_map.get('KRW=X')) and krw_val>=1)
     market_known = all(pd.notna(x) for x in (vix_val, us_chg_map.get('NQ=F'), us_chg_map.get('KRW=X')))
     apply_integrated_ranking(kr_rows, links, event_scores, market_risk, market_known)
     df_kr = (pd.DataFrame(kr_rows).sort_values(['_rank','통합점수','기술패턴환산점수','수급평가점수','패턴점수','거래량배수'],ascending=[True,False,False,False,False,False],na_position='last').drop(columns=['_rank']).reset_index(drop=True))
     return {
-        "version": "V7.5 Cloud · 정리판",
+        "version": "V8.0 Cloud · Mobile & MainNews",
         "supply_stocks":supply_stocks,"supply_sectors":supply_sectors,
         "us_links": links, "events": events, "event_scores":event_scores,
         "market_risk":bool(market_risk), "market_known":bool(market_known),
@@ -1490,6 +1724,7 @@ def run_cloud_scan(universe=None) -> dict:
         "kr_all": df_kr.to_dict(orient="records"),
         "us_quotes": df_us.to_dict(orient="records"),
         "us_news": df_us_news.to_dict(orient="records"),
+        "kr_main_news": df_kr_main.to_dict(orient="records"),
         "kr_policy_news": df_kr_policy.to_dict(orient="records"),
         "charts_30d": {k:v[-30:] for k,v in charts_map.items()},
     }
