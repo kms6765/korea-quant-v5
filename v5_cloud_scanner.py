@@ -1841,7 +1841,7 @@ def run_cloud_scan(universe=None) -> dict:
     market_risk = (pd.notna(vix_val) and float(vix_val)>=25) or (pd.notna(us_chg_map.get('NQ=F')) and nq_val<=-1.5) or (pd.notna(us_chg_map.get('KRW=X')) and krw_val>=1)
     market_known = all(pd.notna(x) for x in (vix_val, us_chg_map.get('NQ=F'), us_chg_map.get('KRW=X')))
     apply_integrated_ranking(kr_rows, links, event_scores, market_risk, market_known)
-    df_kr = (pd.DataFrame(kr_rows).sort_values(['_rank','통합점수','기술환산점수','수급평가점수','거래량배수'],ascending=[True,False,False,False,False,False],na_position='last').drop(columns=['_rank']).reset_index(drop=True))
+    df_kr = (pd.DataFrame(kr_rows).sort_values(['_rank','통합점수','기술환산점수','수급평가점수','거래량배수'],ascending=[True,False,False,False,False],na_position='last').drop(columns=['_rank']).reset_index(drop=True))
     return {
         "version": "V8.1 Cloud · 단일 100점 정밀체계",
         "supply_stocks":supply_stocks,"supply_sectors":supply_sectors,
