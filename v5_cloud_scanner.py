@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.2 Cloud Engine — 단일 100점 점수체계·검증·표시 정합성 개선
+Korea Quant V8.2.1 Cloud Engine — merge_asof 호환성 핫픽스
 기술 75 + 개별수급 15 + 섹터·미국 10, 확인 배점 기준 100점 환산.
 가중치와 임계값은 백테스트 전 초기 설정이다.
 """
@@ -1601,15 +1601,74 @@ def fetch_us_history(symbol):
 
 
 def lead_pairs(us, kr):
-    """Each KR open matches the most recent preceding US cash close. No same-date join."""
-    if us.empty or kr.empty: return pd.DataFrame(columns=['US','KR','US시각'])
-    dates=pd.DatetimeIndex(kr.index).tz_localize(None).normalize()
-    opens=(dates+pd.Timedelta(hours=9)).tz_localize(KST).tz_convert('UTC')
-    a=pd.DataFrame({'개장':opens,'KR':kr.to_numpy()}).sort_values('개장')
-    b=pd.DataFrame({'US시각':us.index,'US':us.to_numpy()}).sort_values('US시각')
-    m=pd.merge_asof(a,b,left_on='개장',right_on='US시각',direction='backward',allow_exact_matches=False,tolerance=pd.Timedelta(days=4)).dropna()
-    # Same US session cannot be reused on multiple Korean trading dates.
-    return m.drop_duplicates('US시각',keep='first')
+    """
+    Match each Korean trading-day open to the latest preceding US close.
+
+    Avoid pandas.merge_asof: mixed or naive timezone dtypes can raise
+    pandas.errors.MergeError in some deployment environments. Integer UTC
+    nanoseconds make matching timezone-normalized and pandas-version robust.
+    """
+    columns = ['US', 'KR', 'US시각']
+    if us is None or kr is None or len(us) == 0 or len(kr) == 0:
+        return pd.DataFrame(columns=columns)
+
+    # Normalize US timestamps to UTC, regardless of source timezone.
+    us_idx = pd.DatetimeIndex(pd.to_datetime(us.index, errors='coerce', utc=True))
+    us_values = pd.to_numeric(pd.Series(us.to_numpy()), errors='coerce').to_numpy(dtype=float)
+    valid_us = (~us_idx.isna()) & np.isfinite(us_values)
+    if not valid_us.any():
+        return pd.DataFrame(columns=columns)
+
+    us_ns = us_idx.asi8[valid_us]
+    us_values = us_values[valid_us]
+    order = np.argsort(us_ns, kind='mergesort')
+    us_ns = us_ns[order]
+    us_values = us_values[order]
+
+    # Naive Korean dates are interpreted as KST exchange dates. Aware dates
+    # are converted to KST before extracting their calendar date.
+    kr_idx = pd.DatetimeIndex(pd.to_datetime(kr.index, errors='coerce'))
+    if kr_idx.tz is None:
+        kr_days = kr_idx.normalize()
+    else:
+        kr_days = kr_idx.tz_convert(KST).tz_localize(None).normalize()
+
+    kr_values = pd.to_numeric(pd.Series(kr.to_numpy()), errors='coerce').to_numpy(dtype=float)
+    valid_kr = (~kr_idx.isna()) & np.isfinite(kr_values)
+    if not valid_kr.any():
+        return pd.DataFrame(columns=columns)
+
+    kr_days = kr_days[valid_kr]
+    kr_values = kr_values[valid_kr]
+    opens = (kr_days + pd.Timedelta(hours=9)).tz_localize(KST).tz_convert('UTC')
+    open_ns = opens.asi8
+
+    # side='left' minus one excludes an exact-time match: US close must
+    # strictly precede the Korean open.
+    matched = np.searchsorted(us_ns, open_ns, side='left') - 1
+    valid = matched >= 0
+    if not valid.any():
+        return pd.DataFrame(columns=columns)
+
+    safe_matched = np.maximum(matched, 0)
+    age_ns = open_ns - us_ns[safe_matched]
+    tolerance_ns = pd.Timedelta(days=4).value
+    valid &= (age_ns >= 0) & (age_ns <= tolerance_ns)
+    if not valid.any():
+        return pd.DataFrame(columns=columns)
+
+    selected = matched[valid]
+    out = pd.DataFrame({
+        'US': us_values[selected],
+        'KR': kr_values[valid],
+        'US시각': pd.to_datetime(us_ns[selected], utc=True),
+    })
+    # A US session cannot be reused for multiple Korean trading dates.
+    return (
+        out.sort_values('US시각')
+           .drop_duplicates('US시각', keep='first')
+           .reset_index(drop=True)
+    )
 
 
 def build_us_links(kr_rows, charts, histories, asof=None):
@@ -2392,7 +2451,7 @@ def run_cloud_scan(universe=None) -> dict:
     apply_integrated_ranking(kr_rows, links, event_scores, market_risk, market_known)
     df_kr = (pd.DataFrame(kr_rows).sort_values(['_rank','통합점수','기술환산점수','수급평가점수','거래량배수'],ascending=[True,False,False,False,False],na_position='last').drop(columns=['_rank']).reset_index(drop=True))
     return {
-        "version": "V8.2 Cloud · 단일 100점 정밀체계",
+        "version": "V8.2.1 Cloud · 단일 100점 정밀체계 · 시차 병합 핫픽스",
         "us_market_status": us_session_status,
         "supply_stocks":supply_stocks,"supply_sectors":supply_sectors,
         "us_links": links, "events": events, "event_scores":event_scores,

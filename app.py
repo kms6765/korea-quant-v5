@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.2 Cloud — 단일 100점 정밀 채점 체계 · 와이드 PC/반응형 모바일
+Korea Quant V8.2.1 Cloud — 시차 병합 호환성 핫픽스 · 단일 100점 체계
 """
 import html
 from urllib.parse import urlparse
@@ -12,7 +12,7 @@ import streamlit as st
 from v5_cloud_scanner import run_cloud_scan, KR_UNIVERSE, parse_universe_csv, run_backtest
 
 st.set_page_config(
-    page_title="Korea Quant V8.2",
+    page_title="Korea Quant V8.2.1",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -275,7 +275,7 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     st.plotly_chart(fig, use_container_width=True, key=f"{key_prefix}_{code}")
 
 
-st.markdown("### 📡 Korea Quant V8.2 Cloud")
+st.markdown("### 📡 Korea Quant V8.2.1 Cloud")
 st.caption("단일 100점 체계 · 확인된 데이터만 반영 · 부분 데이터는 확인 범위와 함께 표시")
 
 universe = tuple(KR_UNIVERSE)
@@ -304,7 +304,7 @@ with st.spinner(f"{len(universe)}종목 단일 100점 정밀 채점·수급·메
     data = get_cached_scan_v82(universe)
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.2 · 단일 100점 만점 · 와이드 레이아웃 · 메인뉴스")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.2.1 · 단일 100점 만점 · 와이드 레이아웃 · 메인뉴스")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
