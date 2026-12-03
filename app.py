@@ -12,7 +12,7 @@ import streamlit as st
 from v5_cloud_scanner import run_cloud_scan, KR_UNIVERSE, parse_universe_csv, run_backtest
 
 st.set_page_config(
-    page_title="Korea Quant V8.4",
+    page_title="Korea Quant V8.4.2",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -77,7 +77,7 @@ st.markdown(
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v84(universe) -> dict:
+def get_cached_scan_v842(universe) -> dict:
     return run_cloud_scan(universe)
 
 
@@ -275,7 +275,7 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     st.plotly_chart(fig, use_container_width=True, key=f"{key_prefix}_{code}")
 
 
-st.markdown("### 📡 Korea Quant V8.4 Cloud")
+st.markdown("### 📡 Korea Quant V8.4.2 Cloud")
 st.caption("단일 100점 체계 · 확인된 데이터만 반영 · 부분 데이터는 확인 범위와 함께 표시")
 
 universe = tuple(KR_UNIVERSE)
@@ -297,14 +297,14 @@ if st.session_state.get("custom_universe") is not None:
 col_btn, col_info = st.columns([1.15, 1.85])
 with col_btn:
     if st.button("🔄 지금 다시 스캔", use_container_width=True, type="primary"):
-        get_cached_scan_v84.clear()
+        get_cached_scan_v842.clear()
         st.rerun()
 
 with st.spinner(f"{len(universe)}종목 단일 100점 정밀 채점·수급·메인뉴스 스캔 중..."):
-    data = get_cached_scan_v84(universe)
+    data = get_cached_scan_v842(universe)
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.4 · 통합 데이터 품질 검증 · 단일 100점 만점")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.4.2 · 미국 선행 표본 확장 · 티커별 진단 · 단일 100점 만점")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
@@ -931,6 +931,21 @@ with tab_lab:
         links = data.get("us_links", [])
         if links:
             st.dataframe(pd.DataFrame([{k: v for k, v in r.items() if k != "연계상세"} for r in links]), hide_index=True, use_container_width=True)
+            with st.expander("티커별 1·3·5일 선행성 상세 진단", expanded=True):
+                for link_row in links:
+                    details = pd.DataFrame(link_row.get("연계상세", []))
+                    st.markdown(f"**{_esc(link_row.get('섹터', '-'))}**")
+                    if details.empty:
+                        st.info("티커별 연계 상세 데이터가 없습니다.")
+                        continue
+                    detail_cols = [
+                        "미국티커", "표본", "학습상관", "검증상관", "검증방향일치율",
+                        "표본_3일", "학습상관_3일", "검증상관_3일", "검증방향일치율_3일",
+                        "표본_5일", "학습상관_5일", "검증상관_5일", "검증방향일치율_5일",
+                        "연계확인", "신규세션확인", "점수반영가능", "검증실패사유", "미국종가시각",
+                    ]
+                    visible_cols = [col for col in detail_cols if col in details.columns]
+                    st.dataframe(details[visible_cols], hide_index=True, use_container_width=True)
         st.divider()
         st.markdown("##### 📰 뉴스·정책 이벤트 방향 후보")
         events = pd.DataFrame(data.get("events", []))
@@ -938,6 +953,12 @@ with tab_lab:
             st.info("시각 조건을 통과한 방향성 이벤트가 없습니다.")
         else:
             st.dataframe(events[["구분", "제목", "관련섹터", "방향", "가감점", "경과시간", "근거키워드", "링크"]], hide_index=True, use_container_width=True)
+        with st.expander("뉴스·정책 공급원별 수집 진단"):
+            news_diag = pd.DataFrame(data.get("news_diagnostics", []))
+            if news_diag.empty:
+                st.info("뉴스 공급원 진단 데이터가 없습니다.")
+            else:
+                st.dataframe(news_diag, hide_index=True, use_container_width=True)
 
     else:
         st.markdown("##### 📂 관심종목 CSV 확장")

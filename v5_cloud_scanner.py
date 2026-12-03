@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.4 Cloud Engine — 통합 데이터 품질 검증 및 19대 섹터 선행
+Korea Quant V8.4.2 Cloud Engine — 미국 선행 표본 확장·1/3/5일 진단·뉴스 공급원 진단
 기술 75 + 개별수급 15 + 섹터·미국 10, 확인 배점 기준 100점 환산.
 가중치와 임계값은 백테스트 전 초기 설정이다.
 """
@@ -765,9 +765,25 @@ def _detect_kr_sector(title: str) -> str:
     return "증시전체"
 
 
+class NewsRows(list):
+    """List-compatible news result carrying source-level diagnostics."""
+    def __init__(self, values=(), diagnostics=None):
+        super().__init__(values)
+        self.diagnostics = list(diagnostics or [])
+
+
+def _news_diag(source, query, status, raw_count=0, candidate_count=0, kept_count=0, detail=""):
+    return {
+        "출처": str(source), "검색어": str(query), "상태": str(status),
+        "원시항목": int(raw_count or 0), "필터후후보": int(candidate_count or 0),
+        "최종수집": int(kept_count or 0), "상세": str(detail)[:240],
+    }
+
+
 def fetch_naver_finance_main_news(limit: int = 15) -> list[dict]:
-    """네이버증권 주요뉴스 직접 수집 (모바일 API -> 웹 메인뉴스 백업)."""
-    rows = []
+    """네이버증권 주요뉴스 직접 수집 (모바일 API -> 웹 메인뉴스 백업), 출처별 진단 포함."""
+    rows = NewsRows()
+    diagnostics = []
     seen = set()
     api_urls = [
         "https://m.stock.naver.com/api/news/list?category=mainnews&pageSize=20",
@@ -777,11 +793,13 @@ def fetch_naver_finance_main_news(limit: int = 15) -> list[dict]:
         try:
             r = requests.get(url, headers=HEADERS, timeout=7)
             if not r.ok:
+                diagnostics.append(_news_diag("Naver Finance API", url.split("/")[3], "HTTP_ERROR", detail=f"HTTP {r.status_code}"))
                 continue
             payload = r.json()
             items = payload if isinstance(payload, list) else (
                 payload.get("items") or payload.get("datas") or payload.get("result") or []
             )
+            before = len(rows)
             for it in items:
                 if not isinstance(it, dict):
                     continue
@@ -806,30 +824,37 @@ def fetch_naver_finance_main_news(limit: int = 15) -> list[dict]:
                 sec = _detect_kr_sector(title)
                 hits = [k for k in KR_MAIN_HOT_KW if k.lower() in title.lower()]
                 rows.append({
-                    "구분": "네이버증권 메인",
-                    "섹터": sec,
+                    "구분": "네이버증권 메인", "섹터": sec,
                     "중요도": "📌 메인시황" if sec == "증시전체" else "🔥 주도섹터",
-                    "언론사": press,
-                    "키워드": ", ".join(hits[:4]) if hits else "-",
-                    "제목": title,
-                    "발행시각": pub,
+                    "언론사": press, "키워드": ", ".join(hits[:4]) if hits else "-",
+                    "제목": title, "발행시각": pub,
                     "링크": link or "https://finance.naver.com/news/mainnews.naver",
                 })
                 if len(rows) >= limit:
-                    return rows
+                    break
+            diagnostics.append(_news_diag(
+                "Naver Finance API", url.split("/")[3],
+                "OK" if len(rows) > before else ("EMPTY_AFTER_FILTER" if items else "EMPTY_RESPONSE"),
+                raw_count=len(items), candidate_count=len(items), kept_count=len(rows)-before,
+                detail=f"HTTP {r.status_code}"
+            ))
             if rows:
+                rows.diagnostics = diagnostics
                 return rows
-        except Exception:
-            continue
+        except Exception as exc:
+            diagnostics.append(_news_diag("Naver Finance API", url.split("/")[3], "REQUEST_OR_PARSE_ERROR", detail=f"{type(exc).__name__}: {exc}"))
 
     try:
         r = requests.get("https://finance.naver.com/news/mainnews.naver", headers=HEADERS, timeout=7)
-        if r.ok:
+        if not r.ok:
+            diagnostics.append(_news_diag("Naver Finance HTML", "mainnews.naver", "HTTP_ERROR", detail=f"HTTP {r.status_code}"))
+        else:
             html = r.content.decode("euc-kr", errors="ignore")
             matches = re.findall(
                 r'<dd class="articleSubject">\s*<a href="([^"]+)"[^>]*>([^<]+)</a>',
                 html,
             )
+            before = len(rows)
             for href, raw_t in matches:
                 title = re.sub(r"\s+", " ", raw_t).strip()
                 if not title or any(nk in title for nk in KR_NOISE_KW):
@@ -842,33 +867,40 @@ def fetch_naver_finance_main_news(limit: int = 15) -> list[dict]:
                 sec = _detect_kr_sector(title)
                 hits = [k for k in KR_MAIN_HOT_KW if k.lower() in title.lower()]
                 rows.append({
-                    "구분": "네이버증권 메인",
-                    "섹터": sec,
+                    "구분": "네이버증권 메인", "섹터": sec,
                     "중요도": "📌 메인시황" if sec == "증시전체" else "🔥 주도섹터",
-                    "언론사": "네이버증권",
-                    "키워드": ", ".join(hits[:4]) if hits else "-",
-                    "제목": title,
-                    "발행시각": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
+                    "언론사": "네이버증권", "키워드": ", ".join(hits[:4]) if hits else "-",
+                    "제목": title, "발행시각": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
                     "링크": link,
                 })
                 if len(rows) >= limit:
                     break
-    except Exception:
-        pass
+            diagnostics.append(_news_diag(
+                "Naver Finance HTML", "mainnews.naver",
+                "OK" if len(rows) > before else ("EMPTY_AFTER_FILTER" if matches else "EMPTY_RESPONSE"),
+                raw_count=len(matches), candidate_count=len(matches), kept_count=len(rows)-before,
+                detail=f"HTTP {r.status_code}"
+            ))
+    except Exception as exc:
+        diagnostics.append(_news_diag("Naver Finance HTML", "mainnews.naver", "REQUEST_OR_PARSE_ERROR", detail=f"{type(exc).__name__}: {exc}"))
+    rows.diagnostics = diagnostics
     return rows
-
 
 def fetch_kr_main_news() -> list[dict]:
     """네이버증권 주요뉴스 + 메이저 경제언론 증시 메인 헤드라인 통합 수집."""
-    rows = fetch_naver_finance_main_news(limit=12)
+    base_rows = fetch_naver_finance_main_news(limit=12)
+    rows = NewsRows(base_rows, diagnostics=getattr(base_rows, "diagnostics", []))
     seen = {_norm_news_key(r["제목"]) for r in rows}
 
     for cat, query in KR_MAIN_QUERIES:
         url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=ko&gl=KR&ceid=KR:ko"
         try:
-            root = ET.fromstring(requests.get(url, headers=HEADERS, timeout=10).content)
+            response = requests.get(url, headers=HEADERS, timeout=10)
+            response.raise_for_status()
+            root = ET.fromstring(response.content)
+            items = root.findall(".//item")[:10]
             candidates = []
-            for node in root.findall(".//item")[:10]:
+            for node in items:
                 raw_title = (node.findtext("title") or "").strip()
                 pub = (node.findtext("pubDate") or "").strip()
                 link = (node.findtext("link") or "").strip()
@@ -888,32 +920,35 @@ def fetch_kr_main_news() -> list[dict]:
                 sec = _detect_kr_sector(title)
                 hits = [k for k in KR_MAIN_HOT_KW if k.lower() in title.lower()]
                 rows.append({
-                    "구분": cat,
-                    "섹터": sec,
+                    "구분": cat, "섹터": sec,
                     "중요도": "📌 메인시황" if cat == "증시시황" else ("🔥 주도섹터" if hits else "주요뉴스"),
-                    "언론사": press,
-                    "키워드": ", ".join(hits[:4]) if hits else "-",
-                    "제목": title,
-                    "발행시각": pub,
-                    "링크": link,
+                    "언론사": press, "키워드": ", ".join(hits[:4]) if hits else "-",
+                    "제목": title, "발행시각": pub, "링크": link,
                 })
                 added += 1
                 if added >= 4:
                     break
-        except Exception:
-            continue
+            rows.diagnostics.append(_news_diag(
+                "Google News KR RSS", query,
+                "OK" if added else ("EMPTY_AFTER_FILTER" if items else "EMPTY_RESPONSE"),
+                raw_count=len(items), candidate_count=len(candidates), kept_count=added,
+                detail=f"HTTP {response.status_code}"
+            ))
+        except Exception as exc:
+            rows.diagnostics.append(_news_diag("Google News KR RSS", query, "REQUEST_OR_PARSE_ERROR", detail=f"{type(exc).__name__}: {exc}"))
     return rows
-
 
 def fetch_us_news(item: tuple) -> list[dict]:
     sector, query = item
     url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=en-US&gl=US&ceid=US:en"
-    rows = []
-    seen = set()
+    rows = NewsRows()
     try:
-        root = ET.fromstring(requests.get(url, headers=HEADERS, timeout=10).content)
+        response = requests.get(url, headers=HEADERS, timeout=10)
+        response.raise_for_status()
+        root = ET.fromstring(response.content)
+        items = root.findall(".//item")[:10]
         candidates = []
-        for node in root.findall(".//item")[:10]:
+        for node in items:
             raw_title = (node.findtext("title") or "").strip()
             pub = (node.findtext("pubDate") or "").strip()
             link = (node.findtext("link") or "").strip()
@@ -925,6 +960,7 @@ def fetch_us_news(item: tuple) -> list[dict]:
         candidates.sort(key=lambda x: x[0])
 
         limit = 5 if sector == "🇺🇸 미장 메인" else 3
+        seen = set()
         for _, title, press, pub, link in candidates:
             key = _norm_news_key(title)
             if not key or key in seen:
@@ -935,29 +971,34 @@ def fetch_us_news(item: tuple) -> list[dict]:
             rows.append({
                 "섹터": sector,
                 "긴급도": "📌 메인" if sector == "🇺🇸 미장 메인" else ("🔥 HOT" if hits else "일반"),
-                "언론사": press,
-                "키워드": ", ".join(hits[:4]) if hits else "-",
-                "한글제목": ko_title,
-                "헤드라인": title,
-                "발행시각": pub,
-                "링크": link,
+                "언론사": press, "키워드": ", ".join(hits[:4]) if hits else "-",
+                "한글제목": ko_title, "헤드라인": title,
+                "발행시각": pub, "링크": link,
             })
             if len(rows) >= limit:
                 break
-    except Exception:
-        pass
+        rows.diagnostics = [_news_diag(
+            "Google News US RSS", query,
+            "OK" if rows else ("EMPTY_AFTER_FILTER" if items else "EMPTY_RESPONSE"),
+            raw_count=len(items), candidate_count=len(candidates), kept_count=len(rows),
+            detail=f"HTTP {response.status_code}"
+        )]
+    except Exception as exc:
+        rows.diagnostics = [_news_diag("Google News US RSS", query, "REQUEST_OR_PARSE_ERROR", detail=f"{type(exc).__name__}: {exc}")]
     return rows
 
 
 def fetch_kr_policy_news(item: tuple) -> list[dict]:
     theme, query = item
     url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=ko&gl=KR&ceid=KR:ko"
-    rows = []
-    seen = set()
+    rows = NewsRows()
     try:
-        root = ET.fromstring(requests.get(url, headers=HEADERS, timeout=10).content)
+        response = requests.get(url, headers=HEADERS, timeout=10)
+        response.raise_for_status()
+        root = ET.fromstring(response.content)
+        items = root.findall(".//item")[:10]
         candidates = []
-        for node in root.findall(".//item")[:10]:
+        for node in items:
             raw_title = (node.findtext("title") or "").strip()
             pub = (node.findtext("pubDate") or "").strip()
             link = (node.findtext("link") or "").strip()
@@ -969,26 +1010,28 @@ def fetch_kr_policy_news(item: tuple) -> list[dict]:
             candidates.append((0 if is_tier1 else 1, 0 if hits else 1, title, press, hits, pub, link))
         candidates.sort(key=lambda x: (x[0], x[1]))
 
+        seen = set()
         for _, _, title, press, hits, pub, link in candidates:
             key = _norm_news_key(title)
             if not key or key in seen:
                 continue
             seen.add(key)
             rows.append({
-                "테마": theme,
-                "중요도": "🏛️ 핵심정책" if hits else "정책동향",
-                "언론사": press,
-                "키워드": ", ".join(hits[:4]) if hits else "-",
-                "제목": title,
-                "발행시각": pub,
-                "링크": link,
+                "테마": theme, "중요도": "🏛️ 핵심정책" if hits else "정책동향",
+                "언론사": press, "키워드": ", ".join(hits[:4]) if hits else "-",
+                "제목": title, "발행시각": pub, "링크": link,
             })
             if len(rows) >= 4:
                 break
-    except Exception:
-        pass
+        rows.diagnostics = [_news_diag(
+            "Google News KR Policy RSS", query,
+            "OK" if rows else ("EMPTY_AFTER_FILTER" if items else "EMPTY_RESPONSE"),
+            raw_count=len(items), candidate_count=len(candidates), kept_count=len(rows),
+            detail=f"HTTP {response.status_code}"
+        )]
+    except Exception as exc:
+        rows.diagnostics = [_news_diag("Google News KR Policy RSS", query, "REQUEST_OR_PARSE_ERROR", detail=f"{type(exc).__name__}: {exc}")]
     return rows
-
 
 def wilder_rsi(close, n=14):
     """첫 n개 변화량의 단순평균으로 시작하는 Wilder RSI."""
@@ -1056,7 +1099,7 @@ def analyze_kr_item(item):
         if (pd.Timestamp(now.date()) - df.index[-1]).days > 7:
             return unavailable(item, "가격 데이터 7일 초과 지연")
         inv = fetch_naver_investor_3d(ticker, df.index)
-        return score_kr_history(item, df, inv, source, history_len=100)
+        return score_kr_history(item, df, inv, source, history_len=180)
     except Exception as exc:
         return unavailable(item, f"분석 실패: {type(exc).__name__}")
 
@@ -1596,7 +1639,7 @@ def parse_universe_csv(raw, base=None, max_extra=45):
 def fetch_us_history(symbol):
     """US-listed daily returns timestamped at the actual regular-session close."""
     try:
-        url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=1d&range=6mo'
+        url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=1d&range=1y'
         response = requests.get(url, headers=HEADERS, timeout=10)
         response.raise_for_status()
         result = response.json()['chart']['result'][0]
@@ -1817,6 +1860,99 @@ def build_us_sector_leaders(histories, links):
     return rows
 
 
+
+def lead_pairs_horizon(us, kr, horizon=1):
+    """Pair trailing US returns before KRX open with forward KRX returns over 1/3/5 sessions.
+
+    Diagnostic only: it does not alter the existing score-eligibility gate.
+    """
+    horizon = int(horizon)
+    columns = ["US", "KR", "US시각", "한국기준일"]
+    if horizon < 1 or us is None or kr is None or len(us) < horizon or len(kr) < horizon:
+        return pd.DataFrame(columns=columns)
+
+    us_idx = pd.DatetimeIndex(pd.to_datetime(us.index, errors="coerce", utc=True))
+    us_values = pd.to_numeric(pd.Series(us.to_numpy()), errors="coerce").to_numpy(dtype=float)
+    valid_us = (~us_idx.isna()) & np.isfinite(us_values)
+    us_ns = us_idx.asi8[valid_us]
+    us_values = us_values[valid_us]
+    if len(us_ns) < horizon:
+        return pd.DataFrame(columns=columns)
+    order = np.argsort(us_ns, kind="mergesort")
+    us_ns, us_values = us_ns[order], us_values[order]
+
+    kr_idx = pd.DatetimeIndex(pd.to_datetime(kr.index, errors="coerce"))
+    if kr_idx.tz is None:
+        kr_days = kr_idx.normalize()
+    else:
+        kr_days = kr_idx.tz_convert(KST).tz_localize(None).normalize()
+    kr_values = pd.to_numeric(pd.Series(kr.to_numpy()), errors="coerce").to_numpy(dtype=float)
+    valid_kr = (~kr_idx.isna()) & np.isfinite(kr_values)
+    kr_days, kr_values = kr_days[valid_kr], kr_values[valid_kr]
+    if len(kr_values) < horizon:
+        return pd.DataFrame(columns=columns)
+    kr_order = np.argsort(kr_days.asi8, kind="mergesort")
+    kr_days, kr_values = kr_days[kr_order], kr_values[kr_order]
+    keep_kr = ~kr_days.duplicated(keep="last")
+    kr_days, kr_values = kr_days[keep_kr], kr_values[keep_kr]
+    if len(kr_values) < horizon:
+        return pd.DataFrame(columns=columns)
+
+    opens = (kr_days + pd.Timedelta(hours=9)).tz_localize(KST).tz_convert("UTC").asi8
+    rows = []
+    max_age_ns = pd.Timedelta(days=4).value
+    for i in range(0, len(kr_values) - horizon + 1):
+        j = int(np.searchsorted(us_ns, opens[i], side="left") - 1)
+        if j < horizon - 1:
+            continue
+        age_ns = int(opens[i] - us_ns[j])
+        if age_ns < 0 or age_ns > max_age_ns:
+            continue
+        us_window = us_values[j - horizon + 1:j + 1]
+        kr_window = kr_values[i:i + horizon]
+        if len(us_window) != horizon or len(kr_window) != horizon:
+            continue
+        us_comp = (float(np.prod(1.0 + us_window / 100.0)) - 1.0) * 100.0
+        kr_comp = (float(np.prod(1.0 + kr_window / 100.0)) - 1.0) * 100.0
+        if not np.isfinite(us_comp) or not np.isfinite(kr_comp):
+            continue
+        rows.append({
+            "US": us_comp, "KR": kr_comp,
+            "US시각": pd.Timestamp(us_ns[j], tz="UTC"),
+            "한국기준일": str(kr_days[i].date()),
+        })
+
+    if not rows:
+        return pd.DataFrame(columns=columns)
+    return pd.DataFrame(rows).drop_duplicates("US시각", keep="first").reset_index(drop=True)
+
+
+def _lead_corr_summary(frame):
+    """Chronological 70/30 train/holdout diagnostics with explicit sample counts."""
+    n = len(frame)
+    split = int(n * 0.7)
+
+    def corr(part):
+        if len(part) < 8:
+            return None
+        if part["US"].std() == 0 or part["KR"].std() == 0:
+            return None
+        value = part["US"].corr(part["KR"])
+        return round(float(value), 3) if np.isfinite(value) else None
+
+    train = frame.iloc[:split]
+    hold = frame.iloc[split:]
+    hold_valid = hold[(hold["US"] != 0) & (hold["KR"] != 0)]
+    hit = (
+        round(float((np.sign(hold_valid["US"]) == np.sign(hold_valid["KR"])).mean()), 3)
+        if len(hold_valid) else None
+    )
+    return {
+        "표본": n, "학습표본": len(train), "검증표본": len(hold),
+        "학습상관": corr(train), "검증상관": corr(hold),
+        "검증방향일치율": hit,
+    }
+
 def build_us_links(kr_rows, charts, histories, asof=None):
     """Validate historical US-to-KR lead/lag and isolate fresh, not-yet-reflected US closes."""
     now = pd.Timestamp(asof or datetime.now(KST))
@@ -1868,22 +2004,42 @@ def build_us_links(kr_rows, charts, histories, asof=None):
             else:
                 us = us.loc[us.index <= asof_utc].sort_index().dropna()
 
-            paired = lead_pairs(us, kr).tail(80) if not us.empty and not kr.empty else pd.DataFrame(columns=['US', 'KR', 'US시각'])
-            sample_n = len(paired)
-            split = int(sample_n * 0.7)
+            paired_by_horizon = {
+                horizon: lead_pairs_horizon(us, kr, horizon).tail(180)
+                for horizon in (1, 3, 5)
+            } if not us.empty and not kr.empty else {
+                horizon: pd.DataFrame(columns=["US", "KR", "US시각", "한국기준일"])
+                for horizon in (1, 3, 5)
+            }
+            stats = {h: _lead_corr_summary(frame) for h, frame in paired_by_horizon.items()}
+            one = stats[1]
+            sample_n = one["표본"]
+            train_corr = one["학습상관"]
+            hold_corr = one["검증상관"]
+            full_corr = None
+            if sample_n >= 8 and paired_by_horizon[1]["US"].std() != 0 and paired_by_horizon[1]["KR"].std() != 0:
+                c = paired_by_horizon[1]["US"].corr(paired_by_horizon[1]["KR"])
+                full_corr = round(float(c), 3) if np.isfinite(c) else None
 
-            def corr(frame):
-                if len(frame) < 8 or frame['US'].std() == 0 or frame['KR'].std() == 0:
-                    return None
-                value = frame['US'].corr(frame['KR'])
-                return round(float(value), 3) if np.isfinite(value) else None
-
-            train_corr = corr(paired.iloc[:split])
-            hold_corr = corr(paired.iloc[split:])
-            full_corr = corr(paired)
             historical_valid = bool(
                 sample_n >= 30 and train_corr is not None and hold_corr is not None
                 and train_corr >= 0.2 and hold_corr > 0
+            )
+            if sample_n < 30:
+                validation_reason = f"1일 선행 표본 부족 ({sample_n}/30)"
+            elif train_corr is None:
+                validation_reason = "1일 학습 상관 계산 불가 (표본 부족 또는 변동 없음)"
+            elif train_corr < 0.2:
+                validation_reason = f"1일 학습 상관 기준 미달 ({train_corr:.3f}<0.200)"
+            elif hold_corr is None:
+                validation_reason = "1일 검증 상관 계산 불가 (표본 부족 또는 변동 없음)"
+            elif hold_corr <= 0:
+                validation_reason = f"1일 검증 상관 0 이하 ({hold_corr:.3f})"
+            else:
+                validation_reason = "통과"
+            multi_horizon_note = " · ".join(
+                f"{h}일 n={stats[h]['표본']}, 학습={stats[h]['학습상관']}, 검증={stats[h]['검증상관']}, 방향일치={stats[h]['검증방향일치율']}"
+                for h in (1, 3, 5)
             )
             latest_stamp = us.index[-1] if not us.empty else None
             reference_fresh = bool(
@@ -1899,7 +2055,15 @@ def build_us_links(kr_rows, charts, histories, asof=None):
 
             rows.append({
                 '섹터': sector, '미국티커': symbol, '표본': sample_n,
+                '학습표본': one["학습표본"], '검증표본': one["검증표본"],
                 '학습상관': train_corr, '검증상관': hold_corr, '전체상관': full_corr,
+                '검증방향일치율': one["검증방향일치율"],
+                '표본_3일': stats[3]["표본"], '학습상관_3일': stats[3]["학습상관"],
+                '검증상관_3일': stats[3]["검증상관"], '검증방향일치율_3일': stats[3]["검증방향일치율"],
+                '표본_5일': stats[5]["표본"], '학습상관_5일': stats[5]["학습상관"],
+                '검증상관_5일': stats[5]["검증상관"], '검증방향일치율_5일': stats[5]["검증방향일치율"],
+                '다중기간진단': multi_horizon_note, '검증실패사유': validation_reason,
+                '검증기준': '1일 표본>=30, 학습상관>=0.20, 검증상관>0',
                 '연계확인': historical_valid,
                 '신규세션확인': post_kr_close,
                 '점수반영가능': fresh_validated,
@@ -2486,7 +2650,7 @@ def build_integrated_data_quality(
     universe, kr_rows, charts_map, us_quotes, histories,
     us_sector_leaders, us_links, supply_stocks, supply_sectors,
     sector_ranking, us_news=None, kr_news=None, policy_news=None,
-    asof=None,
+    news_diagnostics=None, asof=None,
 ):
     """Build a read-only, end-to-end data-quality report for the current scan.
 
@@ -2725,6 +2889,17 @@ def build_integrated_data_quality(
             f"{required}개 이상 검증 통과", "PASS" if len(passed) >= required else "WARN",
             link.get("미국연계상태", "연계 데이터 없음"),
             "미국 종목별 표본·학습상관·검증상관을 확인; 상관 기준을 결과에 맞춰 임의 변경하지 않음")
+        for item in detail:
+            if item.get("연계확인") is True and int(item.get("표본") or 0) >= 30:
+                continue
+            actual = (
+                f"{item.get('미국티커', '?')} · n={item.get('표본', 0)} "
+                f"· train={item.get('학습상관')} · holdout={item.get('검증상관')}"
+            )
+            add("미국→한국 티커 진단", f"{sector} / {item.get('미국티커', '티커 미상')}",
+                actual, item.get("검증기준", "1일 표본>=30, 학습상관>=0.20, 검증상관>0"),
+                "WARN", item.get("검증실패사유", "검증 미통과") + " · " + str(item.get("다중기간진단", "")),
+                "표본·학습/검증 상관·1/3/5일 방향일치율을 함께 확인; 기준을 사후 완화하지 않음")
 
     # 5) Korean investor supply and sector rotation coverage.
     supply_stocks = list(supply_stocks or [])
@@ -2875,6 +3050,16 @@ def build_integrated_data_quality(
         "PASS" if kr_news_count > 0 and policy_count > 0 else "WARN",
         f"국내 메인뉴스 {kr_news_count}건 · 정책 {policy_count}건",
         "검색 실패와 실제 기사 부재를 구분")
+    for diag in list(news_diagnostics or []):
+        status = str(diag.get("상태", "UNKNOWN"))
+        kept = int(diag.get("최종수집") or 0)
+        if status == "OK" and kept > 0:
+            continue
+        source_query = f"{diag.get('출처', '뉴스 공급원')} / {diag.get('검색어', '')}"
+        actual = f"상태={status} · 원시={diag.get('원시항목', 0)} · 후보={diag.get('필터후후보', 0)} · 수집={kept}"
+        add("뉴스·정책 공급원 진단", source_query, actual, "공급원 응답 및 유효 기사 확보",
+            "WARN", diag.get("상세") or "검색 결과 없음 또는 필터 후 기사 0건",
+            "요청 오류면 연결·HTTP 상태를 확인하고, 응답은 정상이나 필터 후 0건이면 검색어·제외 키워드를 점검")
 
     # Summaries.
     status_counts = {status: sum(row["판정"] == status for row in checks) for status in ("PASS", "WARN", "FAIL")}
@@ -2923,6 +3108,10 @@ def run_cloud_scan(universe=None) -> dict:
         histories = dict(zip(syms, ex.map(fetch_us_history, syms)))
         night_row = fut_night.result()
         kr_main_rows = fut_kr_main.result()
+
+    news_diagnostics = []
+    for result_rows in [kr_main_rows] + us_news_lists + kr_policy_lists:
+        news_diagnostics.extend(getattr(result_rows, "diagnostics", []))
 
     if night_row.get("상태") == "OK":
         us_rows = [night_row] + us_rows
@@ -3040,6 +3229,7 @@ def run_cloud_scan(universe=None) -> dict:
         us_news=df_us_news.to_dict(orient='records'),
         kr_news=df_kr_main.to_dict(orient='records'),
         policy_news=df_kr_policy.to_dict(orient='records'),
+        news_diagnostics=news_diagnostics,
         asof=datetime.now(KST),
     )
     return {
@@ -3061,5 +3251,6 @@ def run_cloud_scan(universe=None) -> dict:
         "us_news": df_us_news.to_dict(orient="records"),
         "kr_main_news": df_kr_main.to_dict(orient="records"),
         "kr_policy_news": df_kr_policy.to_dict(orient="records"),
+        "news_diagnostics": news_diagnostics,
         "charts_30d": {k:v[-30:] for k,v in charts_map.items()},
     }
