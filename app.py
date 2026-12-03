@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.4 Cloud — 통합 데이터 품질 검증 · 19대 섹터 선행
+Korea Quant V8.4.3 Cloud — 뉴스 수집·미국/한국 시차 진단 핫픽스
 """
 import html
 from urllib.parse import urlparse
@@ -12,7 +12,7 @@ import streamlit as st
 from v5_cloud_scanner import run_cloud_scan, KR_UNIVERSE, parse_universe_csv, run_backtest
 
 st.set_page_config(
-    page_title="Korea Quant V8.4.2",
+    page_title="Korea Quant V8.4.3",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -275,7 +275,7 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     st.plotly_chart(fig, use_container_width=True, key=f"{key_prefix}_{code}")
 
 
-st.markdown("### 📡 Korea Quant V8.4.2 Cloud")
+st.markdown("### 📡 Korea Quant V8.4.3 Cloud")
 st.caption("단일 100점 체계 · 확인된 데이터만 반영 · 부분 데이터는 확인 범위와 함께 표시")
 
 universe = tuple(KR_UNIVERSE)
@@ -304,7 +304,7 @@ with st.spinner(f"{len(universe)}종목 단일 100점 정밀 채점·수급·메
     data = get_cached_scan_v842(universe)
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.4.2 · 미국 선행 표본 확장 · 티커별 진단 · 단일 100점 만점")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.4.3 · 뉴스 수집 오류 수정 · 미국/한국 매칭 원인 진단 · 단일 100점 만점")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")

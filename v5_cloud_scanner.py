@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.4.2 Cloud Engine — 미국 선행 표본 확장·1/3/5일 진단·뉴스 공급원 진단
+Korea Quant V8.4.3 Cloud Engine — 뉴스 수집 NameError 수정·미국/한국 시차 매칭 진단 강화
 기술 75 + 개별수급 15 + 섹터·미국 10, 확인 배점 기준 100점 환산.
 가중치와 임계값은 백테스트 전 초기 설정이다.
 """
@@ -10,6 +10,7 @@ import math
 import re
 import urllib.parse
 import xml.etree.ElementTree as ET
+from html import unescape as html_unescape
 
 import numpy as np
 import pandas as pd
@@ -281,6 +282,40 @@ US_TIER1_PRESS = (
 US_NOISE_PRESS = (
     "PR Newswire", "GlobeNewswire", "Business Wire", "ACCESSWIRE",
     "MarketBeat", "TipRanks", "Zacks", "Motley Fool"
+)
+
+
+# News ranking/filter keywords. These constants are deliberately defined
+# alongside the query configuration so every provider uses the same vocabulary.
+KR_MAIN_HOT_KW = (
+    "코스피", "코스닥", "외국인", "기관", "순매수", "신고가", "상한가",
+    "실적", "수주", "반도체", "AI", "로봇", "원전", "SMR", "전력망",
+    "변압기", "방산", "우주항공", "조선", "2차전지", "ESS", "데이터센터",
+    "광통신", "태양광", "정책", "금리",
+)
+
+KR_TIER1_PRESS = (
+    "연합뉴스", "한국경제", "매일경제", "서울경제", "이데일리",
+    "머니투데이", "뉴스1", "뉴시스", "조선비즈", "파이낸셜뉴스",
+    "아시아경제", "전자신문", "디지털타임스", "한겨레", "경향신문",
+)
+
+KR_POLICY_HOT_KW = (
+    "지원", "보조금", "예산", "확정", "투자", "수주", "정책",
+    "규제", "세액공제", "법안", "공급망", "전략", "인허가",
+    "착공", "증설", "입찰", "국책", "금융지원",
+)
+
+US_HOT_KW = (
+    "fed", "federal reserve", "powell", "cpi", "tariff", "treasury yield",
+    "nvidia", "tsmc", "semiconductor", "ai chips", "micron",
+    "ai data center", "hyperscaler", "cloud infrastructure", "robotics",
+    "cybersecurity", "palo alto", "crowdstrike", "ev demand", "battery",
+    "lithium", "biotech", "fda approval", "nuclear power", "small modular reactor",
+    "uranium", "power grid", "transformer", "eaton", "ge vernova",
+    "defense contract", "lockheed martin", "shipbuilding", "rocket lab",
+    "satellite", "bank earnings", "telecom", "optical networking",
+    "beauty", "crude oil", "copper", "industrial metals", "solar energy",
 )
 
 SECTOR_TO_US_ETF = {sector: cfg["etf"][0] for sector, cfg in US_SECTOR_CONFIG.items()}
@@ -850,10 +885,21 @@ def fetch_naver_finance_main_news(limit: int = 15) -> list[dict]:
             diagnostics.append(_news_diag("Naver Finance HTML", "mainnews.naver", "HTTP_ERROR", detail=f"HTTP {r.status_code}"))
         else:
             html = r.content.decode("euc-kr", errors="ignore")
-            matches = re.findall(
-                r'<dd class="articleSubject">\s*<a href="([^"]+)"[^>]*>([^<]+)</a>',
-                html,
+            # Naver markup varies in attribute order, quote style and nested spans.
+            # Parse the articleSubject container first, then its first anchor.
+            subject_blocks = re.findall(
+                r'<dd\b[^>]*class\s*=\s*["\'][^"\']*articleSubject[^"\']*["\'][^>]*>(.*?)</dd>',
+                html, flags=re.IGNORECASE | re.DOTALL,
             )
+            matches = []
+            for block in subject_blocks:
+                anchor = re.search(
+                    r'<a\b[^>]*href\s*=\s*["\']([^"\']+)["\'][^>]*>(.*?)</a>',
+                    block, flags=re.IGNORECASE | re.DOTALL,
+                )
+                if anchor:
+                    raw_title = re.sub(r"<[^>]+>", " ", anchor.group(2))
+                    matches.append((anchor.group(1), html_unescape(raw_title)))
             before = len(rows)
             for href, raw_t in matches:
                 title = re.sub(r"\s+", " ", raw_t).strip()
@@ -877,7 +923,7 @@ def fetch_naver_finance_main_news(limit: int = 15) -> list[dict]:
                     break
             diagnostics.append(_news_diag(
                 "Naver Finance HTML", "mainnews.naver",
-                "OK" if len(rows) > before else ("EMPTY_AFTER_FILTER" if matches else "EMPTY_RESPONSE"),
+                "OK" if len(rows) > before else ("EMPTY_AFTER_FILTER" if matches else ("SELECTOR_MISS" if html.strip() else "EMPTY_RESPONSE")),
                 raw_count=len(matches), candidate_count=len(matches), kept_count=len(rows)-before,
                 detail=f"HTTP {r.status_code}"
             ))
@@ -1953,64 +1999,195 @@ def _lead_corr_summary(frame):
         "검증방향일치율": hit,
     }
 
+def _build_sector_kr_return_series(group, charts, latest_global_kr_date=None):
+    """Create a robust Korean sector return series from available constituents.
+
+    Older code required every constituent's final date to equal one global
+    latest date and then used DataFrame.dropna() across all members. A single
+    constituent with a missing/stale bar could therefore erase the entire
+    sector history and force every US ticker sample count to zero.
+    """
+    series_by_code = {}
+    latest_by_code = {}
+    rejected = []
+
+    for row in group:
+        code = str(row.get("종목코드", ""))
+        bars = charts.get(code, []) or []
+        if not bars:
+            rejected.append((code, "차트 없음"))
+            continue
+        try:
+            frame = pd.DataFrame(bars)
+            if not {"date", "close"}.issubset(frame.columns):
+                rejected.append((code, "date/close 컬럼 없음"))
+                continue
+
+            dates = pd.DatetimeIndex(pd.to_datetime(frame["date"], errors="coerce"))
+            if dates.tz is not None:
+                dates = dates.tz_convert(KST).tz_localize(None)
+            dates = dates.normalize()
+            close = pd.to_numeric(frame["close"], errors="coerce").to_numpy(dtype=float)
+            valid = (~dates.isna()) & np.isfinite(close) & (close > 0)
+            if not valid.any():
+                rejected.append((code, "유효한 종가 없음"))
+                continue
+
+            local = pd.Series(close[valid], index=dates[valid]).sort_index()
+            local = local[~local.index.duplicated(keep="last")]
+            if len(local) < 31:
+                rejected.append((code, f"일봉 이력 부족({len(local)}/31)"))
+                continue
+
+            last_date = pd.Timestamp(local.index[-1]).normalize()
+            if latest_global_kr_date is not None:
+                lag_days = (pd.Timestamp(latest_global_kr_date).normalize() - last_date).days
+                if lag_days < -1 or lag_days > 7:
+                    rejected.append((code, f"최신일 지연({lag_days}일)"))
+                    continue
+
+            returns = local.pct_change(fill_method=None) * 100.0
+            returns = returns.replace([np.inf, -np.inf], np.nan).dropna()
+            if len(returns) < 30:
+                rejected.append((code, f"수익률 이력 부족({len(returns)}/30)"))
+                continue
+            series_by_code[code] = returns
+            latest_by_code[code] = str(last_date.date())
+        except Exception as exc:
+            rejected.append((code, f"파싱 오류({type(exc).__name__})"))
+
+    if len(series_by_code) < 2:
+        return pd.Series(dtype=float), {
+            "사용종목수": len(series_by_code),
+            "구성종목수": len(group),
+            "필요종목수": max(2, math.ceil(len(group) * 0.6)),
+            "최신일": max(latest_by_code.values(), default=None),
+            "일별표본수": 0,
+            "제외사유": rejected,
+            "사유": f"국내 섹터 유효 구성종목 부족({len(series_by_code)}/2)",
+        }
+
+    frame = pd.concat(series_by_code, axis=1).sort_index()
+    # Do not require every constituent to have a return on every date.
+    # Keep a sector observation only when at least half (minimum two) of the
+    # usable constituents have a valid return for that session.
+    min_daily_members = max(2, math.ceil(len(series_by_code) * 0.5))
+    counts = frame.notna().sum(axis=1)
+    sector_returns = frame.mean(axis=1, skipna=True).where(counts >= min_daily_members).dropna()
+    required_members = max(2, math.ceil(len(group) * 0.6))
+    coverage_ok = len(series_by_code) >= required_members
+
+    if len(sector_returns) < 30:
+        reason = f"국내 섹터 공통 수익률 표본 부족({len(sector_returns)}/30)"
+    elif not coverage_ok:
+        reason = f"국내 섹터 구성종목 커버리지 부족({len(series_by_code)}/{required_members})"
+    else:
+        reason = "국내 섹터 수익률 생성 완료"
+
+    return sector_returns, {
+        "사용종목수": len(series_by_code),
+        "구성종목수": len(group),
+        "필요종목수": required_members,
+        "최신일": max(latest_by_code.values(), default=None),
+        "일별표본수": int(len(sector_returns)),
+        "일별최소구성수": min_daily_members,
+        "커버리지통과": bool(coverage_ok),
+        "제외사유": rejected,
+        "사유": reason,
+    }
+
+
+def _lead_pair_match_probe(us, kr):
+    """Explain whether zero lead pairs come from missing history or date matching."""
+    if us is None or kr is None or len(us) == 0 or len(kr) == 0:
+        return {"한국개장일수": len(kr) if kr is not None else 0,
+                "이전미국종가존재": 0, "4일이내매칭": 0}
+    us_idx = pd.DatetimeIndex(pd.to_datetime(us.index, errors="coerce", utc=True))
+    us_idx = us_idx[~us_idx.isna()]
+    if len(us_idx) == 0:
+        return {"한국개장일수": len(kr), "이전미국종가존재": 0, "4일이내매칭": 0}
+    us_ns = np.sort(us_idx.asi8)
+    kr_idx = pd.DatetimeIndex(pd.to_datetime(kr.index, errors="coerce"))
+    if kr_idx.tz is None:
+        kr_days = kr_idx.normalize()
+    else:
+        kr_days = kr_idx.tz_convert(KST).tz_localize(None).normalize()
+    valid = ~kr_idx.isna()
+    kr_days = kr_days[valid]
+    opens = (kr_days + pd.Timedelta(hours=9)).tz_localize(KST).tz_convert("UTC").asi8
+    j = np.searchsorted(us_ns, opens, side="left") - 1
+    has_previous = j >= 0
+    safe = np.maximum(j, 0)
+    age = opens - us_ns[safe]
+    within = has_previous & (age >= 0) & (age <= pd.Timedelta(days=4).value)
+    return {
+        "한국개장일수": int(len(opens)),
+        "이전미국종가존재": int(has_previous.sum()),
+        "4일이내매칭": int(within.sum()),
+    }
+
+
 def build_us_links(kr_rows, charts, histories, asof=None):
     """Validate historical US-to-KR lead/lag and isolate fresh, not-yet-reflected US closes."""
     now = pd.Timestamp(asof or datetime.now(KST))
     if now.tzinfo is None:
         now = now.tz_localize(KST)
-    asof_utc = now.tz_convert('UTC')
-    latest_kr_date = max((str(bars[-1]['date']) for bars in charts.values() if bars), default=None)
-    latest_us = max((series.index[-1] for series in histories.values() if series is not None and not series.empty), default=None)
+    asof_utc = now.tz_convert("UTC")
+    latest_kr_date = max(
+        (str(bars[-1]["date"]) for bars in charts.values() if bars),
+        default=None,
+    )
+    latest_us = max(
+        (series.index[-1] for series in histories.values()
+         if series is not None and not series.empty),
+        default=None,
+    )
     market_state = us_market_session_status(asof_utc, latest_us)
     result = []
 
-    for sector in sorted({r['섹터'] for r in kr_rows}):
-        group = [r for r in kr_rows if r['섹터'] == sector]
-        members = [
-            str(r['종목코드']) for r in group
-            if charts.get(str(r['종목코드']))
-            and str(charts[str(r['종목코드'])][-1]['date']) == latest_kr_date
-        ]
-        if len(members) < max(2, math.ceil(len(group) * 0.6)):
-            members = []
-
-        kr_returns = []
-        for code in members:
-            frame = pd.DataFrame(charts[code])
-            if not {'date', 'close'}.issubset(frame.columns):
-                continue
-            close = pd.Series(
-                pd.to_numeric(frame['close'], errors='coerce').to_numpy(dtype=float),
-                index=pd.to_datetime(frame['date']),
-            ).dropna()
-            if len(close) >= 2:
-                kr_returns.append(close.pct_change(fill_method=None) * 100.0)
-        kr = pd.concat(kr_returns, axis=1).dropna().mean(axis=1) if len(kr_returns) >= 2 else pd.Series(dtype=float)
+    for sector in sorted({r["섹터"] for r in kr_rows}):
+        group = [r for r in kr_rows if r["섹터"] == sector]
+        kr, kr_meta = _build_sector_kr_return_series(group, charts, latest_kr_date)
 
         sector_cfg = US_SECTOR_CONFIG.get(sector, {})
         symbols = [symbol for symbol, _ in sector_cfg.get("leaders", [])]
         if not symbols:
             symbols = [symbol for watch_sector, symbol, _ in US_WATCHLIST if watch_sector == sector]
+
         rows = []
         last_kr_close = None
         if not kr.empty:
             last_kr_day = pd.Timestamp(kr.index[-1]).normalize()
-            last_kr_close = (last_kr_day + pd.Timedelta(hours=15, minutes=30)).tz_localize(KST).tz_convert('UTC')
+            last_kr_close = (
+                last_kr_day + pd.Timedelta(hours=15, minutes=30)
+            ).tz_localize(KST).tz_convert("UTC")
 
         for symbol in symbols:
-            us = histories.get(symbol, pd.Series(dtype=float))
-            if us is None or us.empty:
-                us = pd.Series(dtype=float, index=pd.DatetimeIndex([], tz='UTC'))
+            raw_us = histories.get(symbol, pd.Series(dtype=float))
+            if raw_us is None or raw_us.empty:
+                us = pd.Series(dtype=float, index=pd.DatetimeIndex([], tz="UTC"))
             else:
-                us = us.loc[us.index <= asof_utc].sort_index().dropna()
+                try:
+                    us_idx = pd.DatetimeIndex(pd.to_datetime(raw_us.index, errors="coerce", utc=True))
+                    us_values = pd.to_numeric(pd.Series(raw_us.to_numpy()), errors="coerce").to_numpy(dtype=float)
+                    valid_us = (~us_idx.isna()) & np.isfinite(us_values)
+                    us = pd.Series(us_values[valid_us], index=us_idx[valid_us]).sort_index()
+                    us = us[~us.index.duplicated(keep="last")]
+                    us = us.loc[us.index <= asof_utc]
+                except Exception:
+                    us = pd.Series(dtype=float, index=pd.DatetimeIndex([], tz="UTC"))
 
-            paired_by_horizon = {
-                horizon: lead_pairs_horizon(us, kr, horizon).tail(180)
-                for horizon in (1, 3, 5)
-            } if not us.empty and not kr.empty else {
-                horizon: pd.DataFrame(columns=["US", "KR", "US시각", "한국기준일"])
-                for horizon in (1, 3, 5)
-            }
+            if len(us) and len(kr):
+                paired_by_horizon = {
+                    horizon: lead_pairs_horizon(us, kr, horizon).tail(180)
+                    for horizon in (1, 3, 5)
+                }
+            else:
+                paired_by_horizon = {
+                    horizon: pd.DataFrame(columns=["US", "KR", "US시각", "한국기준일"])
+                    for horizon in (1, 3, 5)
+                }
+
             stats = {h: _lead_corr_summary(frame) for h, frame in paired_by_horizon.items()}
             one = stats[1]
             sample_n = one["표본"]
@@ -2021,11 +2198,28 @@ def build_us_links(kr_rows, charts, histories, asof=None):
                 c = paired_by_horizon[1]["US"].corr(paired_by_horizon[1]["KR"])
                 full_corr = round(float(c), 3) if np.isfinite(c) else None
 
+            match_probe = _lead_pair_match_probe(us, kr)
+            member_coverage_ok = bool(kr_meta.get("커버리지통과", False))
             historical_valid = bool(
-                sample_n >= 30 and train_corr is not None and hold_corr is not None
+                member_coverage_ok and sample_n >= 30
+                and train_corr is not None and hold_corr is not None
                 and train_corr >= 0.2 and hold_corr > 0
             )
-            if sample_n < 30:
+
+            if not len(us):
+                validation_reason = "미국 가격 이력 없음 또는 유효 수익률 0건"
+            elif not len(kr):
+                validation_reason = kr_meta.get("사유", "국내 섹터 수익률 생성 불가")
+            elif not member_coverage_ok:
+                validation_reason = kr_meta.get("사유", "국내 섹터 구성종목 커버리지 부족")
+            elif sample_n == 0 and match_probe["4일이내매칭"] == 0:
+                validation_reason = (
+                    "미국 종가와 한국 개장 시각 매칭 0건 "
+                    f"(한국개장 {match_probe['한국개장일수']}일 · "
+                    f"이전미국종가 {match_probe['이전미국종가존재']}일 · "
+                    f"4일이내 {match_probe['4일이내매칭']}일)"
+                )
+            elif sample_n < 30:
                 validation_reason = f"1일 선행 표본 부족 ({sample_n}/30)"
             elif train_corr is None:
                 validation_reason = "1일 학습 상관 계산 불가 (표본 부족 또는 변동 없음)"
@@ -2037,11 +2231,13 @@ def build_us_links(kr_rows, charts, histories, asof=None):
                 validation_reason = f"1일 검증 상관 0 이하 ({hold_corr:.3f})"
             else:
                 validation_reason = "통과"
+
             multi_horizon_note = " · ".join(
-                f"{h}일 n={stats[h]['표본']}, 학습={stats[h]['학습상관']}, 검증={stats[h]['검증상관']}, 방향일치={stats[h]['검증방향일치율']}"
+                f"{h}일 n={stats[h]['표본']}, 학습={stats[h]['학습상관']}, "
+                f"검증={stats[h]['검증상관']}, 방향일치={stats[h]['검증방향일치율']}"
                 for h in (1, 3, 5)
             )
-            latest_stamp = us.index[-1] if not us.empty else None
+            latest_stamp = us.index[-1] if len(us) else None
             reference_fresh = bool(
                 latest_stamp is not None
                 and pd.Timedelta(0) <= asof_utc - latest_stamp <= pd.Timedelta(days=4)
@@ -2054,47 +2250,64 @@ def build_us_links(kr_rows, charts, histories, asof=None):
             unreflected_return = float(us.iloc[-1]) if fresh_validated else None
 
             rows.append({
-                '섹터': sector, '미국티커': symbol, '표본': sample_n,
-                '학습표본': one["학습표본"], '검증표본': one["검증표본"],
-                '학습상관': train_corr, '검증상관': hold_corr, '전체상관': full_corr,
-                '검증방향일치율': one["검증방향일치율"],
-                '표본_3일': stats[3]["표본"], '학습상관_3일': stats[3]["학습상관"],
-                '검증상관_3일': stats[3]["검증상관"], '검증방향일치율_3일': stats[3]["검증방향일치율"],
-                '표본_5일': stats[5]["표본"], '학습상관_5일': stats[5]["학습상관"],
-                '검증상관_5일': stats[5]["검증상관"], '검증방향일치율_5일': stats[5]["검증방향일치율"],
-                '다중기간진단': multi_horizon_note, '검증실패사유': validation_reason,
-                '검증기준': '1일 표본>=30, 학습상관>=0.20, 검증상관>0',
-                '연계확인': historical_valid,
-                '신규세션확인': post_kr_close,
-                '점수반영가능': fresh_validated,
-                '미반영미국수익률_%': round(unreflected_return, 3) if unreflected_return is not None else None,
-                '최근미국수익률_%': round(reference_return, 3) if reference_return is not None else None,
-                '미국종가시각': str(latest_stamp.tz_convert(KST)) if latest_stamp is not None else None,
+                "섹터": sector, "미국티커": symbol, "표본": sample_n,
+                "학습표본": one["학습표본"], "검증표본": one["검증표본"],
+                "학습상관": train_corr, "검증상관": hold_corr, "전체상관": full_corr,
+                "검증방향일치율": one["검증방향일치율"],
+                "표본_3일": stats[3]["표본"], "학습상관_3일": stats[3]["학습상관"],
+                "검증상관_3일": stats[3]["검증상관"], "검증방향일치율_3일": stats[3]["검증방향일치율"],
+                "표본_5일": stats[5]["표본"], "학습상관_5일": stats[5]["학습상관"],
+                "검증상관_5일": stats[5]["검증상관"], "검증방향일치율_5일": stats[5]["검증방향일치율"],
+                "다중기간진단": multi_horizon_note,
+                "검증실패사유": validation_reason,
+                "검증기준": "1일 표본>=30, 학습상관>=0.20, 검증상관>0 + 국내 구성종목 커버리지",
+                "연계확인": historical_valid,
+                "신규세션확인": post_kr_close,
+                "점수반영가능": fresh_validated,
+                "미반영미국수익률_%": round(unreflected_return, 3) if unreflected_return is not None else None,
+                "최근미국수익률_%": round(reference_return, 3) if reference_return is not None else None,
+                "미국종가시각": str(latest_stamp.tz_convert(KST)) if latest_stamp is not None else None,
+                "미국이력수": int(len(us)),
+                "미국이력최신일": str(latest_stamp.tz_convert(KST)) if latest_stamp is not None else None,
+                "국내섹터구성종목수": kr_meta.get("구성종목수", 0),
+                "국내섹터사용종목수": kr_meta.get("사용종목수", 0),
+                "국내섹터필요종목수": kr_meta.get("필요종목수", 0),
+                "국내섹터이력표본수": kr_meta.get("일별표본수", 0),
+                "국내섹터최신일": kr_meta.get("최신일"),
+                "국내섹터생성사유": kr_meta.get("사유"),
+                "매칭후보진단": match_probe,
             })
 
-        active = [r['미반영미국수익률_%'] for r in rows if r['점수반영가능'] and r['미반영미국수익률_%'] is not None]
-        fresh_unvalidated = [r['최근미국수익률_%'] for r in rows if r['신규세션확인'] and not r['연계확인'] and r['최근미국수익률_%'] is not None]
+        active = [
+            r["미반영미국수익률_%"] for r in rows
+            if r["점수반영가능"] and r["미반영미국수익률_%"] is not None
+        ]
+        fresh_unvalidated = [
+            r["최근미국수익률_%"] for r in rows
+            if r["신규세션확인"] and not r["연계확인"] and r["최근미국수익률_%"] is not None
+        ]
         us_adjustment = float(np.clip(np.mean(active) * 2.0, -5.0, 5.0)) if active else 0.0
 
         if active:
-            state = '한국 최신 종가 이후 신규 미국 확정 종가 + 과거 시차 검증 통과'
+            state = "한국 최신 종가 이후 신규 미국 확정 종가 + 과거 시차 검증 통과"
         elif fresh_unvalidated:
-            state = '한국 종가 이후 신규 미국 종가 존재 · 과거 시차 검증 미통과 (점수 제외)'
-        elif any(r['연계확인'] for r in rows):
-            state = '과거 시차 검증 통과 · 신규 미반영 미국 종가 없음 (참고만)'
-        elif any(row.get('최근미국수익률_%') is not None for row in rows):
-            state = '미국 가격 참고 가능 · 과거 시차 검증 미통과 (점수 제외)'
+            state = "한국 종가 이후 신규 미국 종가 존재 · 과거 시차 검증 미통과 (점수 제외)"
+        elif any(r["연계확인"] for r in rows):
+            state = "과거 시차 검증 통과 · 신규 미반영 미국 종가 없음 (참고만)"
+        elif any(r["최근미국수익률_%"] is not None for r in rows):
+            state = "미국 가격 참고 가능 · 과거 시차 검증 미통과 (점수 제외)"
         else:
-            state = '미국 데이터 미확인'
+            state = "미국 데이터 미확인"
 
         result.append({
-            '섹터': sector,
-            '미국가감점': round(us_adjustment, 2),
-            '미국연계상태': state,
-            '미국시장상태': market_state['상태'],
-            '미국시장설명': market_state['설명'],
-            '최신미국확정종가': market_state['최신미국확정종가'],
-            '연계상세': rows,
+            "섹터": sector,
+            "미국가감점": round(us_adjustment, 2),
+            "미국연계상태": state,
+            "미국시장상태": market_state["상태"],
+            "미국시장설명": market_state["설명"],
+            "최신미국확정종가": market_state["최신미국확정종가"],
+            "국내섹터진단": kr_meta,
+            "연계상세": rows,
         })
     return result
 
@@ -2894,11 +3107,19 @@ def build_integrated_data_quality(
                 continue
             actual = (
                 f"{item.get('미국티커', '?')} · n={item.get('표본', 0)} "
+                f"· US이력={item.get('미국이력수', '미확인')} "
+                f"· KR구성={item.get('국내섹터사용종목수', '미확인')}/{item.get('국내섹터구성종목수', '미확인')} "
+                f"· KR표본={item.get('국내섹터이력표본수', '미확인')} "
                 f"· train={item.get('학습상관')} · holdout={item.get('검증상관')}"
+            )
+            match_probe = item.get("매칭후보진단", {}) or {}
+            match_text = (
+                f" · 매칭후보={match_probe.get('4일이내매칭', '미확인')}/"
+                f"{match_probe.get('한국개장일수', '미확인')}"
             )
             add("미국→한국 티커 진단", f"{sector} / {item.get('미국티커', '티커 미상')}",
                 actual, item.get("검증기준", "1일 표본>=30, 학습상관>=0.20, 검증상관>0"),
-                "WARN", item.get("검증실패사유", "검증 미통과") + " · " + str(item.get("다중기간진단", "")),
+                "WARN", item.get("검증실패사유", "검증 미통과") + " · " + str(item.get("국내섹터생성사유", "")) + match_text + " · " + str(item.get("다중기간진단", "")),
                 "표본·학습/검증 상관·1/3/5일 방향일치율을 함께 확인; 기준을 사후 완화하지 않음")
 
     # 5) Korean investor supply and sector rotation coverage.
@@ -3233,7 +3454,7 @@ def run_cloud_scan(universe=None) -> dict:
         asof=datetime.now(KST),
     )
     return {
-        "version": "V8.4 Cloud · 통합 데이터 품질 검증 · 19대 섹터 선행",
+        "version": "V8.4.3 Cloud · 뉴스 수집 오류 수정 · 미국/한국 시차 원인 진단 · 19대 섹터 선행",
         "data_quality": data_quality,
         "us_market_status": us_session_status,
         "supply_stocks":supply_stocks,"supply_sectors":supply_sectors,
