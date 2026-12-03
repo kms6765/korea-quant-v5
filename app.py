@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-📱 Korea Quant V8.1 Cloud — 단일 100점 정밀 채점 체계 & 모바일 통합판
+Korea Quant V8.2 Cloud — 단일 100점 정밀 채점 체계 · 와이드 PC/반응형 모바일
 """
+import html
+from urllib.parse import urlparse
+
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
@@ -9,16 +12,17 @@ import streamlit as st
 from v5_cloud_scanner import run_cloud_scan, KR_UNIVERSE, parse_universe_csv, run_backtest
 
 st.set_page_config(
-    page_title="Korea Quant V8.1",
+    page_title="Korea Quant V8.2",
     page_icon="📡",
-    layout="centered",
+    layout="wide",
     initial_sidebar_state="collapsed",
 )
 
 st.markdown(
     """
     <style>
-    .block-container { padding-top: 0.9rem; padding-bottom: 2.5rem; padding-left: 0.75rem; padding-right: 0.75rem; }
+    .block-container { max-width: 1500px; padding-top: 1.0rem; padding-bottom: 2.5rem; padding-left: 1.2rem; padding-right: 1.2rem; }
+    @media (max-width: 760px) { .block-container { padding-left: 0.65rem; padding-right: 0.65rem; } }
     .signal-box { padding: 10px 13px; border-radius: 10px; font-weight: 600; font-size: 0.89rem; margin-bottom: 8px; line-height: 1.45; }
     .sig-green { background-color: #e6f4ea; color: #137333; border-left: 5px solid #137333; }
     .sig-red { background-color: #fce8e6; color: #c5221f; border-left: 5px solid #c5221f; }
@@ -37,9 +41,11 @@ st.markdown(
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .stock-card {
-        background-color: #ffffff; border: 1px solid #dfe3e8; border-radius: 10px;
-        padding: 10px 12px; margin-bottom: 5px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+        background: var(--secondary-background-color); border: 1px solid rgba(128,128,128,.22);
+        border-radius: 14px; padding: 14px 16px; margin: 8px 0 4px 0;
+        box-shadow: 0 1px 2px rgba(0,0,0,0.03);
     }
+    @media (max-width: 760px) { .stock-card { padding: 10px; } }
     .card-hot { border-left: 4px solid #d93025; }
     .card-wait { border-left: 4px solid #1a73e8; }
     .card-warn { border-left: 4px solid #f29900; }
@@ -48,9 +54,11 @@ st.markdown(
     .card-main { font-size: 0.85rem; color: #111827; margin-top: 5px; line-height: 1.45; }
     .card-meta { font-size: 0.78rem; color: #374151; margin-top: 3px; line-height: 1.45; }
     .card-plan {
-        margin-top: 6px; padding: 5px 8px; background-color: #f3f6fa;
-        border-radius: 6px; font-size: 0.77rem; color: #1f2937;
+        margin-top: 8px; padding: 7px 10px; background: rgba(128,128,128,.08);
+        border-radius: 7px; font-size: 0.80rem; color: var(--text-color);
     }
+    .section-kicker { font-size: .78rem; color: #777; letter-spacing: .02em; }
+    div[data-testid="stMetric"] { background: rgba(128,128,128,.07); padding: 9px 11px; border-radius: 10px; }
     .news-card {
         background: #ffffff; border: 1px solid #e5e7eb; border-radius: 9px;
         padding: 9px 11px; margin-bottom: 7px;
@@ -69,7 +77,7 @@ st.markdown(
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v81(universe) -> dict:
+def get_cached_scan_v82(universe) -> dict:
     return run_cloud_scan(universe)
 
 
@@ -86,25 +94,75 @@ def _fmt_part(val, max_p):
     return f"{float(val):.1f}/{max_p}" if (val is not None and pd.notna(val)) else f"-/{max_p}"
 
 
+def _safe_int(value, default=None):
+    try:
+        return int(float(value)) if value is not None and pd.notna(value) else default
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _safe_float(value, default=None):
+    try:
+        number = float(value)
+        return number if pd.notna(number) else default
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _safe_url(value):
+    raw = str(value or '').strip()
+    try:
+        parsed = urlparse(raw)
+        if parsed.scheme in ('http', 'https') and parsed.netloc:
+            return html.escape(raw, quote=True)
+    except Exception:
+        pass
+    return '#'
+
+
+def _esc(value, default='-'):
+    if value is None or (not isinstance(value, (list, dict)) and pd.isna(value)):
+        value = default
+    return html.escape(str(value), quote=True)
+
+
 def render_score_detail(row: pd.Series) -> None:
     details = row.get("점수상세", [])
-    if isinstance(details, list) and len(details) > 0:
+    if isinstance(details, list) and details:
         ddf = pd.DataFrame(details)
-        st.dataframe(ddf, use_container_width=True, hide_index=True)
-        st.dataframe(pd.DataFrame([
-            {"항목": "외국인 순매수", "1일": _flow_text(row.get("외인1일")), "3일": _flow_text(row.get("외인3일")), "5일": _flow_text(row.get("외인5일")), "강도(3일)": row.get("외인강도_%"), "수급점수": f"{row.get('외인점수')}/15"},
-            {"항목": "기관 순매수", "1일": _flow_text(row.get("기관1일")), "3일": _flow_text(row.get("기관3일")), "5일": _flow_text(row.get("기관5일")), "강도(3일)": row.get("기관강도_%"), "수급점수": f"{row.get('기관점수')}/15"},
-        ]), hide_index=True, use_container_width=True)
-        tot_s = row.get("통합점수")
-        tot_s = tot_s if pd.notna(tot_s) else row.get("패턴점수", "-")
-        news_adj = row.get("뉴스정책가감점", 0) or 0
+        show_cols = [col for col in ("항목", "현재 수치", "획득", "배점", "확인배점", "배점 기준") if col in ddf.columns]
+        st.dataframe(ddf[show_cols], use_container_width=True, hide_index=True)
+
+        total = row.get("통합점수")
+        if total is None or pd.isna(total):
+            total = row.get("타깃종합점수")
+        total_text = f"{float(total):.1f}/100점" if total is not None and pd.notna(total) else "미산정"
         st.caption(
-            f"📌 최종 총점: **{tot_s} / 100점** ({row.get('점수기준범위', '100점 만점 기준')}) · "
-            f"뉴스가감 `{news_adj:+.0f}점` | "
-            f"가격기준 {row.get('기준일','-')} · 수급기준 {row.get('수급기준일','-')} ({row.get('수급출처','-')})"
+            f"최종 점수 **{total_text}** · 기술 {_fmt_part(row.get('기술점수75'), 75)} · "
+            f"개별수급 {_fmt_part(row.get('수급점수15'), 15)} · 섹터·미국 {_fmt_part(row.get('섹터점수10'), 10)} "
+            f"(확인 {row.get('섹터점수확인배점', 0)}/10) · 과열 감점 {_safe_int(row.get('과열감점'), 0)}점"
+        )
+        st.caption(
+            f"점수 확인 범위: {row.get('점수확인범위', row.get('점수기준범위', '미확인'))} · "
+            f"뉴스·정책 조정 {_safe_float(row.get('뉴스정책가감점'), 0.0):+.0f}점 · "
+            f"가격 기준일 {row.get('기준일', '-')} · 수급 기준일 {row.get('수급기준일', '-')}")
+
+        flow_rows = [
+            {"구분": "외국인", "1일": _flow_text(row.get("외인1일")), "3일": _flow_text(row.get("외인3일")),
+             "5일": _flow_text(row.get("외인5일")), "3일 강도(%)": row.get("외인강도_%"),
+             "획득": _fmt_part(row.get("외인점수"), 15)},
+            {"구분": "기관", "1일": _flow_text(row.get("기관1일")), "3일": _flow_text(row.get("기관3일")),
+             "5일": _flow_text(row.get("기관5일")), "3일 강도(%)": row.get("기관강도_%"),
+             "획득": _fmt_part(row.get("기관점수"), 15)},
+        ]
+        st.dataframe(pd.DataFrame(flow_rows), hide_index=True, use_container_width=True)
+        st.caption(
+            f"수급 비교: {row.get('수급상태상세', '미확인')} · "
+            f"수급 데이터 기준일 {row.get('수급기준일', '-')} · "
+            f"미국 연계: {row.get('미국연계상태', '미확인')}"
         )
     else:
-        st.caption("점수 세부 내역이 없습니다. 상단 [🔄 지금 다시 스캔]을 눌러주세요.")
+        st.caption("점수 세부 내역이 없습니다. 상단 [지금 다시 스캔]을 눌러주세요.")
 
 
 def sync_chart_tab_selection() -> None:
@@ -176,6 +234,19 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
             line=dict(color="#8b929a", width=1.2, dash="dot"),
         ), row=1, col=1)
 
+    for field, label, color, dash in (
+        ("손절가", "참고 손절", "#c62828", "dash"),
+        ("목표가", "목표 1 · 저항/1.5R", "#2e7d32", "dash"),
+        ("목표2가", "목표 2 · 2R", "#66a36f", "dot"),
+    ):
+        value = row.get(field)
+        if value is not None and pd.notna(value) and float(value) > 0:
+            fig.add_hline(
+                y=float(value), line_dash=dash, line_color=color, line_width=1.2,
+                annotation_text=f"{label} {int(value):,}", annotation_position="right",
+                row=1, col=1,
+            )
+
     if "volume" in cdf.columns:
         if {"open", "close"}.issubset(cdf.columns):
             vol_colors = ["#d94b4b" if c >= o else "#3979c6" for o, c in zip(cdf["open"], cdf["close"])]
@@ -188,7 +259,7 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
         ), row=2, col=1)
 
     fig.update_layout(
-        height=440,
+        height=500,
         margin=dict(l=6, r=6, t=34, b=6),
         title=dict(text=f"{row.get('종목명', code)} ({code})", x=0.01, xanchor="left", font=dict(size=15)),
         xaxis_rangeslider_visible=False,
@@ -197,14 +268,15 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
         plot_bgcolor="white", paper_bgcolor="white",
         uirevision=f"{key_prefix}_{code}",
     )
-    fig.update_xaxes(type="category", nticks=7, showgrid=False, row=1, col=1)
-    fig.update_xaxes(type="category", nticks=7, showgrid=False, row=2, col=1)
+    fig.update_xaxes(type="category", nticks=9, showgrid=False, row=1, col=1)
+    fig.update_xaxes(type="category", nticks=9, showgrid=False, row=2, col=1)
     fig.update_yaxes(tickformat=",", showgrid=True, gridcolor="#eeeeee", row=1, col=1)
     fig.update_yaxes(tickformat="~s", showgrid=True, gridcolor="#f2f2f2", row=2, col=1)
     st.plotly_chart(fig, use_container_width=True, key=f"{key_prefix}_{code}")
 
 
-st.markdown("### 📡 Korea Quant V8.1 Cloud")
+st.markdown("### 📡 Korea Quant V8.2 Cloud")
+st.caption("단일 100점 체계 · 확인된 데이터만 반영 · 부분 데이터는 확인 범위와 함께 표시")
 
 universe = tuple(KR_UNIVERSE)
 with st.sidebar:
@@ -225,23 +297,32 @@ if st.session_state.get("custom_universe") is not None:
 col_btn, col_info = st.columns([1.15, 1.85])
 with col_btn:
     if st.button("🔄 지금 다시 스캔", use_container_width=True, type="primary"):
-        get_cached_scan_v81.clear()
+        get_cached_scan_v82.clear()
         st.rerun()
 
 with st.spinner(f"{len(universe)}종목 단일 100점 정밀 채점·수급·메인뉴스 스캔 중..."):
-    data = get_cached_scan_v81(universe)
+    data = get_cached_scan_v82(universe)
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.1 · 단일 100점 만점 · 모바일·메인뉴스")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.2 · 단일 100점 만점 · 와이드 레이아웃 · 메인뉴스")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
 corr = data.get("correlation", {})
 st.markdown(
-    f'<div class="signal-box {sig_cls}">{sig}<br>'
-    f'<span style="font-size:0.79rem;font-weight:500;">🔗 20일 NQ=F vs KOSPI 참고 상관: {corr.get("상관계수_20일", "-")} ({corr.get("동조화판정", "")})</span></div>',
+    f'<div class="signal-box {sig_cls}">{_esc(sig)}<br>'
+    f'<span style="font-size:0.79rem;font-weight:500;">🔗 20일 NQ=F vs KOSPI 참고 상관: {_esc(corr.get("상관계수_20일", "-"))} ({_esc(corr.get("동조화판정", ""))})</span></div>',
     unsafe_allow_html=True,
 )
+
+us_session = data.get("us_market_status", {})
+if us_session:
+    st.caption(
+        f"🇺🇸 미국 시장 현재 상태: {us_session.get('상태', '미확인')} · "
+        f"미국 현지 시각 {us_session.get('미국현재시각', '-')} · "
+        f"최근 확정 종가 {us_session.get('최신미국확정종가', '-')}. "
+        "위 상관계수는 과거 동조화 참고값이며, 현재 신규 세션 점수 반영 여부와 별개입니다."
+    )
 
 df_rank = pd.DataFrame(data.get("sector_ranking", []))
 df_all = pd.DataFrame(data.get("kr_all", []))
@@ -263,16 +344,20 @@ top_cnt = int(df_kr["최종우선순위"].str.contains("최우선", na=False).su
 fire_cnt = int(df_kr["최종우선순위"].str.contains("발사 대기", na=False).sum()) if not df_kr.empty else 0
 walk_cnt = int(df_kr["최종우선순위"].str.contains("밴드 워킹", na=False).sum()) if not df_kr.empty else 0
 
-top_sec_name, top_sec_sub = "-", "수급 확인 중"
-if not sc_df.empty and "섹터연계점수" in sc_df.columns:
-    valid_sc = sc_df[sc_df["섹터연계점수"].notna()].sort_values("섹터연계점수", ascending=False)
+top_sec_name, top_sec_sub, top_sec_label = "-", "확인 가능한 섹터 데이터 없음", "섹터 순환"
+if not sc_df.empty and "국내섹터수급점수" in sc_df.columns:
+    valid_sc = sc_df[sc_df["국내섹터수급점수"].notna()].sort_values("국내섹터수급점수", ascending=False)
     if not valid_sc.empty:
         r0 = valid_sc.iloc[0]
         top_sec_name = str(r0["섹터"])
-        top_sec_sub = f"연계 {r0['섹터연계점수']:.0f}점 · {r0.get('순환단계','-')}"
-elif not df_rank.empty:
-    top_sec_name = str(df_rank.iloc[0]["섹터"])
-    top_sec_sub = str(df_rank.iloc[0].get("순환단계", "-"))
+        top_sec_sub = f"국내 수급 {r0['국내섹터수급점수']:.1f}/35 · {r0.get('순환단계','-')}"
+        top_sec_label = "국내 수급 1위"
+if top_sec_name == "-" and not df_rank.empty:
+    valid_rotation = df_rank[df_rank.get("가격순환점수", df_rank.get("순환점수")).notna()].sort_values("가격순환점수" if "가격순환점수" in df_rank.columns else "순환점수", ascending=False)
+    if not valid_rotation.empty:
+        top_sec_name = str(valid_rotation.iloc[0]["섹터"])
+        top_sec_sub = f"가격 순환 지표 · {valid_rotation.iloc[0].get('순환단계','-')}"
+        top_sec_label = "가격 순환 1위"
 
 main_news_cnt = len(df_kr_main)
 top_headline = df_kr_main.iloc[0]["제목"] if not df_kr_main.empty else "수집된 메인 기사 없음"
@@ -287,17 +372,17 @@ st.markdown(
             <div class="kpi-sub">밴드워킹 {walk_cnt}종목</div>
         </div>
         <div class="kpi-box">
-            <div class="kpi-label">🔥 수급 1위 섹터</div>
-            <div class="kpi-val">{top_sec_name}</div>
-            <div class="kpi-sub">{top_sec_sub}</div>
+            <div class="kpi-label">🔥 {_esc(top_sec_label)}</div>
+            <div class="kpi-val">{_esc(top_sec_name)}</div>
+            <div class="kpi-sub">{_esc(top_sec_sub)}</div>
         </div>
         <div class="kpi-box">
             <div class="kpi-label">📰 증시 메인뉴스</div>
             <div class="kpi-val">{main_news_cnt}건 수집</div>
-            <div class="kpi-sub">{top_headline_src} 외 주요지</div>
+            <div class="kpi-sub">{_esc(top_headline_src)} 외 주요지</div>
         </div>
     </div>
-    <div class="headline-strip">📰 <b>오늘의 메인:</b> {top_headline}</div>
+    <div class="headline-strip">📰 <b>오늘의 메인:</b> {_esc(top_headline)}</div>
     """,
     unsafe_allow_html=True,
 )
@@ -309,7 +394,7 @@ elif not data.get("market_known"):
 
 coverage = data.get("coverage", {})
 with st.expander(f"ℹ️ 분석 상태 ({coverage.get('valid',len(df_kr))}/{coverage.get('total',len(df_all))}종목 · 수급 {coverage.get('investor',0)}종목)"):
-    st.caption("단일 100점 체계: 기술(75점) + 개별수급(15점) + 섹터·미국(10점) + 과열감점(0~-15점). 수급 미확인 시 확인된 만점 대비 100점 환산.")
+    st.caption("단일 100점 체계: 기술 75 + 개별수급 15 + 국내 섹터 순환 6 + 검증된 신규 미국 세션 4. 확인된 항목의 배점 합계를 분모로 100점 환산하며, 과열 감점은 별도 반영합니다. 미확인 항목은 0점으로 채우지 않습니다.")
     if not failed.empty:
         st.dataframe(failed[["섹터", "종목명", "데이터상태"]], hide_index=True, use_container_width=True)
 
@@ -347,68 +432,82 @@ with tab_target:
     selected_target_code = str(st.session_state.get("target_chart_code", ""))
 
     for _, r in view.iterrows():
-        code_str = str(r.get("종목코드"))
-        prio = str(r.get("최종우선순위", ""))
-        if "최우선" in prio:
-            badge = f'<span class="badge-hot">{prio}</span>'
+        code_str = str(r.get("종목코드", ""))
+        name = str(r.get("종목명", code_str))
+        sector = str(r.get("섹터", "-"))
+        priority = str(r.get("최종우선순위", ""))
+        if "최우선" in priority:
+            badge_html = f'<span class="badge-hot">{_esc(priority)}</span>'
             card_cls = "card-hot"
-        elif "발사 대기" in prio or "밴드 워킹" in prio:
-            badge = f'<span class="badge-wait">{prio}</span>'
+        elif "발사 대기" in priority or "밴드 워킹" in priority:
+            badge_html = f'<span class="badge-wait">{_esc(priority)}</span>'
             card_cls = "card-wait"
-        elif "눌림목" in prio:
-            badge = f'<span class="badge-warn">{prio}</span>'
+        elif "눌림목" in priority or "보상 여력 부족" in priority or "손절폭 과다" in priority:
+            badge_html = f'<span class="badge-warn">{_esc(priority)}</span>'
             card_cls = "card-warn"
         else:
-            badge = f'<span class="badge-gray">{prio}</span>'
+            badge_html = f'<span class="badge-gray">{_esc(priority)}</span>'
             card_cls = "card-gray"
 
-        price = int(r["현재가"]) if pd.notna(r.get("현재가")) else 0
-        d1 = r.get("1일등락_%", 0) or 0
-        d5 = r.get("5일등락_%", 0) or 0
+        price = _safe_int(r.get("현재가"))
+        d1 = _safe_float(r.get("1일등락_%"), 0.0)
+        d5 = _safe_float(r.get("5일등락_%"), 0.0)
         d1_color = "#d93025" if d1 > 0 else ("#1a73e8" if d1 < 0 else "#111827")
-        tv = int(r.get("거래대금_억", 0) or 0)
-        ma20_gap = r.get("20일선이격_%", 0) or 0
-
-        tot_val = r.get("통합점수")
-        if tot_val is None or pd.isna(tot_val):
-            tot_val = r.get("패턴점수", 0)
-        pen_val = int(r.get("과열감점") or 0)
-        pen_txt = f" · 과열{pen_val}" if pen_val < 0 else ""
-        breakdown = f"기술 {_fmt_part(r.get('기술점수75'), 75)} · 수급 {_fmt_part(r.get('수급점수15'), 15)} · 섹터 {_fmt_part(r.get('섹터점수10'), 10)}{pen_txt}"
-
-        stop_p = int(r["손절가"]) if pd.notna(r.get("손절가")) else 0
-        stop_pct = r.get("손절_%", 0) or 0
-        tgt_p = int(r["목표가"]) if pd.notna(r.get("목표가")) else 0
-        tgt_pct = r.get("목표_%", 0) or 0
-        rr = r.get("손익비", 0) or 0
+        turnover = _safe_int(r.get("거래대금_억"), 0)
+        ma20_gap = _safe_float(r.get("20일선이격_%"))
+        total_score = _safe_float(r.get("통합점수"))
+        if total_score is None:
+            total_score = _safe_float(r.get("타깃종합점수"))
+        total_text = f"{total_score:.1f}/100점" if total_score is not None else "미산정"
+        penalty = _safe_int(r.get("과열감점"), 0)
+        breakdown = (
+            f"기술 {_fmt_part(r.get('기술점수75'), 75)} · 개별수급 {_fmt_part(r.get('수급점수15'), 15)} · "
+            f"섹터·미국 {_fmt_part(r.get('섹터점수10'), 10)} (확인 {r.get('섹터점수확인배점', 0)}/10) · 과열 {penalty}"
+        )
+        pct_b = _safe_float(r.get("볼린저_%B"))
+        vol_ratio = _safe_float(r.get("거래량배수"))
+        stop_price = _safe_int(r.get("손절가"))
+        target1 = _safe_int(r.get("목표가"))
+        target2 = _safe_int(r.get("목표2가"))
+        rr1 = _safe_float(r.get("손익비"))
+        coverage_text = str(r.get("점수기준범위", "확인 범위 미확인"))
+        price_text = f"{price:,}원" if price is not None else "가격 미확인"
+        ma_text = f"{ma20_gap:+.2f}%" if ma20_gap is not None else "-"
+        pct_text = f"{pct_b:.1f}%" if pct_b is not None else "-"
+        vol_text = f"{vol_ratio:.2f}배" if vol_ratio is not None else "-"
+        stop_text = f"{stop_price:,}원" if stop_price is not None else "미산정"
+        target_text = f"{target1:,}원" if target1 is not None else "미산정"
+        target2_text = f"{target2:,}원" if target2 is not None else "미산정"
+        rr_text = f"1 : {rr1:.2f}" if rr1 is not None else "미산정"
 
         st.markdown(
             f"""
             <div class="stock-card {card_cls}">
                 <div class="card-top">
-                    <span>[{r.get('섹터')}] {r.get('종목명')} <span style="font-size:0.75rem;color:#6b7280;">{code_str}</span></span>
-                    {badge}
+                    <span>[{_esc(sector)}] {_esc(name)} <span style="font-size:0.75rem;color:#6b7280;">{_esc(code_str)}</span></span>
+                    {badge_html}
                 </div>
                 <div class="card-main">
-                    <b>{price:,}원</b> (<span style="color:{d1_color};font-weight:700;">{d1:+.2f}%</span> · 5일 {d5:+.1f}%) &nbsp;|&nbsp;
-                    <b>총점 {float(tot_val):.1f} / 100점</b>
+                    <b>{price_text}</b> (<span style="color:{d1_color};font-weight:700;">{d1:+.2f}%</span> · 5일 {d5:+.1f}%) &nbsp;|&nbsp;
+                    <b>총점 {total_text}</b>
                 </div>
                 <div class="card-meta">
                     배점: {breakdown}<br>
-                    20선 <b>{r.get('20일선위')}</b>({ma20_gap:+.1f}%) · 60선정배열 <b>{r.get('60일선정배열','-')}</b> · %B <b>{r.get('볼린저_%B')}%</b> · 거래량 <b>{r.get('거래량배수')}배</b> · 대금 {tv:,}억<br>
-                    수급: <b>{r.get('수급상태상세','수급 미확인')}</b> · 미선행: <b>{r.get('미국선행ETF')}</b>
+                    점수 범위: {_esc(coverage_text)}<br>
+                    20일선 <b>{_esc(r.get('20일선위'))}</b>({ma_text}) · 60일선 정배열 <b>{_esc(r.get('60일선정배열'))}</b> ·
+                    %B <b>{pct_text}</b> · 거래량 <b>{vol_text}</b> · 거래대금 {turnover:,}억<br>
+                    수급: <b>{_esc(r.get('수급상태상세', '수급 미확인'))}</b> · 미국: <b>{_esc(r.get('미국연계상태', '미확인'))}</b>
                 </div>
                 <div class="card-plan">
-                    🛡️ 손절 <b>{stop_p:,}원</b> ({stop_pct:+.1f}%) &nbsp;|&nbsp;
-                    🎯 목표 <b>{tgt_p:,}원</b> ({tgt_pct:+.1f}%) &nbsp;|&nbsp;
-                    ⚖️ 손익비 <b>1 : {rr}</b>
+                    🛡️ 위험관리 참고: 손절 {stop_text} · 목표 1 {target_text} · 목표 2 {target2_text} · 손익비 {rr_text}
+                    <span style="color:#64748b;">(상세 기준은 아래 펼치기)</span>
                 </div>
             </div>
             """,
             unsafe_allow_html=True,
         )
 
-        b1, b2 = st.columns(2)
+        b1, b2 = st.columns([1.0, 2.0])
         with b1:
             is_open = selected_target_code == code_str
             btn_label = "🔼 차트 닫기" if is_open else "📈 차트 보기"
@@ -420,8 +519,29 @@ with tab_target:
                     st.session_state["chart_stock_selector"] = code_str
                 st.rerun()
         with b2:
-            with st.expander("🔍 100점 세부 내역"):
-                render_score_detail(r)
+            with st.expander("🛡️ 손절·목표가 및 위험 시나리오"):
+                p1, p2, p3, p4 = st.columns(4)
+                p1.metric("참고 손절", stop_text, f"{_safe_float(r.get('손절_%')):.2f}%" if _safe_float(r.get('손절_%')) is not None else None)
+                p2.metric("목표 1 · 저항/1.5R", target_text, f"+{_safe_float(r.get('목표_%')):.2f}%" if _safe_float(r.get('목표_%')) is not None else None)
+                p3.metric("목표 2 · 2R", target2_text, f"+{_safe_float(r.get('목표2_%')):.2f}%" if _safe_float(r.get('목표2_%')) is not None else None)
+                p4.metric("목표 1 손익비", rr_text, str(r.get("리스크상태", "-")))
+                entry_price = _safe_int(r.get('기준진입가'))
+                atr_value = _safe_float(r.get('ATR14'))
+                st.caption(f"기준 진입가격: 최근 확정 종가 {f'{entry_price:,}원' if entry_price is not None else '미산정'} · ATR14 {atr_value if atr_value is not None else '-'}")
+                st.write(f"**손절 기준:** {r.get('손절기준', '-')} · 기준 지지선 {_safe_int(r.get('기준지지선'), 0):,}원" if _safe_int(r.get('기준지지선')) is not None else f"**손절 기준:** {r.get('손절기준', '-')}")
+                resistance_parts = []
+                for field, label in (("저항20일", "20일 고점"), ("저항60일", "60일 고점"), ("근접저항", "가까운 저항")):
+                    value = _safe_int(r.get(field))
+                    if value is not None:
+                        resistance_parts.append(f"{label} {value:,}원")
+                st.caption("참고 저항: " + (" · ".join(resistance_parts) if resistance_parts else "과거 저항 미확인"))
+                st.info(str(r.get("리스크설명", "손절·목표 시나리오 미산정")))
+                if "거래량 확인 대기" in priority:
+                    st.warning(str(r.get("거래량대기이유", "확인봉 조건 미충족")))
+                st.caption("손절·목표는 최근 확정 종가 기준의 규칙 기반 참고 시나리오이며, 실제 체결가·갭·슬리피지·비용에 따라 결과가 달라집니다.")
+
+        with st.expander(f"🔍 {name} 점수·수급 세부 내역"):
+            render_score_detail(r)
 
         if selected_target_code == code_str:
             with st.container(border=True):
@@ -451,12 +571,28 @@ with tab_chart:
 
         m1, m2, m3 = st.columns(3)
         m1.metric("현재가", f"{int(row['현재가']):,}원", f"{row['1일등락_%']:+.2f}%")
-        m2.metric("최종 총점", f"{row['패턴점수']} / 100점", f"기술 {row.get('기술점수75','-')}/75")
-        m3.metric("손익비", f"1 : {row.get('손익비', '-')}", f"목표 {row.get('목표_%', 0):+.1f}%")
+        score_value = _safe_float(row.get("통합점수"))
+        m2.metric("최종 총점", f"{score_value:.1f} / 100점" if score_value is not None else "미산정", f"확인 {row.get('점수커버리지_점', 0)}/100점")
+        m3.metric("손익비", f"1 : {row.get('손익비', '-')}", f"목표 1 {row.get('목표_%', 0):+.1f}%")
 
+        stop_value = _safe_int(row.get('손절가'))
+        stop_pct_value = _safe_float(row.get('손절_%'))
+        target1_value = _safe_int(row.get('목표가'))
+        target1_pct_value = _safe_float(row.get('목표_%'))
+        target2_value = _safe_int(row.get('목표2가'))
+        target2_pct_value = _safe_float(row.get('목표2_%'))
+        risk_line = (
+            f"**{stop_value:,}원 ({stop_pct_value:+.1f}%)**" if stop_value is not None and stop_pct_value is not None else "미산정"
+        )
+        target1_line = (
+            f"**{target1_value:,}원 (+{target1_pct_value:.1f}%)**" if target1_value is not None and target1_pct_value is not None else "미산정"
+        )
+        target2_line = (
+            f"**{target2_value:,}원 (+{target2_pct_value:.1f}%)**" if target2_value is not None and target2_pct_value is not None else "미산정"
+        )
         st.info(
-            f"**{row.get('수급상태상세', '-')}** | 🛡️ 손절: **{int(row.get('손절가', 0)):,}원 ({row.get('손절_%', 0):+.1f}%)** | "
-            f"🎯 목표: **{int(row.get('목표가', 0)):,}원 ({row.get('목표_%', 0):+.1f}%)**"
+            f"**{row.get('수급상태상세', '-')}** | 🛡️ 손절: {risk_line} | "
+            f"🎯 목표 1: {target1_line} | 목표 2: {target2_line}"
         )
         render_stock_chart(code, row, charts_map, key_prefix="chart_tab")
         st.markdown(f"##### 📋 {row['종목명']} 100점 세부 내역")
@@ -490,9 +626,9 @@ with tab_news:
                 st.markdown(
                     f"""
                     <div class="news-card">
-                        <div class="news-meta"><b>[{r.get('중요도')}]</b> {r.get('섹터')} · {r.get('언론사')} · {r.get('발행시각')}</div>
-                        <div class="news-title"><a href="{r.get('링크')}" target="_blank" style="text-decoration:none;color:#111827;">{r.get('제목')}</a></div>
-                        <div class="news-sub">핵심어: {r.get('키워드', '-')}</div>
+                        <div class="news-meta"><b>[{_esc(r.get('중요도'))}]</b> {_esc(r.get('섹터'))} · {_esc(r.get('언론사'))} · {_esc(r.get('발행시각'))}</div>
+                        <div class="news-title"><a href="{_safe_url(r.get('링크'))}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:#111827;">{_esc(r.get('제목'))}</a></div>
+                        <div class="news-sub">핵심어: {_esc(r.get('키워드', '-'))}</div>
                     </div>
                     """,
                     unsafe_allow_html=True,
@@ -520,9 +656,9 @@ with tab_news:
                 st.markdown(
                     f"""
                     <div class="news-card">
-                        <div class="news-meta"><b>[{r.get('테마')} · {r.get('중요도')}]</b> {r.get('언론사', '-')} · {r.get('발행시각')}</div>
-                        <div class="news-title"><a href="{r.get('링크')}" target="_blank" style="text-decoration:none;color:#111827;">{r.get('제목')}</a></div>
-                        <div class="news-sub">핵심어: {r.get('키워드', '-')}</div>
+                        <div class="news-meta"><b>[{_esc(r.get('테마'))} · {_esc(r.get('중요도'))}]</b> {_esc(r.get('언론사', '-'))} · {_esc(r.get('발행시각'))}</div>
+                        <div class="news-title"><a href="{_safe_url(r.get('링크'))}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:#111827;">{_esc(r.get('제목'))}</a></div>
+                        <div class="news-sub">핵심어: {_esc(r.get('키워드', '-'))}</div>
                     </div>
                     """,
                     unsafe_allow_html=True,
@@ -551,9 +687,9 @@ with tab_news:
                 st.markdown(
                     f"""
                     <div class="news-card">
-                        <div class="news-meta"><b>[{r.get('섹터')} · {r.get('긴급도')}]</b> {r.get('언론사', '-')} · {r.get('발행시각')}</div>
-                        <div class="news-title"><a href="{r.get('링크')}" target="_blank" style="text-decoration:none;color:#111827;">{ko_title}</a></div>
-                        <div class="news-sub">원문: {r.get('헤드라인', '')}</div>
+                        <div class="news-meta"><b>[{_esc(r.get('섹터'))} · {_esc(r.get('긴급도'))}]</b> {_esc(r.get('언론사', '-'))} · {_esc(r.get('발행시각'))}</div>
+                        <div class="news-title"><a href="{_safe_url(r.get('링크'))}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:#111827;">{_esc(ko_title)}</a></div>
+                        <div class="news-sub">원문: {_esc(r.get('헤드라인', ''))}</div>
                     </div>
                     """,
                     unsafe_allow_html=True,
@@ -575,8 +711,9 @@ with tab_supply:
         if not sc.empty:
             m1, m2, m3 = st.columns(3)
             m1.metric("수급 비교 가능", f"{int(ss['수급비교가능'].sum())}/{len(ss)}" if not ss.empty else "-")
-            m2.metric("국내 섹터 확인", f"{sc['국내섹터수급점수'].notna().sum()}/{len(sc)}")
-            m3.metric("미국 시차 충족", f"{int(sc['미국연계검증'].sum())}/{len(sc)}")
+            m2.metric("국내 섹터 수급 확인", f"{sc['국내섹터수급점수'].notna().sum()}/{len(sc)}")
+            fresh_count = int(sc.get('미국신규세션점수반영', pd.Series(False, index=sc.index)).fillna(False).sum())
+            m3.metric("미국 신규 세션 점수 반영", f"{fresh_count}/{len(sc)}")
 
             sector_order = st.selectbox("섹터 정렬", ["국내+미국 연계", "국내 수급", "외인 수급", "기관 수급", "거래대금 비중", "기존 순환매"], key="supply_sector_sort")
             sortcols = {"국내+미국 연계": "섹터연계점수", "국내 수급": "국내섹터수급점수", "외인 수급": "섹터외인강도_%", "기관 수급": "섹터기관강도_%", "거래대금 비중": "거래대금점유율변화배수", "기존 순환매": "순환점수"}
@@ -586,7 +723,7 @@ with tab_supply:
                 sc_view = sc.sort_values(sortcols[sector_order], ascending=False, na_position="last")
 
             st.dataframe(
-                sc_view[["섹터", "섹터연계순위", "섹터연계점수", "국내섹터수급점수", "섹터외인강도_%", "섹터기관강도_%", "미국등락률_%", "순환단계", "수급확인"]],
+                sc_view[["섹터", "섹터연계순위", "섹터연계점수", "국내섹터수급점수", "가격순환점수", "섹터외인강도_%", "섹터기관강도_%", "미국등락률_%", "미국연계검증", "미국신규세션점수반영", "미국연계점수", "미국시장상태", "순환단계", "수급확인"]],
                 hide_index=True, use_container_width=True,
             )
             with st.expander("🔍 섹터 점수 세부 내역 및 순환매 상세"):
@@ -596,7 +733,7 @@ with tab_supply:
                     {"항목": k, "획득": rr.get(f), "배점": mx}
                     for k, f, mx in [("외인 강도", "섹터외인점수", 10), ("기관 강도", "섹터기관점수", 10), ("거래대금 점유율 변화", "섹터거래대금점수", 10), ("순매수 종목 확산", "섹터매수확산점수", 5), ("미국 관련 가격 강도", "미국연계점수", 25)]
                 ]), hide_index=True, use_container_width=True)
-                st.caption(f"미국 기준시각: {rr.get('미국기준시각') or '-'} / {rr.get('미국연계상태')}")
+                st.caption(f"미국 기준시각: {rr.get('미국기준시각') or '-'} / {rr.get('미국연계상태')} · 역사적 시차 검증과 신규 세션 점수 반영은 별도입니다.")
         if not df_rank.empty:
             with st.expander("📈 관심 섹터 순환매 100점 표"):
                 st.dataframe(df_rank[["순위", "섹터", "순환단계", "순환점수", "RS3_%p", "점유율변화배수", "상승비율_%"]], hide_index=True, use_container_width=True)
@@ -651,21 +788,21 @@ with tab_lab:
     )
 
     if lab_mode == "🧪 단기 백테스트":
-        st.caption("신호일 확정 종가 평가 → 다음 거래일 시가 진입 → 1·3·5·10거래일 청산 (기술 패턴 100점 환산 기준 검증)")
+        st.caption("신호일 확정 종가 평가 → 다음 거래일 시가 진입 → 1·3·5·10거래일 청산. 과거 투자자 수급·뉴스 스냅샷은 저장되어 있지 않으므로 기술 가격·거래량 점수만 검증합니다.")
         options = {r[1]: r for r in universe}
-        with st.form("backtest_v81"):
+        with st.form("backtest_v82"):
             codes = st.multiselect("검증 종목 (최대 10개)", list(options), format_func=lambda k: f"{options[k][3]} ({k})", default=list(options)[:2], max_selections=10)
-            threshold = st.slider("기술 패턴 최소 점수 (100점 만점)", 0, 100, 70)
+            threshold = st.slider("기술 패턴 환산 최소 점수 (100점 만점)", 0, 100, 70)
             cost = st.number_input("왕복 비용 가정 (%)", min_value=0.0, max_value=5.0, value=0.3, step=0.05)
             gap = st.number_input("다음날 최대 허용 갭 상승 (%)", min_value=0.0, max_value=20.0, value=5.0, step=0.5)
             submit = st.form_submit_button("백테스트 실행", use_container_width=True)
         if submit and codes:
             with st.spinner("과거 일봉 수집 및 단기 신호 검증 중..."):
-                st.session_state["bt_v81"] = cached_backtest(tuple(options[c] for c in codes), float(cost), int(threshold), float(gap))
-                st.session_state["bt_params_v81"] = f"{', '.join(codes)} / 최소 {threshold}점 / 비용 {cost}% / 갭 {gap}%"
-        bt = st.session_state.get("bt_v81")
+                st.session_state["bt_v82"] = cached_backtest(tuple(options[c] for c in codes), float(cost), int(threshold), float(gap))
+                st.session_state["bt_params_v82"] = f"{', '.join(codes)} / 최소 {threshold}점 / 비용 {cost}% / 갭 {gap}%"
+        bt = st.session_state.get("bt_v82")
         if bt is not None:
-            st.caption(st.session_state.get("bt_params_v81", ""))
+            st.caption(st.session_state.get("bt_params_v82", ""))
             st.dataframe(pd.DataFrame(bt["summary"]), hide_index=True, use_container_width=True)
             st.dataframe(pd.DataFrame(bt["coverage"]), hide_index=True, use_container_width=True)
             if bt["trades"]:
@@ -675,6 +812,7 @@ with tab_lab:
 
     elif lab_mode == "🔗 시차·이벤트 분석":
         st.markdown("##### 🇺🇸 → 🇰🇷 미국 시차 연계 검증")
+        st.caption("역사적 상관 검증, 한국 최신 종가 이후 신규 미국 확정 종가, 실제 점수 반영 여부를 각각 구분합니다.")
         links = data.get("us_links", [])
         if links:
             st.dataframe(pd.DataFrame([{k: v for k, v in r.items() if k != "연계상세"} for r in links]), hide_index=True, use_container_width=True)
@@ -687,16 +825,10 @@ with tab_lab:
             st.dataframe(events[["구분", "제목", "관련섹터", "방향", "가감점", "경과시간", "근거키워드", "링크"]], hide_index=True, use_container_width=True)
 
     else:
-        st.markdown("##### 📂 관심종목 CSV 확장 (모바일·PC 겸용)")
-        st.caption("기본 55종목 외에 최대 45종목을 CSV로 추가할 수 있습니다.")
+        st.markdown("##### 📂 관심종목 CSV 확장")
+        st.caption("CSV 업로드는 왼쪽 사이드바의 '관심종목 확장'에서 한 번만 관리합니다. 기본 55종목 외에 최대 45종목을 추가할 수 있습니다.")
         st.download_button("추가 종목 CSV 양식 받기", data="섹터,종목코드,시장,종목명\n".encode("utf-8-sig"), file_name="universe_template.csv", mime="text/csv")
-        extra_tab = st.file_uploader("관심종목 CSV 업로드 (UTF-8)", type=["csv"], key="tab_universe_uploader")
-        if extra_tab is not None:
-            try:
-                st.session_state["custom_universe"] = parse_universe_csv(extra_tab.getvalue())
-                st.success(f"총 {len(st.session_state['custom_universe'])}종목 적용 완료! [지금 다시 스캔]을 눌러 반영하세요.")
-            except Exception as exc:
-                st.error(f"CSV 오류: {exc}")
+        st.caption(f"현재 분석 대상: {len(universe)}종목")
         st.divider()
         st.markdown("##### 💾 스캔 결과 CSV 백업")
         if not df_all.empty:

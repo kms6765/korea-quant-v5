@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V7.5 Cloud Engine — 투자자 수급 최신 응답 선택 및 거래일 정합성 복구
+Korea Quant V8.2 Cloud Engine — 단일 100점 점수체계·검증·표시 정합성 개선
+기술 75 + 개별수급 15 + 섹터·미국 10, 확인 배점 기준 100점 환산.
 가중치와 임계값은 백테스트 전 초기 설정이다.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +16,91 @@ import pandas as pd
 import requests
 
 KST = timezone(timedelta(hours=9))
+
+
+def _nth_weekday(year, month, weekday, n):
+    first = pd.Timestamp(year=year, month=month, day=1).date()
+    return first + timedelta(days=(weekday-first.weekday()) % 7 + 7*(n-1))
+
+def _last_weekday(year, month, weekday):
+    import calendar
+    last = calendar.monthrange(year, month)[1]
+    day = pd.Timestamp(year=year, month=month, day=last).date()
+    return day - timedelta(days=(day.weekday()-weekday) % 7)
+
+def _easter_sunday(year):
+    # Gregorian Easter algorithm (Meeus/Jones/Butcher).
+    a = year % 19; b = year // 100; c = year % 100
+    d = b // 4; e = b % 4; f = (b + 8) // 25; g = (b - f + 1) // 3
+    h = (19*a + b - d - g + 15) % 30; i = c // 4; k = c % 4
+    l = (32 + 2*e + 2*i - h - k) % 7; m = (a + 11*h + 22*l) // 451
+    month = (h + l - 7*m + 114) // 31
+    day = ((h + l - 7*m + 114) % 31) + 1
+    return pd.Timestamp(year=year, month=month, day=day).date()
+
+def us_market_holidays(year):
+    """Major NYSE full-day holidays. This is a lightweight calendar, not an exchange feed."""
+    holidays = set()
+    for month, day in ((1, 1), (6, 19), (7, 4), (12, 25)):
+        d = pd.Timestamp(year=year, month=month, day=day).date()
+        if d.weekday() == 5:
+            d -= timedelta(days=1)
+        elif d.weekday() == 6:
+            d += timedelta(days=1)
+        holidays.add(d)
+    holidays.update({
+        _nth_weekday(year, 1, 0, 3),       # MLK Day
+        _nth_weekday(year, 2, 0, 3),       # Presidents Day
+        _easter_sunday(year) - timedelta(days=2),  # Good Friday
+        _last_weekday(year, 5, 0),         # Memorial Day
+        _nth_weekday(year, 9, 0, 1),       # Labor Day
+        _nth_weekday(year, 11, 3, 4),      # Thanksgiving
+    })
+    return holidays
+
+def us_early_close_dates(year):
+    """Known recurring 1pm ET early closes used to timestamp daily history."""
+    thanksgiving = _nth_weekday(year, 11, 3, 4)
+    dates = {thanksgiving + timedelta(days=1)}
+    christmas_eve = pd.Timestamp(year=year, month=12, day=24).date()
+    if christmas_eve.weekday() < 5 and christmas_eve not in us_market_holidays(year):
+        dates.add(christmas_eve)
+    return dates
+
+def us_regular_close_hour(day):
+    return 13 if day in us_early_close_dates(day.year) else 16
+
+def us_market_session_status(asof=None, latest_us_close=None):
+    """Current NYSE session state in ET, with last observed US close date."""
+    now = pd.Timestamp(asof or datetime.now(KST))
+    if now.tzinfo is None:
+        now = now.tz_localize(KST)
+    et = now.tz_convert('America/New_York')
+    day = et.date()
+    if day.weekday() >= 5:
+        status = '주말 휴장'
+    elif day in us_market_holidays(day.year):
+        status = '미국 공휴일 휴장'
+    else:
+        minute = et.hour * 60 + et.minute
+        if minute < 9*60+30:
+            status = '정규장 개장 전'
+        elif minute < us_regular_close_hour(day)*60:
+            status = '정규장 거래 중'
+        else:
+            status = '정규장 마감 후'
+    latest = None
+    if latest_us_close is not None:
+        try:
+            latest = pd.Timestamp(latest_us_close).tz_convert(KST).strftime('%Y-%m-%d %H:%M KST')
+        except Exception:
+            latest = str(latest_us_close)
+    return {
+        '상태': status,
+        '미국현재시각': et.strftime('%Y-%m-%d %H:%M ET'),
+        '최신미국확정종가': latest,
+        '설명': f'{status} · 최신 미국 확정 종가 {latest or "미확인"}'
+    }
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -198,7 +284,12 @@ PRIORITY_RANK = {
     "📈 밴드 워킹(추세 지속)": 3,
     "👀 관심 관찰(에너지 축적)": 4,
     "⚠️ 거래량 확인 대기": 4,
+    "⚠️ 수급 확인 대기": 5,
+    "⚠️ 수급 우위 미확인": 5,
     "⚠️ 데이터 확인 대기": 6,
+    "⚠️ 손절폭 과다·진입 보류": 6,
+    "⚠️ 보상 여력 부족·진입 보류": 6,
+    "⚠️ 시장 위험 확인 대기": 6,
     "⏸️ 관망(추세 미완성)": 7,
 }
 
@@ -930,8 +1021,16 @@ def unavailable(item, reason):
     return {"섹터": sector, "종목코드": ticker, "종목명": name,
             "패턴점수": None, "기술점수75": None, "기술환산점수": None,
             "수급점수15": None, "섹터점수10": None, "과열감점": 0,
-            "수급점수": None, "수급방향": None, "기술패턴점수90": None, "기술패턴환산점수": None,
+            "수급점수": None, "수급방향": None, "기술패턴환산점수": None,
             "5일등락_%": None, "거래량배수": None, "상태분류": "데이터부족",
+            "기준진입가": None, "ATR14": None, "ATR14_%": None,
+            "손절가": None, "손절_%": None, "손절기준": "산정 불가",
+            "기준지지선": None, "목표가": None, "목표_%": None, "목표2가": None,
+            "목표2_%": None, "목표기준": "산정 불가", "손익비": None, "손익비2": None,
+            "손절폭경고": True, "리스크상태": "산정 불가", "리스크설명": reason,
+            "점수체계버전": "V8.2_SINGLE_100", "섹터점수확인배점": 0,
+            "점수커버리지_점": 0, "점수커버리지_%": 0.0,
+            "점수기준범위": "산정 불가", "점수확인범위": "가격 데이터 미확인",
             "데이터상태": reason, "점수상세": []}, []
 
 
@@ -952,6 +1051,145 @@ def analyze_kr_item(item):
         return score_kr_history(item, df, inv, source, history_len=100)
     except Exception as exc:
         return unavailable(item, f"분석 실패: {type(exc).__name__}")
+
+
+def _volume_wait_reason(index, relvol, returns, clv, wick, events, near):
+    """Human-readable explanation for an upper-band volume-confirmation wait."""
+    if not near:
+        return "아직 볼린저 상단 접근 구간이 아닙니다."
+    recent_events = [i for i in events if index - i <= 20]
+    if not recent_events:
+        return "상단권에 있지만 최근 20거래일 내 신규 상단 진입 이벤트가 확인되지 않았습니다."
+    i = recent_events[-1]
+    failures = []
+    rv = relvol.iloc[i]
+    ret = returns.iloc[i]
+    close_loc = clv.iloc[i]
+    upper_wick = wick.iloc[i]
+    if pd.isna(rv) or float(rv) < 1.5:
+        failures.append(f"상대거래량 {float(rv):.2f}배(<1.5배)" if pd.notna(rv) else "상대거래량 미확인")
+    if pd.isna(ret) or float(ret) <= 0:
+        failures.append("당일 양봉 조건 미충족")
+    if pd.isna(close_loc) or float(close_loc) < 0.65:
+        failures.append(f"종가 위치 {float(close_loc):.2f}(<0.65)" if pd.notna(close_loc) else "종가 위치 미확인")
+    if pd.isna(upper_wick) or float(upper_wick) > 0.35:
+        failures.append(f"윗꼬리 비율 {float(upper_wick):.2f}(>0.35)" if pd.notna(upper_wick) else "윗꼬리 비율 미확인")
+    if not failures:
+        failures.append("최근 유효 확인 이벤트가 20거래일 내에 없습니다.")
+    return f"최근 상단 진입일 {i}: " + " · ".join(failures)
+
+
+def _wilder_atr(high, low, close, n=14):
+    prev = close.shift(1)
+    tr = pd.concat([(high-low), (high-prev).abs(), (low-prev).abs()], axis=1).max(axis=1)
+    out = pd.Series(np.nan, index=close.index, dtype=float)
+    if len(tr) <= n:
+        return out
+    seed = float(tr.iloc[1:n+1].mean())
+    out.iloc[n] = seed
+    value = seed
+    for i in range(n+1, len(tr)):
+        value = (value*(n-1) + float(tr.iloc[i]))/n
+        out.iloc[i] = value
+    return out
+
+
+def calculate_trade_plan(now, atr, low, high, confirm_idx=None,
+                         confirm_age=None, band_walk=False):
+    """Reference-only risk scenario from the latest completed close.
+
+    Stop: recent confirmed breakout low (if <=5 sessions), otherwise 5-session
+    low for a band walk or 10-session swing low, minus max(0.5 ATR, 0.5% price).
+    Target 1: 1.5R, capped at a nearer prior 20/60-session high resistance.
+    Target 2: 2R. Wide stop (>8% or >3 ATR) and low reward/risk are flagged.
+    """
+    now = float(now) if now is not None and np.isfinite(now) else 0.0
+    atr = float(atr) if atr is not None and np.isfinite(atr) else 0.0
+    empty = {
+        '기준진입가': None, 'ATR14': None, 'ATR14_%': None,
+        '손절가': None, '손절_%': None, '손절기준': '계산 불가',
+        '기준지지선': None, '손절버퍼_ATR': None,
+        '목표가': None, '목표_%': None, '목표기준': '계산 불가',
+        '목표2가': None, '목표2_%': None, '손익비': None, '손익비2': None,
+        '저항20일': None, '저항60일': None, '근접저항': None,
+        '저항까지손익비': None, '손절폭경고': True,
+        '리스크상태': '산정 불가', '리스크설명': '가격/ATR 데이터 부족',
+        '진입위험': '위험가격 미산정', '확인봉거래량배수': None,
+    }
+    if now <= 0 or atr <= 0 or len(low) < 10 or len(high) < 10:
+        return empty
+
+    if confirm_idx is not None and confirm_age is not None and confirm_age <= 5:
+        support = float(low.iloc[int(confirm_idx)])
+        support_label = '최근 거래량 확인봉 저가'
+    elif band_walk:
+        support = float(low.tail(5).min())
+        support_label = '최근 5거래일 저점'
+    else:
+        support = float(low.tail(10).min())
+        support_label = '최근 10거래일 저점'
+
+    buffer = max(0.5 * atr, now * 0.005)
+    stop_raw = support - buffer
+    if not np.isfinite(stop_raw) or stop_raw <= 0 or stop_raw >= now:
+        stop_raw = now - max(atr, now * 0.02)
+        support_label = 'ATR 대체 기준 (구조 지지선 확인 필요)'
+    stop = max(1, int(math.floor(stop_raw)))
+    risk_amount = now - stop
+    if risk_amount <= 0:
+        return empty
+
+    h20 = float(high.iloc[-21:-1].max()) if len(high) >= 21 else None
+    h60 = float(high.iloc[-61:-1].max()) if len(high) >= 61 else None
+    resistance_candidates = [x for x in (h20, h60)
+                              if x is not None and np.isfinite(x) and x > now]
+    nearest = min(resistance_candidates) if resistance_candidates else None
+
+    target_1_5r = now + 1.5 * risk_amount
+    target_2r = now + 2.0 * risk_amount
+    if nearest is not None and nearest < target_1_5r:
+        target1_raw = nearest
+        target_basis = '가까운 20/60거래일 저항 우선 (1.5R 미달 가능)'
+    else:
+        target1_raw = target_1_5r
+        target_basis = '손절 위험폭 기준 1.5R 참고 목표'
+    target1 = max(int(math.ceil(now)) + 1, int(math.ceil(target1_raw)))
+    target2 = max(target1 + 1, int(math.ceil(target_2r)))
+
+    risk_pct_abs = risk_amount / now * 100.0
+    risk_atr = risk_amount / atr
+    rr1 = (target1 - now) / risk_amount
+    rr2 = (target2 - now) / risk_amount
+    resistance_rr = (nearest - now) / risk_amount if nearest is not None else None
+    too_wide = bool(risk_pct_abs > 8.0 or risk_atr > 3.0)
+    if too_wide:
+        risk_state = '손절폭 과다'
+        risk_text = f'손절 위험 {risk_pct_abs:.2f}% / {risk_atr:.2f} ATR. 단기 매매 기준으로 손절폭이 큽니다.'
+    elif rr1 < 1.5:
+        risk_state = '보상 여력 부족'
+        risk_text = f'가까운 저항 때문에 1차 손익비가 1:{rr1:.2f}입니다. 내부 참고 기준 1:1.5 미만입니다.'
+    else:
+        risk_state = '참고 시나리오'
+        risk_text = f'1차 손익비 1:{rr1:.2f}, 2차 손익비 1:{rr2:.2f}. 최근 확정 종가 기준 참고값입니다.'
+
+    return {
+        '기준진입가': int(round(now)), 'ATR14': round(atr, 2),
+        'ATR14_%': round(atr / now * 100, 2),
+        '손절가': stop, '손절_%': round((stop / now - 1) * 100, 2),
+        '손절기준': f'{support_label} - {buffer / atr:.2f} ATR 버퍼',
+        '기준지지선': int(math.floor(support)), '손절버퍼_ATR': round(buffer / atr, 2),
+        '목표가': target1, '목표_%': round((target1 / now - 1) * 100, 2),
+        '목표기준': target_basis,
+        '목표2가': target2, '목표2_%': round((target2 / now - 1) * 100, 2),
+        '손익비': round(rr1, 2), '손익비2': round(rr2, 2),
+        '저항20일': int(math.ceil(h20)) if h20 is not None else None,
+        '저항60일': int(math.ceil(h60)) if h60 is not None else None,
+        '근접저항': int(math.ceil(nearest)) if nearest is not None else None,
+        '저항까지손익비': round(resistance_rr, 2) if resistance_rr is not None else None,
+        '손절폭경고': too_wide, '리스크상태': risk_state, '리스크설명': risk_text,
+        '진입위험': '손절폭 과다' if too_wide else ('보상 여력 부족' if rr1 < 1.5 else '기준 위험 범위'),
+        '확인봉거래량배수': None,
+    }
 
 
 def score_kr_history(item, df, inv=None, source="test", history_len=30):
@@ -1079,7 +1317,7 @@ def score_kr_history(item, df, inv=None, source="test", history_len=30):
     tech_100 = round(tech_75 / 75.0 * 100.0, 1)
 
     # ⑥ 개별종목 외인·기관 수급 (15점 만점 — attach_supply_to_targets에서 거래량 대비 강도 재산정)
-    inv_ok = inv.get("수급점수") is not None
+    inv_ok = inv.get("수급점수") is not None and pd.notna(inv.get("수급점수"))
     s6_temp = round(float(inv["수급점수"]) / 10.0 * 15.0, 1) if inv_ok else 0.0
 
     # ⑧ 단기 과열 브레이크 감점 (0 ~ -15점)
@@ -1111,30 +1349,35 @@ def score_kr_history(item, df, inv=None, source="test", history_len=30):
     else:
         status, stage = "👀 관심 관찰(에너지 축적)", "추세 확인/수렴 관찰"
 
-    tr = pd.concat([h - l, (h - c.shift()).abs(), (l - c.shift()).abs()], axis=1).max(axis=1)
-    atr = float(tr.tail(14).mean())
-    risk = max(atr * 1.5, now * 0.01)
-    stop = max(1, int(math.floor(now - risk)))
-    prev_high = float(h.iloc[-61:-1].max())
-    target = max(int(math.ceil(now)) + 1, int(math.ceil(prev_high if prev_high > now else now + 2 * max(atr, now * 0.005))))
-    risk_pct = (stop / now - 1) * 100
-    reward_pct = (target / now - 1) * 100
+    atr_series = _wilder_atr(h, l, c, 14)
+    atr = float(atr_series.iloc[-1]) if len(atr_series) and pd.notna(atr_series.iloc[-1]) else 0.0
+    if not np.isfinite(atr) or atr <= 0:
+        atr = float((h - l).tail(14).mean())
+    trade_plan = calculate_trade_plan(now, atr, l, h, confirm_i, confirm_age, walk)
+    volume_wait_reason = _volume_wait_reason(len(c) - 1, relvol, ret, clv, wick, events, near)
+    confirm_rv = float(relvol.iloc[confirm_i]) if confirm_i is not None and pd.notna(relvol.iloc[confirm_i]) else None
 
     def fmt(z):
         return "-" if z is None or not np.isfinite(z) else f"{z:.2f}"
 
     details = [
-        {"항목": "① 추세·이평선 구조 (20)", "현재 수치": f"20선위 {above} · 3일연속 {bool(above_series.tail(3).all())} · 20선상승 {rising} · 60선정배열 {mid_aligned}", "배점 기준": "위5 · 3일유지5 · 20선상승5 · 60선정배열5", "획득": f"+{s1}"},
-        {"항목": "② 볼린저 위치·워킹 %B (15)", "현재 수치": f"%B {pct:.1f}% · 상단상승 {upper_rising} · 워킹 {walk}", "배점 기준": "%B(9) + 상단상승(3) + 워킹유지(3)", "획득": f"+{s2}"},
-        {"항목": "③ 변동성 압축·확장 (15)", "현재 수치": f"최소상단폭 {base_gap:.2f}% · 120일백분위 {percentile:.1f}% · 확장 {expanding}", "배점 기준": "압축응축(10) + 상향확장전환(5)", "획득": f"+{s3}"},
-        {"항목": "④ 거래량·돌파·종가 (20)", "현재 수치": f"돌파 {fmt(cross_rv)}배 / 상단 {fmt(first_rv)}배 / 3일 {ratio:.2f}배 / 상승비중 {up_share:.0f}%", "배점 기준": "돌파4 · 상단6 · 3일4 · 상승비중3 · 종가3", "획득": f"+{s4}"},
-        {"항목": "⑤ 모멘텀 MACD·RSI (5)", "현재 수치": f"MACD히스토 {hist.iloc[-1]:.2f} (GC {gc}) · RSI {r:.1f}", "배점 기준": "MACD(3) + RSI건전구간(2)", "획득": f"+{s5}"},
-        {"항목": "⑥ 외인·기관 수급 (15)", "현재 수치": inv["수급상태"], "배점 기준": "거래량 대비 외인·기관 순매수 강도+지속일", "획득": f"+{s6_temp}" if inv_ok else "미확인"},
-        {"항목": "⑦ 섹터·미국 동력 (10)", "현재 수치": "집계 대기", "배점 기준": "국내 섹터순환(6) + 미국 시차연계(4)", "획득": "-"},
-        {"항목": "⑧ 단기 과열 감점 (-15)", "현재 수치": f"20선 이격 {dist:+.2f}% / 5일 등락 {r5:+.2f}%", "배점 기준": "이격8%↑(-5)·12%↑(-10) / 5일15%↑(-5)", "획득": f"{s8_pen}" if s8_pen < 0 else "0"},
+        {"항목": "① 추세·이평선 구조 (20)", "현재 수치": f"20선위 {above} · 3일연속 {bool(above_series.tail(3).all())} · 20선상승 {rising} · 60선정배열 {mid_aligned}", "배점 기준": "위5 · 3일유지5 · 20선상승5 · 60선정배열5", "배점": 20, "획득": f"+{s1}"},
+        {"항목": "② 볼린저 위치·워킹 %B (15)", "현재 수치": f"%B {pct:.1f}% · 상단상승 {upper_rising} · 워킹 {walk}", "배점 기준": "%B 위치(9) + 상단상승(3) + 워킹유지(3)", "배점": 15, "획득": f"+{s2}"},
+        {"항목": "③ 변동성 압축·확장 (15)", "현재 수치": f"최소상단폭 {base_gap:.2f}% · 120일백분위 {percentile:.1f}% · 확장 {expanding}", "배점 기준": "압축응축(10) + 상향확장전환(5)", "배점": 15, "획득": f"+{s3}"},
+        {"항목": "④ 거래량·돌파·종가 (20)", "현재 수치": f"돌파 {fmt(cross_rv)}배 / 확인봉 {fmt(confirm_rv)}배 / 오늘 {rv:.2f}배 / 3일 {ratio:.2f}배 / 상승비중 {up_share:.0f}%", "배점 기준": "돌파4 · 확인봉6 · 3일4 · 상승비중3 · 종가3", "배점": 20, "획득": f"+{s4}"},
+        {"항목": "⑤ 모멘텀 MACD·RSI (5)", "현재 수치": f"MACD히스토 {hist.iloc[-1]:.2f} (GC {gc}) · RSI {r:.1f}", "배점 기준": "MACD(3) + RSI건전구간(2)", "배점": 5, "획득": f"+{s5}"},
+        {"항목": "⑥ 외인·기관 수급 (15)", "현재 수치": inv.get("수급상태", "수급 미확인"), "배점 기준": "거래량 대비 외인·기관 순매수 강도+지속일", "배점": 15, "획득": f"+{s6_temp}" if inv_ok else "미확인 (환산 제외)"},
+        {"항목": "⑦ 섹터·미국 동력 (10)", "현재 수치": "국내 섹터 순환(6) + 검증된 신규 미국 세션(4)", "배점 기준": "국내 섹터(6) + 미국 시차 검증·미반영 세션(4)", "배점": 10, "획득": "수급 집계 후 반영"},
+        {"항목": "⑧ 단기 과열 감점 (-15)", "현재 수치": f"20선 이격 {dist:+.2f}% / 5일 등락 {r5:+.2f}%", "배점 기준": "이격8%↑(-5)·12%↑(-10) / 5일15%↑(-5)", "배점": -15, "획득": f"{s8_pen}" if s8_pen < 0 else "0"},
     ]
 
     chart = pd.DataFrame({"date": df.index.strftime("%Y-%m-%d"), "open": o, "high": h, "low": l, "close": c, "volume": v, "ma20": ma, "bb_up": up, "bb_lo": lo}).tail(history_len)
+    for detail in details[:5]:
+        detail["확인배점"] = detail.get("배점")
+    details[5]["확인배점"] = 15 if inv_ok else 0
+    details[6]["확인배점"] = 0
+    details[7]["확인배점"] = "감점 항목"
+
     metrics = {
         "섹터": sector, "종목코드": ticker, "종목명": name, "현재가": int(now),
         "1일등락_%": round(r1, 2), "5일등락_%": round(r5, 2),
@@ -1148,17 +1391,22 @@ def score_kr_history(item, df, inv=None, source="test", history_len=30):
         "확인거래량배수": float(relvol.iloc[confirm_i]) if confirm_i is not None else None,
         "거래량확인경과일": confirm_age, "상승거래량비중_%": round(up_share, 1),
         "밴드워킹": walk, "거래량확인": confirm_i is not None, "상승단계": stage,
-        "수급상태": inv["수급상태"], "수급점수": inv.get("수급점수"), "수급방향": inv.get("수급방향"),
+        "수급상태": inv.get("수급상태", "수급 미확인"), "수급점수": inv.get("수급점수"), "수급방향": inv.get("수급방향"),
         "외인3일": inv.get("외인3일"), "기관3일": inv.get("기관3일"),
-        "손절가": stop, "손절_%": round(risk_pct, 2), "목표가": target, "목표_%": round(reward_pct, 2),
-        "손익비": round(reward_pct / abs(risk_pct), 2) if risk_pct < 0 else None,
+        **trade_plan,
+        "거래량확인기준": "상대거래량 1.5배 이상 + 양봉 + 종가 위치 65% 이상 + 윗꼬리 35% 이하",
+        "거래량대기이유": volume_wait_reason,
+        "확인봉거래량배수": confirm_rv,
         "가격패턴충족": bool(above and rising and near and confirm_age is not None and not reject and not over and (walk or confirm_age <= 3)),
         "기술점수75": tech_75, "기술환산점수": tech_100,
         "수급점수15": s6_temp if inv_ok else None, "섹터점수10": None, "과열감점": s8_pen,
+        "점수체계버전": "V8.2_SINGLE_100", "점수커버리지_점": 75,
+        "점수커버리지_%": 75.0, "점수기준범위": "기술 75/75 기준 임시 환산 (수급·섹터 반영 전)",
+        "점수확인범위": "기술 75/75 · 개별수급·섹터·미국은 집계 후 반영",
         "패턴점수": prelim_score, "상태분류": status, "점수상세": details,
-        "데이터상태": "정상" if inv_ok else "수급 미확인",
+        "데이터상태": "가격 정상 / 수급 원천 확인" if inv_ok else "가격 정상 / 수급 미확인",
         "기준일": df.index[-1].strftime("%Y-%m-%d"), "가격출처": source,
-        "기술패턴점수90": tech_75, "기술패턴환산점수": tech_100,
+        "기술패턴환산점수": tech_100,
     }
     metrics.update({k: inv.get(k) for k in ("외인1일", "기관1일", "외인5일", "기관5일", "외인순매수일수", "기관순매수일수", "수급기준일", "수급일자목록", "수급지연거래일", "수급출처", "순매수일수", "수급응답최신일", "수급응답행수", "수급완전행수", "수급조회경로", "수급오류요약", "수급가격일자샘플", "수급응답일자샘플")})
     return metrics, chart.to_dict(orient="records")
@@ -1331,20 +1579,25 @@ def parse_universe_csv(raw, base=None, max_extra=45):
 
 
 def fetch_us_history(symbol):
-    """US-listed cash instrument daily returns, only after conservative 16:00 NY close."""
+    """US-listed daily returns timestamped at the actual regular-session close."""
     try:
-        url=f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=1d&range=6mo'
-        response=requests.get(url,headers=HEADERS,timeout=10); response.raise_for_status()
-        r=response.json()['chart']['result'][0]
-        dates=pd.to_datetime(r['timestamp'],unit='s',utc=True).tz_convert('America/New_York').tz_localize(None).normalize()
-        c=pd.Series(r['indicators']['quote'][0]['close'],index=dates,dtype=float).sort_index()
-        c=c[~c.index.duplicated(keep='last')]; c=c.where(c>0)
-        times=(c.index+pd.Timedelta(hours=16)).tz_localize('America/New_York').tz_convert('UTC')
-        ret=c.pct_change(fill_method=None)
-        out=pd.Series(ret.to_numpy()*100,index=times).dropna()
-        return out.loc[out.index<=pd.Timestamp.now(tz='UTC')]
+        url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=1d&range=6mo'
+        response = requests.get(url, headers=HEADERS, timeout=10)
+        response.raise_for_status()
+        result = response.json()['chart']['result'][0]
+        dates = pd.to_datetime(result['timestamp'], unit='s', utc=True).tz_convert('America/New_York').tz_localize(None).normalize()
+        quote = result['indicators']['quote'][0]
+        closes = pd.Series(quote['close'], index=dates, dtype=float).sort_index()
+        closes = closes[~closes.index.duplicated(keep='last')].where(lambda x: x > 0)
+        close_stamps = [
+            pd.Timestamp(day.date()).replace(hour=us_regular_close_hour(day.date())).tz_localize('America/New_York').tz_convert('UTC')
+            for day in closes.index
+        ]
+        returns = closes.pct_change(fill_method=None)
+        out = pd.Series(returns.to_numpy() * 100.0, index=pd.DatetimeIndex(close_stamps)).dropna()
+        return out.loc[out.index <= pd.Timestamp.now(tz='UTC')]
     except Exception:
-        return pd.Series(dtype=float,index=pd.DatetimeIndex([],tz='UTC'))
+        return pd.Series(dtype=float, index=pd.DatetimeIndex([], tz='UTC'))
 
 
 def lead_pairs(us, kr):
@@ -1360,37 +1613,117 @@ def lead_pairs(us, kr):
 
 
 def build_us_links(kr_rows, charts, histories, asof=None):
-    asof=pd.Timestamp(asof or datetime.now(KST)).tz_convert('UTC')
-    result=[]
-    latest=max((str(v[-1]["date"]) for v in charts.values() if v),default=None)
+    """Validate historical US-to-KR lead/lag and isolate fresh, not-yet-reflected US closes."""
+    now = pd.Timestamp(asof or datetime.now(KST))
+    if now.tzinfo is None:
+        now = now.tz_localize(KST)
+    asof_utc = now.tz_convert('UTC')
+    latest_kr_date = max((str(bars[-1]['date']) for bars in charts.values() if bars), default=None)
+    latest_us = max((series.index[-1] for series in histories.values() if series is not None and not series.empty), default=None)
+    market_state = us_market_session_status(asof_utc, latest_us)
+    result = []
+
     for sector in sorted({r['섹터'] for r in kr_rows}):
-        group=[r for r in kr_rows if r['섹터']==sector]
-        members=[r['종목코드'] for r in group if charts.get(r['종목코드']) and str(charts[r['종목코드']][-1]['date'])==latest]
-        if len(members)<max(2,math.ceil(len(group)*.6)): members=[]
-        series=[]
+        group = [r for r in kr_rows if r['섹터'] == sector]
+        members = [
+            str(r['종목코드']) for r in group
+            if charts.get(str(r['종목코드']))
+            and str(charts[str(r['종목코드'])][-1]['date']) == latest_kr_date
+        ]
+        if len(members) < max(2, math.ceil(len(group) * 0.6)):
+            members = []
+
+        kr_returns = []
         for code in members:
-            frame=pd.DataFrame(charts[code]); s=pd.Series(frame.close.to_numpy(dtype=float),index=pd.to_datetime(frame.date))
-            series.append(s.pct_change(fill_method=None)*100)
-        kr=pd.concat(series,axis=1).dropna().mean(axis=1) if len(series)>=2 else pd.Series(dtype=float)
-        symbols=[s for sec,s,_ in US_WATCHLIST if sec==sector]
-        rows=[]
-        for sym in symbols:
-            us=histories.get(sym,pd.Series(dtype=float)); us=us.loc[us.index<=asof].sort_index().dropna() if not us.empty else us
-            paired=lead_pairs(us,kr).tail(80); n=len(paired); split=int(n*.7)
+            frame = pd.DataFrame(charts[code])
+            if not {'date', 'close'}.issubset(frame.columns):
+                continue
+            close = pd.Series(
+                pd.to_numeric(frame['close'], errors='coerce').to_numpy(dtype=float),
+                index=pd.to_datetime(frame['date']),
+            ).dropna()
+            if len(close) >= 2:
+                kr_returns.append(close.pct_change(fill_method=None) * 100.0)
+        kr = pd.concat(kr_returns, axis=1).dropna().mean(axis=1) if len(kr_returns) >= 2 else pd.Series(dtype=float)
+
+        symbols = [symbol for watch_sector, symbol, _ in US_WATCHLIST if watch_sector == sector]
+        rows = []
+        last_kr_close = None
+        if not kr.empty:
+            last_kr_day = pd.Timestamp(kr.index[-1]).normalize()
+            last_kr_close = (last_kr_day + pd.Timedelta(hours=15, minutes=30)).tz_localize(KST).tz_convert('UTC')
+
+        for symbol in symbols:
+            us = histories.get(symbol, pd.Series(dtype=float))
+            if us is None or us.empty:
+                us = pd.Series(dtype=float, index=pd.DatetimeIndex([], tz='UTC'))
+            else:
+                us = us.loc[us.index <= asof_utc].sort_index().dropna()
+
+            paired = lead_pairs(us, kr).tail(80) if not us.empty and not kr.empty else pd.DataFrame(columns=['US', 'KR', 'US시각'])
+            sample_n = len(paired)
+            split = int(sample_n * 0.7)
+
             def corr(frame):
-                if len(frame)<8 or frame.US.std()==0 or frame.KR.std()==0: return None
-                z=frame.US.corr(frame.KR); return round(float(z),3) if np.isfinite(z) else None
-            train=corr(paired.iloc[:split]); hold=corr(paired.iloc[split:]); full=corr(paired)
-            # Only use a fresh US move after the latest available Korean close.
-            last_kr=(pd.Timestamp(kr.index[-1])+pd.Timedelta(hours=15,minutes=30)).tz_localize(KST).tz_convert('UTC') if not kr.empty else None
-            recent=not us.empty and asof-us.index[-1]<=pd.Timedelta(days=4) and last_kr is not None and us.index[-1]>last_kr
-            accepted=n>=30 and train is not None and hold is not None and train>=.2 and hold>0
-            change=float(us.iloc[-1]) if recent else None
-            rows.append({'섹터':sector,'미국티커':sym,'표본':n,'학습상관':train,'검증상관':hold,'전체상관':full,'연계확인':accepted,'미반영미국수익률_%':round(change,2) if change is not None else None,'미국종가시각':str(us.index[-1].tz_convert(KST)) if not us.empty else None,'최근미국수익률_%':round(float(us.iloc[-1]),2) if not us.empty and asof-us.index[-1]<=pd.Timedelta(days=4) else None})
-        active=[r['미반영미국수익률_%'] for r in rows if r['연계확인'] and r['미반영미국수익률_%'] is not None]
-        # Equal weighting, do not select the best in-sample asset.
-        adj=float(np.clip(np.mean(active)*2,-5,5)) if active else 0.0
-        result.append({'섹터':sector,'미국가감점':round(adj,2),'미국연계상태':'시차 연계 후보' if active else '미확인/이미 반영','연계상세':rows})
+                if len(frame) < 8 or frame['US'].std() == 0 or frame['KR'].std() == 0:
+                    return None
+                value = frame['US'].corr(frame['KR'])
+                return round(float(value), 3) if np.isfinite(value) else None
+
+            train_corr = corr(paired.iloc[:split])
+            hold_corr = corr(paired.iloc[split:])
+            full_corr = corr(paired)
+            historical_valid = bool(
+                sample_n >= 30 and train_corr is not None and hold_corr is not None
+                and train_corr >= 0.2 and hold_corr > 0
+            )
+            latest_stamp = us.index[-1] if not us.empty else None
+            reference_fresh = bool(
+                latest_stamp is not None
+                and pd.Timedelta(0) <= asof_utc - latest_stamp <= pd.Timedelta(days=4)
+            )
+            post_kr_close = bool(
+                reference_fresh and last_kr_close is not None and latest_stamp > last_kr_close
+            )
+            fresh_validated = bool(historical_valid and post_kr_close)
+            reference_return = float(us.iloc[-1]) if reference_fresh else None
+            unreflected_return = float(us.iloc[-1]) if fresh_validated else None
+
+            rows.append({
+                '섹터': sector, '미국티커': symbol, '표본': sample_n,
+                '학습상관': train_corr, '검증상관': hold_corr, '전체상관': full_corr,
+                '연계확인': historical_valid,
+                '신규세션확인': post_kr_close,
+                '점수반영가능': fresh_validated,
+                '미반영미국수익률_%': round(unreflected_return, 3) if unreflected_return is not None else None,
+                '최근미국수익률_%': round(reference_return, 3) if reference_return is not None else None,
+                '미국종가시각': str(latest_stamp.tz_convert(KST)) if latest_stamp is not None else None,
+            })
+
+        active = [r['미반영미국수익률_%'] for r in rows if r['점수반영가능'] and r['미반영미국수익률_%'] is not None]
+        fresh_unvalidated = [r['최근미국수익률_%'] for r in rows if r['신규세션확인'] and not r['연계확인'] and r['최근미국수익률_%'] is not None]
+        us_adjustment = float(np.clip(np.mean(active) * 2.0, -5.0, 5.0)) if active else 0.0
+
+        if active:
+            state = '한국 최신 종가 이후 신규 미국 확정 종가 + 과거 시차 검증 통과'
+        elif fresh_unvalidated:
+            state = '한국 종가 이후 신규 미국 종가 존재 · 과거 시차 검증 미통과 (점수 제외)'
+        elif any(r['연계확인'] for r in rows):
+            state = '과거 시차 검증 통과 · 신규 미반영 미국 종가 없음 (참고만)'
+        elif any(row.get('최근미국수익률_%') is not None for row in rows):
+            state = '미국 가격 참고 가능 · 과거 시차 검증 미통과 (점수 제외)'
+        else:
+            state = '미국 데이터 미확인'
+
+        result.append({
+            '섹터': sector,
+            '미국가감점': round(us_adjustment, 2),
+            '미국연계상태': state,
+            '미국시장상태': market_state['상태'],
+            '미국시장설명': market_state['설명'],
+            '최신미국확정종가': market_state['최신미국확정종가'],
+            '연계상세': rows,
+        })
     return result
 
 
@@ -1436,52 +1769,84 @@ def build_event_signals(us_rows, policy_rows, asof=None):
 
 
 def apply_integrated_ranking(rows, links, event_scores, market_risk=False, market_known=True):
-    links = {r["섹터"]: r for r in links}
-    for r in rows:
-        sec = r["섹터"]
-        base = r.get("타깃종합점수")
-        if base is None or pd.isna(base):
-            base = r.get("기술환산점수")
-        us = links.get(sec, {}).get("미국가감점", 0)
-        news = event_scores.get(sec, 0)
-        if pd.notna(r.get("5일등락_%")) and r["5일등락_%"] > 12:
+    """Apply a small news adjustment to the single 100-point score; US is already a score component."""
+    link_map = {row['섹터']: row for row in links}
+    technical_candidates = ('🔥 발사 대기(선취매 명당)', '📈 밴드 워킹(추세 지속)')
+
+    def finite(value):
+        try:
+            return value is not None and pd.notna(value) and np.isfinite(float(value))
+        except (TypeError, ValueError):
+            return False
+
+    for row in rows:
+        sector = row['섹터']
+        base = row.get('타깃종합점수')
+        news = event_scores.get(sector, 0)
+        if finite(row.get('5일등락_%')) and float(row['5일등락_%']) > 12:
             news = min(0, news)
-        supply_score = r.get("수급평가점수")
-        net_flow = r.get("수급합산강도_%")
-        final_score = round(float(np.clip(float(base) + news, 0.0, 100.0)), 1) if (base is not None and pd.notna(base)) else None
-        r.update({
-            "미국가감점": us,
-            "뉴스정책가감점": news,
-            "통합점수": final_score,
-            "패턴점수": final_score if final_score is not None else r.get("패턴점수"),
-            "위험주의": "시장 위험/신규 진입 보류 후보" if market_risk else "별도 위험 경보 없음",
+        if not finite(base):
+            final_score = None
+        else:
+            final_score = round(float(np.clip(float(base) + float(news), 0.0, 100.0)), 1)
+
+        stock_flow_valid = bool(row.get('수급비교가능') is True and finite(row.get('종목수급점수')))
+        net_flow = row.get('수급합산강도_%')
+        flow_positive = bool(stock_flow_valid and finite(net_flow) and float(net_flow) > 0)
+        supply_score = row.get('수급평가점수')
+        risk_too_wide = bool(row.get('손절폭경고'))
+        reward_too_low = row.get('리스크상태') == '보상 여력 부족'
+
+        row.update({
+            '미국가감점': link_map.get(sector, {}).get('미국가감점', 0.0),
+            '미국가감점별도반영': False,
+            '뉴스정책가감점': news,
+            '통합점수': final_score,
+            '패턴점수': final_score,
+            '위험주의': '시장 위험/신규 진입 보류 후보' if market_risk else '별도 위험 경보 없음',
         })
-        if r.get("최종우선순위") == "👑 최우선 타깃":
-            r["최종우선순위"] = r.get("상태분류", "")
 
-        if (r.get("상태분류") == "👀 관심 관찰(에너지 축적)" and r.get("가격패턴충족") is True
-                and final_score is not None and final_score >= 68):
-            r["상태분류"] = "📈 밴드 워킹(추세 지속)" if r.get("밴드워킹") else "🔥 발사 대기(선취매 명당)"
-            r["최종우선순위"] = r["상태분류"]
+        current_status = row.get('상태분류', '')
+        if current_status == '👀 관심 관찰(에너지 축적)' and row.get('가격패턴충족') is True and final_score is not None and final_score >= 68:
+            if stock_flow_valid:
+                current_status = '📈 밴드 워킹(추세 지속)' if row.get('밴드워킹') else '🔥 발사 대기(선취매 명당)'
+            else:
+                current_status = '⚠️ 수급 확인 대기'
+            row['상태분류'] = current_status
 
-        flow_confirmed = (
-            supply_score is not None and pd.notna(supply_score)
-            and net_flow is not None and pd.notna(net_flow) and float(net_flow) > 0
-        )
-        if (r.get("상태분류") == "🔥 발사 대기(선취매 명당)" and r.get("거래량확인") is True
-                and final_score is not None and final_score >= 70
-                and flow_confirmed and float(supply_score) >= 50
-                and (r.get("섹터순환점수") or 0) >= 55 and news >= 0
-                and not market_risk and market_known):
-            r["최종우선순위"] = "👑 최우선 타깃"
-        if market_risk and r.get("최종우선순위") in ("🔥 발사 대기(선취매 명당)", "📈 밴드 워킹(추세 지속)"):
-            r["최종우선순위"] = "⚠️ 시장 위험 확인 대기"
-        r["_rank"] = PRIORITY_RANK.get(r.get("최종우선순위"), 6 if market_risk else 9)
+        if current_status in technical_candidates:
+            if risk_too_wide:
+                row['최종우선순위'] = '⚠️ 손절폭 과다·진입 보류'
+            elif reward_too_low:
+                row['최종우선순위'] = '⚠️ 보상 여력 부족·진입 보류'
+            elif not stock_flow_valid:
+                row['최종우선순위'] = '⚠️ 수급 확인 대기'
+            elif not flow_positive:
+                row['최종우선순위'] = '⚠️ 수급 우위 미확인'
+            else:
+                row['최종우선순위'] = current_status
+        else:
+            row['최종우선순위'] = current_status
+
+        if (
+            current_status == '🔥 발사 대기(선취매 명당)'
+            and row.get('최종우선순위') == current_status
+            and row.get('거래량확인') is True
+            and final_score is not None and final_score >= 70
+            and flow_positive and finite(supply_score) and float(supply_score) >= 50
+            and finite(row.get('섹터순환점수')) and float(row['섹터순환점수']) >= 55
+            and news >= 0 and not market_risk and market_known
+        ):
+            row['최종우선순위'] = '👑 최우선 타깃'
+
+        if market_risk and row.get('최종우선순위') in technical_candidates + ('👑 최우선 타깃',):
+            row['최종우선순위'] = '⚠️ 시장 위험 확인 대기'
+        row['_rank'] = PRIORITY_RANK.get(row.get('최종우선순위'), 6 if market_risk else 9)
     return rows
 
 
 def backtest_history(item, df, cost_pct=.3, min_score=65, max_gap=5, horizons=(1,3,5,10)):
-    """Price/volume-only event study. Score <=90; never use current investor/news retrospectively."""
+    """Price/volume-only event study using the 75-point technical score normalized to 100; no retrospective supply/news."""
     df=df.sort_index(); df=df[~df.index.duplicated(keep='last')]
     out=[]; skipped=0; opportunities=0; last_signal=-100
     for i in range(143,len(df)-max(horizons)):
@@ -1539,200 +1904,372 @@ def _rank_supply(rows, field, target):
 
 
 def build_supply_rankings(kr_rows, charts, rotation, meta, links):
-    """Investor/sector/US supply scoring. Investor rows are matched by exact dates."""
-    latest=meta.get('기준일'); cohort=set(meta.get('비교종목코드',[]))
-    sectors={r['섹터']:r for r in rotation}; usmap={r['섹터']:r for r in links}
-    stocks=[]
-    for r in kr_rows:
-        code=str(r['종목코드']); bars=charts.get(code,[])
-        f,o=r.get('외인3일'),r.get('기관3일'); pos=r.get('순매수일수')
-        aligned=bool(latest and r.get('기준일')==latest and code in cohort and len(bars)>=3)
-        dates=r.get('수급일자목록')
-        if not isinstance(dates,(list,tuple)) or len(dates)!=3:
-            dates=[str(b['date']) for b in bars[-3:]] if r.get('수급기준일')==latest else []
-        price_dates=[str(b['date']) for b in bars]
-        date_to_vol={str(b['date']):float(b['volume']) for b in bars}
-        positions=[price_dates.index(str(d)) if str(d) in price_dates else None for d in dates]
-        contiguous=(len(positions)==3 and all(i is not None for i in positions)
-                    and positions[1]==positions[0]+1 and positions[2]==positions[1]+1)
-        lag=(len(price_dates)-1-positions[-1]) if contiguous else 999
-        denom=sum(date_to_vol.get(str(d),0) for d in dates) if contiguous else 0
-        valid=bool(aligned and contiguous and lag<=1 and denom>0 and pd.notna(f) and pd.notna(o)
-                   and np.isfinite(f) and np.isfinite(o) and r.get('수급기준일')==str(dates[-1]))
-        fs=float(f)/denom*100 if valid else None; os=float(o)/denom*100 if valid else None
-        fp,op=_flow_points(fs,15),_flow_points(os,15)
-        cont=(0 if fs+os<=0 else 10 if pos==3 else 7 if pos==2 else 3 if pos==1 else 0) if valid and pd.notna(pos) and 0<=pos<=3 else None
-        domestic=fp+op+cont if all(x is not None for x in (fp,op,cont)) else None
-        q={k:r.get(k) for k in ('섹터','종목코드','종목명','수급상태','수급기준일','수급일자목록','수급지연거래일','수급출처',
-                                 '외인1일','기관1일','외인3일','기관3일','외인5일','기관5일','외인순매수일수','기관순매수일수','수급응답최신일','수급응답행수','수급완전행수','수급조회경로','수급오류요약','수급가격일자샘플','수급응답일자샘플',
-                                 '거래량배수','당일거래량배수','거래대금_억','데이터상태')}
-        q['가격기준일']=r.get('기준일')
-        if not aligned:
-            for k in ('당일거래량배수','거래량배수','거래대금_억'): q[k]=None
-        q.update({'외인강도_%':round(fs,4) if fs is not None else None,
-                  '기관강도_%':round(os,4) if os is not None else None,
-                  '외인점수':fp,'기관점수':op,'수급지속점수':cont,'종목수급점수':domestic,
-                  '수급합산강도_%':round(fs+os,4) if valid else None,
-                  '기준일':latest,'수급비교가능':valid,'수급지연거래일':lag if valid else None,
-                  '수급상태상세':('외인·기관 동반매수' if fs is not None and fs>0 and os>0 else
-                                  '외국인 매수 우위' if fs is not None and fs>0 and os<=0 else
-                                  '기관 매수 우위' if os is not None and os>0 and fs<=0 else
-                                  '외인·기관 동반매도' if fs is not None and fs<0 and os<0 else
-                                  '수급 혼조/중립' if valid else '수급 미확인')})
-        stocks.append(q)
+    """Build stock/sector supply scores; US points require validated fresh post-KR closes."""
+    latest = meta.get('기준일')
+    cohort = set(meta.get('비교종목코드', []))
+    sectors = {r['섹터']: r for r in rotation}
+    usmap = {r['섹터']: r for r in links}
+    stocks = []
 
-    sector_rows=[]
-    for sec in sorted({r['섹터'] for r in stocks}):
-        members=[r for r in stocks if r['섹터']==sec]; known=[r for r in members if r['수급비교가능']]
-        rot=sectors.get(sec,{}); link=usmap.get(sec,{})
-        complete=len(known)>=max(2,math.ceil(len(members)*.6)) and rot.get('가격순환점수') is not None
-        fs=float(np.mean([r['외인강도_%'] for r in known])) if complete else None
-        os=float(np.mean([r['기관강도_%'] for r in known])) if complete else None
-        breadth=100*sum(r['수급합산강도_%']>0 for r in known)/len(known) if complete else None
-        mult=rot.get('점유율변화배수')
-        fp,op=_flow_points(fs,10),_flow_points(os,10)
-        tp=(10 if mult>=1.5 else 8 if mult>=1.25 else 5 if mult>=1.1 else 2 if mult>1 else 0) if complete and pd.notna(mult) else None
-        bp=(5 if breadth>=80 else 3 if breadth>=60 else 1 if breadth>=50 else 0) if breadth is not None else None
-        local=fp+op+tp+bp if all(x is not None for x in (fp,op,tp,bp)) else None
-        detail=[x for x in link.get('연계상세',[]) if pd.notna(x.get('최근미국수익률_%')) and x.get('미국종가시각')]
+    for row in kr_rows:
+        code = str(row['종목코드'])
+        bars = charts.get(code, [])
+        foreign, institution = row.get('외인3일'), row.get('기관3일')
+        positive_days = row.get('순매수일수')
+        aligned = bool(latest and row.get('기준일') == latest and code in cohort and len(bars) >= 3)
+        dates = row.get('수급일자목록')
+        if not isinstance(dates, (list, tuple)) or len(dates) != 3:
+            dates = [str(bar['date']) for bar in bars[-3:]] if row.get('수급기준일') == latest else []
+        price_dates = [str(bar['date']) for bar in bars]
+        date_to_volume = {str(bar['date']): float(bar['volume']) for bar in bars}
+        positions = [price_dates.index(str(day)) if str(day) in price_dates else None for day in dates]
+        contiguous = (
+            len(positions) == 3 and all(pos is not None for pos in positions)
+            and positions[1] == positions[0] + 1 and positions[2] == positions[1] + 1
+        )
+        lag = (len(price_dates) - 1 - positions[-1]) if contiguous else 999
+        denominator = sum(date_to_volume.get(str(day), 0.0) for day in dates) if contiguous else 0.0
+        valid = bool(
+            aligned and contiguous and lag <= 1 and np.isfinite(denominator) and denominator > 0
+            and pd.notna(foreign) and pd.notna(institution)
+            and np.isfinite(foreign) and np.isfinite(institution)
+            and row.get('수급기준일') == str(dates[-1])
+            and pd.notna(positive_days) and 0 <= int(positive_days) <= 3
+        )
+        foreign_strength = float(foreign) / denominator * 100 if valid else None
+        institution_strength = float(institution) / denominator * 100 if valid else None
+        foreign_points = _flow_points(foreign_strength, 15)
+        institution_points = _flow_points(institution_strength, 15)
+        persistence_points = (
+            (0 if foreign_strength + institution_strength <= 0 else
+             10 if int(positive_days) == 3 else 7 if int(positive_days) == 2 else
+             3 if int(positive_days) == 1 else 0)
+            if valid else None
+        )
+        stock_flow_score = (
+            foreign_points + institution_points + persistence_points
+            if all(value is not None for value in (foreign_points, institution_points, persistence_points))
+            else None
+        )
+
+        stock = {key: row.get(key) for key in (
+            '섹터', '종목코드', '종목명', '수급상태', '수급기준일', '수급일자목록',
+            '수급지연거래일', '수급출처', '외인1일', '기관1일', '외인3일', '기관3일',
+            '외인5일', '기관5일', '외인순매수일수', '기관순매수일수', '수급응답최신일',
+            '수급응답행수', '수급완전행수', '수급조회경로', '수급오류요약',
+            '수급가격일자샘플', '수급응답일자샘플', '거래량배수', '당일거래량배수',
+            '거래대금_억', '데이터상태'
+        )}
+        stock['가격기준일'] = row.get('기준일')
+        if not aligned:
+            for key in ('당일거래량배수', '거래량배수', '거래대금_억'):
+                stock[key] = None
+        stock.update({
+            '외인강도_%': round(foreign_strength, 4) if foreign_strength is not None else None,
+            '기관강도_%': round(institution_strength, 4) if institution_strength is not None else None,
+            '외인점수': foreign_points,
+            '기관점수': institution_points,
+            '수급지속점수': persistence_points,
+            '종목수급점수': stock_flow_score,
+            '수급합산강도_%': round(foreign_strength + institution_strength, 4) if valid else None,
+            '기준일': latest,
+            '수급비교가능': valid,
+            '수급지연거래일': lag if valid else None,
+            '수급상태상세': (
+                '외인·기관 동반매수' if valid and foreign_strength > 0 and institution_strength > 0 else
+                '외국인 매수 우위' if valid and foreign_strength > 0 and institution_strength <= 0 else
+                '기관 매수 우위' if valid and institution_strength > 0 and foreign_strength <= 0 else
+                '외인·기관 동반매도' if valid and foreign_strength < 0 and institution_strength < 0 else
+                '수급 혼조/중립' if valid else '수급 미확인'
+            ),
+        })
+        stocks.append(stock)
+
+    sector_rows = []
+    for sector in sorted({row['섹터'] for row in stocks}):
+        members = [row for row in stocks if row['섹터'] == sector]
+        known = [row for row in members if row['수급비교가능']]
+        rotation_row = sectors.get(sector, {})
+        link = usmap.get(sector, {})
+        local_complete = (
+            len(known) >= max(2, math.ceil(len(members) * 0.6))
+            and rotation_row.get('가격순환점수') is not None
+            and pd.notna(rotation_row.get('가격순환점수'))
+        )
+        sector_foreign = float(np.mean([row['외인강도_%'] for row in known])) if local_complete else None
+        sector_institution = float(np.mean([row['기관강도_%'] for row in known])) if local_complete else None
+        breadth = (
+            100.0 * sum(row['수급합산강도_%'] > 0 for row in known) / len(known)
+            if local_complete and known else None
+        )
+        turnover_multiplier = rotation_row.get('점유율변화배수')
+        sector_foreign_points = _flow_points(sector_foreign, 10)
+        sector_institution_points = _flow_points(sector_institution, 10)
+        turnover_points = (
+            10 if turnover_multiplier >= 1.5 else 8 if turnover_multiplier >= 1.25
+            else 5 if turnover_multiplier >= 1.1 else 2 if turnover_multiplier > 1 else 0
+        ) if local_complete and pd.notna(turnover_multiplier) else None
+        breadth_points = (
+            5 if breadth >= 80 else 3 if breadth >= 60 else 1 if breadth >= 50 else 0
+        ) if breadth is not None else None
+        local_score = (
+            sector_foreign_points + sector_institution_points + turnover_points + breadth_points
+            if all(value is not None for value in (sector_foreign_points, sector_institution_points, turnover_points, breadth_points))
+            else None
+        )
+
+        detail = [item for item in link.get('연계상세', []) if item.get('미국종가시각')]
+        reference_rows = []
         if detail:
-            newest=max(pd.Timestamp(x['미국종가시각']) for x in detail)
-            detail=[x for x in detail if pd.Timestamp(x['미국종가시각'])==newest]
-        accepted=[x for x in detail if x.get('연계확인')]
-        selected=accepted or detail
-        usret=float(np.mean([x['최근미국수익률_%'] for x in selected])) if selected else None
-        usscore=(25 if usret>=2 else 20 if usret>=1 else 15 if usret>0 else 10 if usret==0 else 5 if usret>-1 else 0) if usret is not None else None
-        fresh=bool(selected and all(pd.notna(x.get('미반영미국수익률_%')) for x in selected))
-        state=('시차연계 기준 충족' if accepted else '사업연관 매핑·잠정') if selected else '미국 데이터 미확인'
-        if selected: state+=' / '+('국내 확정봉 미반영' if fresh else '이미 반영 가능·참고')
-        total=local+usscore if local is not None and usscore is not None else None
-        sector_rows.append({'섹터':sec,'국내섹터수급점수':local,'섹터외인점수':fp,'섹터기관점수':op,
-            '섹터거래대금점수':tp,'섹터매수확산점수':bp,
-            '섹터외인강도_%':round(fs,3) if fs is not None else None,
-            '섹터기관강도_%':round(os,3) if os is not None else None,
-            '합산순매수종목비율_%':round(breadth,1) if breadth is not None else None,
-            '거래대금점유율변화배수':mult,'순환점수':rot.get('순환점수'),'순환단계':rot.get('순환단계'),
-            '순환매순위':rot.get('순위'),'수급확인':f'{len(known)}/{len(members)}',
-            '미국연계점수':usscore,'미국등락률_%':round(usret,3) if usret is not None else None,
-            '미국연계상태':state,'미국연계검증':bool(accepted),'미국티커':', '.join(x['미국티커'] for x in selected),
-            '미국기준시각':selected[0]['미국종가시각'] if selected else None,
-            '섹터연계점수':total,'섹터연계점수구분':('시차 기준 충족' if accepted else '잠정') if total is not None else '미산정'})
-    _rank_supply(sector_rows,'섹터연계점수','섹터연계순위')
-    _rank_supply(sector_rows,'국내섹터수급점수','국내섹터수급순위')
-    sm={r['섹터']:r for r in sector_rows}
-    for r in stocks:
-        sec=sm[r['섹터']]; a,b,c=r['종목수급점수'],sec['국내섹터수급점수'],sec['미국연계점수']
-        r.update({k:sec[k] for k in ('국내섹터수급점수','미국연계점수','미국연계상태','미국등락률_%','미국티커',
-                                     '미국기준시각','순환매순위','순환단계','섹터연계순위')})
-        r['국내수급점수']=a+b if a is not None and b is not None else None
-        r['수급연계점수']=a+b+c if all(x is not None for x in (a,b,c)) else None
-        available=[(a,40,'종목 수급'),(b,35,'국내 섹터'),(c,25,'미국 연계')]
-        available=[x for x in available if x[0] is not None and pd.notna(x[0])]
-        if a is not None and available:
-            points=sum(x[0] for x in available); maximum=sum(x[1] for x in available)
-            r['수급평가점수']=round(points/maximum*100,2)
-            r['수급평가범위']='+'.join(x[2] for x in available)
-            r['수급평가커버리지']=f'{maximum}/100'
+            dated = []
+            for item in detail:
+                try:
+                    dated.append((pd.Timestamp(item['미국종가시각']), item))
+                except Exception:
+                    continue
+            if dated:
+                newest_stamp = max(stamp for stamp, _ in dated)
+                reference_rows = [item for stamp, item in dated if stamp == newest_stamp]
+        historical_valid_rows = [item for item in detail if item.get('연계확인') is True]
+        fresh_valid_rows = [
+            item for item in historical_valid_rows
+            if item.get('점수반영가능') is True
+            and item.get('미반영미국수익률_%') is not None
+            and pd.notna(item.get('미반영미국수익률_%'))
+        ]
+        # Only post-Korean-close returns with a passing historical validation earn US points.
+        score_returns = [float(item['미반영미국수익률_%']) for item in fresh_valid_rows]
+        us_score_return = float(np.mean(score_returns)) if score_returns else None
+        us_score = (
+            25 if us_score_return >= 2 else 20 if us_score_return >= 1 else
+            15 if us_score_return > 0 else 10 if us_score_return == 0 else
+            5 if us_score_return > -1 else 0
+        ) if us_score_return is not None else None
+        reference_returns = [
+            float(item['최근미국수익률_%']) for item in reference_rows
+            if item.get('최근미국수익률_%') is not None and pd.notna(item.get('최근미국수익률_%'))
+        ]
+        reference_return = float(np.mean(reference_returns)) if reference_returns else None
+        reference_symbols = [item['미국티커'] for item in reference_rows]
+        score_symbols = [item['미국티커'] for item in fresh_valid_rows]
+
+        if fresh_valid_rows:
+            us_state = '과거 시차 검증 통과 + 한국 종가 이후 신규 미국 확정 종가 (점수 반영)'
+        elif historical_valid_rows:
+            us_state = '과거 시차 검증 통과 · 신규 미반영 미국 종가 없음 (참고만)'
+        elif detail:
+            us_state = '미국 가격 참고 가능 · 과거 시차 검증 미통과 (점수 제외)'
         else:
-            r['수급평가점수']=None; r['수급평가범위']='수급 미확인'; r['수급평가커버리지']='0/100'
-        r['수급연계구분']=('시차 기준 충족' if sec['미국연계검증'] else '잠정') if r['수급연계점수'] is not None else '미산정'
-    for rows,field,rank in [(stocks,'수급연계점수','수급연계순위'),(sector_rows,'섹터연계점수','섹터연계순위')]:
-        group_key='수급연계구분' if rows is stocks else '섹터연계점수구분'
-        for group in ('시차 기준 충족','잠정','미산정'):
-            _rank_supply([r for r in rows if r[group_key]==group],field,rank)
-    for r in stocks:
-        r['섹터연계순위']=sm[r['섹터']]['섹터연계순위']
-    for f,n in [('외인강도_%','외인순위'),('기관강도_%','기관순위'),('당일거래량배수','거래량순위'),('국내수급점수','국내수급순위')]:
-        if f=='당일거래량배수':
-            _rank_supply([r for r in stocks if r['종목코드'] in cohort],f,n)
+            us_state = '미국 데이터 미확인'
+
+        sector_total = local_score + us_score if local_score is not None and us_score is not None else None
+        sector_rows.append({
+            '섹터': sector,
+            '국내섹터수급점수': local_score,
+            '섹터외인점수': sector_foreign_points,
+            '섹터기관점수': sector_institution_points,
+            '섹터거래대금점수': turnover_points,
+            '섹터매수확산점수': breadth_points,
+            '섹터외인강도_%': round(sector_foreign, 3) if sector_foreign is not None else None,
+            '섹터기관강도_%': round(sector_institution, 3) if sector_institution is not None else None,
+            '합산순매수종목비율_%': round(breadth, 1) if breadth is not None else None,
+            '거래대금점유율변화배수': turnover_multiplier,
+            '순환점수': rotation_row.get('순환점수'),
+            '가격순환점수': rotation_row.get('가격순환점수'),
+            '순환단계': rotation_row.get('순환단계'),
+            '순환매순위': rotation_row.get('순위'),
+            '수급확인': f'{len(known)}/{len(members)}',
+            '미국연계점수': us_score,
+            '미국등락률_%': round(reference_return, 3) if reference_return is not None else None,
+            '미국점수반영등락률_%': round(us_score_return, 3) if us_score_return is not None else None,
+            '미국연계상태': us_state,
+            '미국시장상태': link.get('미국시장상태'),
+            '미국시장설명': link.get('미국시장설명'),
+            '미국연계검증': bool(historical_valid_rows),
+            '미국신규세션점수반영': bool(fresh_valid_rows),
+            '미국티커': ', '.join(score_symbols or reference_symbols),
+            '미국기준시각': str(reference_rows[0]['미국종가시각']) if reference_rows else None,
+            '섹터연계점수': sector_total,
+            '섹터연계점수구분': (
+                '시차 기준 충족' if sector_total is not None and fresh_valid_rows
+                else '잠정' if sector_total is not None else '미산정'
+            ),
+        })
+
+    _rank_supply(sector_rows, '섹터연계점수', '섹터연계순위')
+    _rank_supply(sector_rows, '국내섹터수급점수', '국내섹터수급순위')
+    sector_map = {row['섹터']: row for row in sector_rows}
+
+    for row in stocks:
+        sector_row = sector_map[row['섹터']]
+        stock_score = row['종목수급점수']
+        domestic_score = sector_row['국내섹터수급점수']
+        us_score = sector_row['미국연계점수']
+        row.update({key: sector_row.get(key) for key in (
+            '국내섹터수급점수', '미국연계점수', '미국연계상태', '미국등락률_%', '섹터순환점수출처', '섹터가격순환점수',
+            '미국점수반영등락률_%', '미국티커', '미국기준시각', '미국시장상태', '미국시장설명', '미국연계검증',
+            '미국신규세션점수반영', '순환매순위', '순환단계', '섹터연계순위'
+        )})
+        row['국내수급점수'] = stock_score + domestic_score if stock_score is not None and domestic_score is not None else None
+        row['수급연계점수'] = stock_score + domestic_score + us_score if all(
+            value is not None for value in (stock_score, domestic_score, us_score)
+        ) else None
+        available = [(stock_score, 40, '종목 수급'), (domestic_score, 35, '국내 섹터'), (us_score, 25, '검증된 신규 미국 세션')]
+        available = [item for item in available if item[0] is not None and pd.notna(item[0])]
+        if stock_score is not None and available:
+            points = sum(item[0] for item in available)
+            maximum = sum(item[1] for item in available)
+            row['수급평가점수'] = round(points / maximum * 100.0, 2)
+            row['수급평가범위'] = ' + '.join(item[2] for item in available)
+            row['수급평가커버리지'] = f'{maximum}/100'
         else:
-            _rank_supply(stocks,f,n)
-    return stocks,sector_rows
+            row['수급평가점수'] = None
+            row['수급평가범위'] = '종목 수급 미확인'
+            row['수급평가커버리지'] = '0/100'
+        row['수급연계구분'] = (
+            '시차 기준 충족' if sector_row['미국신규세션점수반영'] else '잠정'
+        ) if row['수급연계점수'] is not None else '미산정'
+
+    for rows_to_rank, field, rank in (
+        (stocks, '수급연계점수', '수급연계순위'),
+        (sector_rows, '섹터연계점수', '섹터연계순위'),
+    ):
+        group_key = '수급연계구분' if rows_to_rank is stocks else '섹터연계점수구분'
+        for group in ('시차 기준 충족', '잠정', '미산정'):
+            _rank_supply([row for row in rows_to_rank if row[group_key] == group], field, rank)
+
+    for row in stocks:
+        row['섹터연계순위'] = sector_map[row['섹터']]['섹터연계순위']
+    for field, rank in (
+        ('외인강도_%', '외인순위'), ('기관강도_%', '기관순위'),
+        ('당일거래량배수', '거래량순위'), ('국내수급점수', '국내수급순위')
+    ):
+        if field == '당일거래량배수':
+            _rank_supply([row for row in stocks if row['종목코드'] in cohort], field, rank)
+        else:
+            _rank_supply(stocks, field, rank)
+    return stocks, sector_rows
 
 
 def attach_supply_to_targets(kr_rows, supply_stocks):
-    """단일 100점 체계 통합: 기술(75) + 개별수급(15) + 섹터·미국(10) + 과열감점(0~-15)."""
-    supply_map = {r["종목코드"]: r for r in supply_stocks}
+    """V8.2 score: technical 75 + stock supply 15 + sector/US 10, normalized to verified coverage."""
+    supply_map = {str(row['종목코드']): row for row in supply_stocks}
     copy_fields = (
-        "수급연계점수", "수급연계순위", "수급연계구분", "국내수급점수", "수급평가점수",
-        "수급평가범위", "수급평가커버리지", "종목수급점수", "외인점수", "기관점수",
-        "수급지속점수", "외인강도_%", "기관강도_%", "수급합산강도_%", "수급비교가능",
-        "외인1일", "기관1일", "외인3일", "기관3일", "외인5일", "기관5일",
-        "외인순매수일수", "기관순매수일수", "수급기준일", "수급일자목록", "수급지연거래일", "수급출처",
-        "수급상태상세", "수급상태", "수급응답최신일", "수급응답행수", "수급완전행수",
-        "수급조회경로", "수급오류요약", "수급가격일자샘플", "수급응답일자샘플",
-        "국내섹터수급점수", "미국연계점수", "미국연계상태", "미국등락률_%", "미국티커", "미국기준시각",
+        '수급연계점수', '수급연계순위', '수급연계구분', '국내수급점수', '수급평가점수',
+        '수급평가범위', '수급평가커버리지', '종목수급점수', '외인점수', '기관점수',
+        '수급지속점수', '외인강도_%', '기관강도_%', '수급합산강도_%', '수급비교가능',
+        '외인1일', '기관1일', '외인3일', '기관3일', '외인5일', '기관5일',
+        '외인순매수일수', '기관순매수일수', '수급기준일', '수급일자목록', '수급지연거래일', '수급출처',
+        '수급상태상세', '수급상태', '수급응답최신일', '수급응답행수', '수급완전행수',
+        '수급조회경로', '수급오류요약', '수급가격일자샘플', '수급응답일자샘플',
+        '국내섹터수급점수', '미국연계점수', '미국연계상태', '미국등락률_%',
+        '미국점수반영등락률_%', '미국티커', '미국기준시각', '미국연계검증',
+        '미국신규세션점수반영'
     )
-    for r in kr_rows:
-        a = supply_map.get(r["종목코드"], {})
-        for k in copy_fields:
-            r[k] = a.get(k, r.get(k))
 
-        tech75 = r.get("기술점수75")
-        if tech75 is None:
+    def finite(value):
+        try:
+            return value is not None and pd.notna(value) and np.isfinite(float(value))
+        except (TypeError, ValueError):
+            return False
+
+    for row in kr_rows:
+        supply = supply_map.get(str(row['종목코드']), {})
+        for key in copy_fields:
+            row[key] = supply.get(key, row.get(key))
+
+        technical = row.get('기술점수75')
+        if not finite(technical):
+            row.update({
+                '수급점수15': None, '섹터점수10': None, '섹터점수확인배점': 0, '과열감점': row.get('과열감점', 0),
+                '점수커버리지_점': 0, '점수커버리지_%': 0.0,
+                '점수기준범위': '산정 불가', '점수확인범위': '기술 데이터 미확인',
+                '타깃수급반영범위': '기술 데이터 미확인', '타깃종합점수': None, '패턴점수': None,
+            })
             continue
-        pen = int(r.get("과열감점") or 0)
 
-        dom40 = a.get("종목수급점수")
-        s6 = round(float(dom40) / 40.0 * 15.0, 1) if (dom40 is not None and pd.notna(dom40)) else None
+        penalty = int(row.get('과열감점') or 0)
+        stock_flow_valid = bool(supply.get('수급비교가능') is True and finite(supply.get('종목수급점수')))
+        stock_flow_40 = supply.get('종목수급점수') if stock_flow_valid else None
+        stock_score_15 = round(float(stock_flow_40) / 40.0 * 15.0, 1) if stock_flow_valid else None
 
-        sec35 = a.get("국내섹터수급점수")
-        rot100 = r.get("섹터순환점수")
-        us25 = a.get("미국연계점수")
-
-        if sec35 is not None and pd.notna(sec35):
-            s7_kr = float(sec35) / 35.0 * 6.0
-        elif rot100 is not None and pd.notna(rot100):
-            s7_kr = float(rot100) / 100.0 * 6.0
+        domestic_sector_35 = supply.get('국내섹터수급점수')
+        rotation_100 = row.get('섹터순환점수')
+        if finite(domestic_sector_35):
+            sector_domestic_score = float(domestic_sector_35) / 35.0 * 6.0
+            sector_source = '국내 섹터 수급'
+        elif finite(rotation_100):
+            sector_domestic_score = float(rotation_100) / 100.0 * 6.0
+            sector_source = '가격 순환 지표 대체'
         else:
-            s7_kr = None
+            sector_domestic_score = None
+            sector_source = '국내 섹터 미확인'
 
-        s7_us = (float(us25) / 25.0 * 4.0) if (us25 is not None and pd.notna(us25)) else None
+        us_25 = supply.get('미국연계점수')
+        us_fresh_valid = bool(supply.get('미국신규세션점수반영') is True and finite(us_25))
+        sector_us_score = float(us_25) / 25.0 * 4.0 if us_fresh_valid else None
 
-        if s7_kr is not None and s7_us is not None:
-            s7 = round(s7_kr + s7_us, 1)
-            s7_max = 10.0
-            s7_txt = f"국내 {s7_kr:.1f}/6 + 미국 {s7_us:.1f}/4"
-        elif s7_kr is not None:
-            s7 = round(s7_kr, 1)
-            s7_max = 6.0
-            s7_txt = f"국내 {s7_kr:.1f}/6 (미국 미확인)"
-        elif s7_us is not None:
-            s7 = round(s7_us, 1)
-            s7_max = 4.0
-            s7_txt = f"미국 {s7_us:.1f}/4 (국내섹터 미확인)"
+        sector_parts = [value for value in (sector_domestic_score, sector_us_score) if value is not None]
+        sector_score_10 = round(sum(sector_parts), 1) if sector_parts else None
+        sector_available = (6.0 if sector_domestic_score is not None else 0.0) + (4.0 if sector_us_score is not None else 0.0)
+        coverage_points = 75.0 + (15.0 if stock_score_15 is not None else 0.0) + sector_available
+        raw_points = float(technical) + (stock_score_15 or 0.0) + (sector_score_10 or 0.0)
+        final_score = round(float(np.clip(raw_points / coverage_points * 100.0 + penalty, 0.0, 100.0)), 1)
+
+        coverage_parts = ['기술 75/75']
+        if stock_score_15 is not None:
+            coverage_parts.append('개별수급 15/15')
         else:
-            s7 = None
-            s7_max = 0.0
-            s7_txt = "섹터·미국 미확인"
-
-        avail_max = 75.0 + (15.0 if s6 is not None else 0.0) + s7_max
-        earned_raw = float(tech75) + (s6 if s6 is not None else 0.0) + (s7 if s7 is not None else 0.0)
-
-        if avail_max >= 99.9:
-            final_100 = round(float(np.clip(earned_raw + pen, 0.0, 100.0)), 1)
-            scope_txt = "100점 만점 기준 (전 항목 확인)"
+            coverage_parts.append('개별수급 미확인')
+        if sector_domestic_score is not None:
+            coverage_parts.append(f'{sector_source} 6/6')
         else:
-            final_100 = round(float(np.clip(earned_raw / avail_max * 100.0 + pen, 0.0, 100.0)), 1)
-            scope_txt = f"{int(avail_max)}점 확인 기준 100점 환산"
+            coverage_parts.append('국내 섹터 미확인')
+        if sector_us_score is not None:
+            coverage_parts.append('검증된 신규 미국 세션 4/4')
+        else:
+            coverage_parts.append('미국 신규 세션 점수 미반영')
+        coverage_text = ' · '.join(coverage_parts)
+        scope_text = f'{int(coverage_points)}/100점 확인 기준으로 100점 환산'
+        sector_text = (
+            f'{sector_source} {sector_domestic_score:.1f}/6' if sector_domestic_score is not None else '국내 섹터 미확인'
+        ) + ' · ' + (
+            f'미국 {sector_us_score:.1f}/4' if sector_us_score is not None else '미국 점수 미반영'
+        )
 
-        r["수급점수15"] = s6
-        r["섹터점수10"] = s7
-        r["점수기준범위"] = scope_txt
-        r["타깃수급반영범위"] = scope_txt
-        r["타깃종합점수"] = final_100
-        r["패턴점수"] = final_100
+        row.update({
+            '수급점수15': stock_score_15,
+            '섹터점수10': sector_score_10,
+            '섹터점수확인배점': int(sector_available),
+            '섹터점수출처': sector_source,
+            '점수커버리지_점': int(coverage_points),
+            '점수커버리지_%': round(coverage_points, 1),
+            '점수기준범위': scope_text,
+            '점수확인범위': coverage_text,
+            '타깃수급반영범위': scope_text,
+            '타깃종합점수': final_score,
+            '패턴점수': final_score,
+            '점수산출식': f'({technical:.1f}+{stock_score_15 if stock_score_15 is not None else 0:.1f}+{sector_score_10 if sector_score_10 is not None else 0:.1f})/{coverage_points:.0f}×100{penalty:+d}',
+            '타깃점수상태': '전 항목 확인' if coverage_points >= 99.9 else f'부분 데이터 환산 · 확인 {int(coverage_points)}/100점',
+            '개별수급점수상태': '검증 완료' if stock_score_15 is not None else '미확인·환산 제외',
+            '미국신규세션점수상태': '검증된 신규 세션 반영' if sector_us_score is not None else '신규 세션 미확인 또는 시차 검증 미통과',
+        })
 
-        details = r.get("점수상세")
+        details = row.get('점수상세')
         if isinstance(details, list):
-            for row_d in details:
-                title = str(row_d.get("항목", ""))
-                if title.startswith("⑥"):
-                    row_d["현재 수치"] = a.get("수급상태상세", r.get("수급상태", "-"))
-                    row_d["획득"] = f"+{s6:.1f}" if s6 is not None else "미확인 (환산제외)"
-                elif title.startswith("⑦"):
-                    row_d["현재 수치"] = s7_txt
-                    row_d["획득"] = f"+{s7:.1f}" if s7 is not None else "미확인 (환산제외)"
+            for detail in details:
+                title = str(detail.get('항목', ''))
+                if title.startswith('⑥'):
+                    detail['현재 수치'] = supply.get('수급상태상세', row.get('수급상태', '수급 미확인'))
+                    detail['획득'] = f'+{stock_score_15:.1f}' if stock_score_15 is not None else '미확인 (환산 제외)'
+                    detail['확인배점'] = 15 if stock_score_15 is not None else 0
+                elif title.startswith('⑦'):
+                    detail['현재 수치'] = sector_text
+                    detail['획득'] = f'+{sector_score_10:.1f}' if sector_score_10 is not None else '미확인 (환산 제외)'
+                    detail['확인배점'] = int(sector_available)
+                elif title.startswith('⑧'):
+                    detail['획득'] = f'{penalty}' if penalty < 0 else '0'
+                    detail['확인배점'] = '감점 항목'
     return kr_rows
 
 
@@ -1793,11 +2330,21 @@ def run_cloud_scan(universe=None) -> dict:
     for res in kr_rows:
         info=sector_map.get(res["섹터"],{})
         sector_score=info.get("순환점수")
+        price_rotation_score=info.get("가격순환점수")
         pattern=res.get("패턴점수")
-        # No sector promotion: preserve V6.0 eligibility; only reorder within status.
-        # Stale/missing price not eligible for combined ranking.
+        # Use the full rotation score when supply is confirmed; otherwise retain
+        # the separately labeled price-only rotation score as the V8.1 6-point fallback.
         aligned=res["종목코드"] in rotation_meta.get("비교종목코드",[]) and res.get("기준일")==rotation_meta.get("기준일")
-        res["섹터순환점수"]=sector_score if aligned else None
+        if aligned and sector_score is not None and pd.notna(sector_score):
+            res["섹터순환점수"]=sector_score
+            res["섹터순환점수출처"]="수급 포함 순환점수"
+        elif aligned and price_rotation_score is not None and pd.notna(price_rotation_score):
+            res["섹터순환점수"]=price_rotation_score
+            res["섹터순환점수출처"]="가격 순환 지표 대체 (섹터 수급 미확인)"
+        else:
+            res["섹터순환점수"]=None
+            res["섹터순환점수출처"]="미확인"
+        res["섹터가격순환점수"]=price_rotation_score if aligned else None
         res["섹터순환단계"]=info.get("순환단계","데이터 부족") if aligned else "기준일 미확인"
         res["종합정렬점수"]=round(.7*pattern+.3*sector_score,2) if aligned and pattern is not None and sector_score is not None else None
 
@@ -1835,6 +2382,8 @@ def run_cloud_scan(universe=None) -> dict:
         idx_sig = f"🟡 [지수 관망/섹터 선별] {nq_tag}{night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
 
     links = build_us_links(kr_rows, charts_map, histories)
+    latest_us_close = max((series.index[-1] for series in histories.values() if series is not None and not series.empty), default=None)
+    us_session_status = us_market_session_status(datetime.now(KST), latest_us_close)
     supply_stocks, supply_sectors = build_supply_rankings(kr_rows, charts_map, sector_ranking, rotation_meta, links)
     attach_supply_to_targets(kr_rows, supply_stocks)
     events, event_scores = build_event_signals(df_us_news.to_dict('records'), df_kr_main.to_dict('records') + df_kr_policy.to_dict('records'))
@@ -1843,7 +2392,8 @@ def run_cloud_scan(universe=None) -> dict:
     apply_integrated_ranking(kr_rows, links, event_scores, market_risk, market_known)
     df_kr = (pd.DataFrame(kr_rows).sort_values(['_rank','통합점수','기술환산점수','수급평가점수','거래량배수'],ascending=[True,False,False,False,False],na_position='last').drop(columns=['_rank']).reset_index(drop=True))
     return {
-        "version": "V8.1 Cloud · 단일 100점 정밀체계",
+        "version": "V8.2 Cloud · 단일 100점 정밀체계",
+        "us_market_status": us_session_status,
         "supply_stocks":supply_stocks,"supply_sectors":supply_sectors,
         "us_links": links, "events": events, "event_scores":event_scores,
         "market_risk":bool(market_risk), "market_known":bool(market_known),
