@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.4.8 Cloud Engine — 미국 섹터 바스켓 선행·한국 후속 강세 매칭
+Korea Quant V8.5.0 Cloud Engine — 19섹터 종목 정비 · 미국→한국 연계 점수(100점)·연계 순위 도입
 기술 75 + 개별수급 15 + 섹터·미국 10, 확인 배점 기준 100점 환산.
 가중치와 임계값은 백테스트 전 초기 설정이다.
 """
@@ -125,25 +125,25 @@ HEADERS = {
 }
 
 US_SECTOR_CONFIG = {
-    "반도체": {"etf": ("SOXX", "미국 반도체 ETF"), "leaders": [("NVDA", "엔비디아"), ("MU", "마이크론"), ("AMD", "AMD")], "quality": "직접", "note": "미국 반도체 기업 바스켓"},
-    "로봇": {"etf": ("BOTZ", "글로벌 로봇·AI ETF"), "leaders": [("TER", "테라다인"), ("ISRG", "인튜이티브 서지컬")] , "quality": "혼합", "note": "글로벌 ETF와 미국 자동화 기업"},
-    "보안": {"etf": ("CIBR", "사이버보안 ETF"), "leaders": [("PANW", "팔로알토 네트웍스"), ("CRWD", "크라우드스트라이크")] , "quality": "직접", "note": "사이버보안 기업 바스켓"},
-    "자동차": {"etf": ("CARZ", "글로벌 자동차 ETF"), "leaders": [("TSLA", "테슬라"), ("GM", "제너럴 모터스")] , "quality": "직접", "note": "완성차·전기차 수요 참고"},
-    "바이오": {"etf": ("XBI", "미국 바이오 ETF"), "leaders": [("LLY", "일라이 릴리"), ("REGN", "리제네론")] , "quality": "혼합", "note": "바이오텍 ETF와 대형 제약·바이오 기업"},
-    "원전·SMR": {"etf": ("NLR", "우라늄·원전 글로벌 ETF"), "leaders": [("CEG", "컨스텔레이션 에너지"), ("BWXT", "BWX 테크놀로지"), ("CCJ", "카메코")] , "quality": "혼합", "note": "NLR 2026-11-19 보유내역에 한전기술(052690)이 포함되어 ETF는 참고용으로만 표시하고 시차검증·점수는 미국 상장 기업만 사용"},
-    "전력기기·전력망": {"etf": ("GRID", "스마트그리드 글로벌 ETF"), "leaders": [("ETN", "이튼"), ("PWR", "퀀타 서비스"), ("GEV", "GE 버노바")] , "quality": "혼합", "note": "GRID 2026-12-01 보유내역에 HD현대일렉트릭(267260)·LS ELECTRIC(010120)이 포함되어 ETF는 참고용으로만 표시하고 시차검증·점수는 미국 상장 기업만 사용"},
-    "방산": {"etf": ("ITA", "미국 항공우주·방산 ETF"), "leaders": [("LMT", "록히드마틴"), ("RTX", "RTX")], "quality": "직접", "note": "미국 방산 계약·방산 대형주 중심"},
-    "우주항공·위성": {"etf": ("ARKX", "우주탐사·항공우주 ETF"), "leaders": [("RKLB", "로켓랩"), ("ASTS", "AST 스페이스모바일")], "quality": "혼합", "note": "미국 상장 발사체·위성통신 기업 중심; 국내 기업별 실제 매출·수주 노출은 별도 검증"},
-    "조선·해양플랜트": {"etf": ("XLI", "미국 산업재 ETF"), "leaders": [("HII", "헌팅턴 잉걸스"), ("GD", "제너럴 다이내믹스")], "quality": "간접", "note": "미국 상장 상선 조선업 비교군이 제한적이어서 해군 조선·산업재를 간접 참고"},
-    "금융·보험": {"etf": ("XLF", "미국 금융 섹터 ETF"), "leaders": [("JPM", "JP모건"), ("GS", "골드만삭스")] , "quality": "혼합", "note": "은행·자본시장 대표기업; 보험은 KIE 보조지표"},
-    "통신서비스": {"etf": ("IYZ", "미국 통신서비스 ETF"), "leaders": [("TMUS", "T-모바일"), ("VZ", "버라이즌")] , "quality": "직접", "note": "통신서비스 사업자 중심"},
-    "네트워크·광통신": {"etf": ("XTL", "미국 통신장비 ETF"), "leaders": [("ANET", "아리스타 네트웍스"), ("CIEN", "시에나")] , "quality": "직접", "note": "네트워크 장비·광통신 기업 중심"},
-    "화장품": {"etf": ("XLY", "미국 경기소비재 ETF"), "leaders": [("ELF", "엘프뷰티"), ("EL", "에스티로더")] , "quality": "간접", "note": "미국 전용 화장품 ETF 대체가 아닌 소비·뷰티 기업 참고 바스켓"},
-    "2차전지·ESS": {"etf": ("LIT", "리튬·배터리 글로벌 ETF"), "leaders": [("ALB", "앨버말"), ("FLNC", "플루언스 에너지"), ("QS", "퀀텀스케이프")], "quality": "혼합", "note": "LIT 2026-10-02 보유내역에 삼성SDI(006400)·LG에너지솔루션(373220)이 포함되어 ETF는 참고용으로만 표시하고 시차검증·점수는 미국 상장 기업만 사용"},
-    "AI·데이터센터": {"etf": ("AIQ", "AI·기술 ETF"), "leaders": [("MSFT", "마이크로소프트"), ("ORCL", "오라클"), ("VRT", "버티브")] , "quality": "혼합", "note": "AI·클라우드·데이터센터 전력·냉각을 함께 관찰"},
-    "태양광·신재생": {"etf": ("TAN", "미국 태양광 ETF"), "leaders": [("FSLR", "퍼스트솔라"), ("ENPH", "인페이즈 에너지"), ("NXT", "넥스트파워")], "quality": "혼합", "note": "태양광 제조·전력변환·추적장치 대표기업; 정책·금리 민감도 높음"},
-    "에너지·정유": {"etf": ("XLE", "미국 에너지 섹터 ETF"), "leaders": [("XOM", "엑슨모빌"), ("CVX", "셰브론"), ("SLB", "슐럼버거")], "quality": "직접", "note": "원유·가스·에너지 서비스 기업 바스켓"},
-    "소재·금속": {"etf": ("XLB", "미국 소재 섹터 ETF"), "leaders": [("FCX", "프리포트맥모란"), ("NUE", "뉴코"), ("AA", "알코아")], "quality": "혼합", "note": "구리·철강·알루미늄 등 산업 소재 참고"},
+    "반도체": {"etf": ("SOXX", "미국 반도체 ETF"), "leaders": [("NVDA", "엔비디아"), ("MU", "마이크론"), ("AMD", "AMD"), ("LRCX", "램리서치")], "quality": "직접", "note": "미국 반도체 대형주·장비주(램리서치) 바스켓"},
+    "로봇": {"etf": ("BOTZ", "글로벌 로봇·AI ETF"), "leaders": [("TER", "테라다인"), ("ISRG", "인튜이티브 서지컬"), ("ROK", "로크웰 오토메이션")], "quality": "혼합", "note": "글로벌 ETF와 미국 협동로봇·산업자동화 3사 바스켓"},
+    "보안": {"etf": ("CIBR", "사이버보안 ETF"), "leaders": [("PANW", "팔로알토 네트웍스"), ("CRWD", "크라우드스트라이크"), ("FTNT", "포티넷")], "quality": "직접", "note": "미국 사이버보안 대표 3사 바스켓"},
+    "자동차": {"etf": ("CARZ", "글로벌 자동차 ETF"), "leaders": [("TSLA", "테슬라"), ("GM", "제너럴 모터스"), ("F", "포드")], "quality": "직접", "note": "미국 완성차·전기차 대표 3사 바스켓"},
+    "바이오": {"etf": ("XBI", "미국 바이오 ETF"), "leaders": [("LLY", "일라이 릴리"), ("REGN", "리제네론"), ("AMGN", "암젠")], "quality": "혼합", "note": "바이오텍 ETF와 미국 대형 바이오·제약 3사 바스켓"},
+    "원전·SMR": {"etf": ("NLR", "우라늄·원전 글로벌 ETF"), "leaders": [("CEG", "컨스텔레이션 에너지"), ("BWXT", "BWX 테크놀로지"), ("SMR", "뉴스케일 파워"), ("VST", "비스트라")], "quality": "직접", "note": "우라늄 광산주(CCJ) 제외, SMR 설계·원전 부품·원전 발전 4사 바스켓(NLR ETF는 참고용)"},
+    "전력기기·전력망": {"etf": ("GRID", "스마트그리드 글로벌 ETF"), "leaders": [("ETN", "이튼"), ("PWR", "퀀타 서비스"), ("GEV", "GE 버노바"), ("HUBB", "허벨")], "quality": "직접", "note": "북미 송배전·변압기·전력망 시공 핵심 4사 바스켓(GRID ETF는 참고용)"},
+    "방산": {"etf": ("ITA", "미국 항공우주·방산 ETF"), "leaders": [("LMT", "록히드마틴"), ("RTX", "RTX"), ("NOC", "노스럽 그러먼")], "quality": "직접", "note": "미국 대형 방산 3사 바스켓"},
+    "우주항공·위성": {"etf": ("ARKX", "우주탐사·항공우주 ETF"), "leaders": [("RKLB", "로켓랩"), ("ASTS", "AST 스페이스모바일"), ("IRDM", "이리듐")], "quality": "혼합", "note": "발사체·위성통신 미국 대표 3사 바스켓"},
+    "조선·해양플랜트": {"etf": ("XLI", "미국 산업재 ETF"), "leaders": [("HII", "헌팅턴 잉걸스"), ("GD", "제너럴 다이내믹스"), ("TDW", "타이드워터")], "quality": "간접", "note": "미국 상선 비교군 제한으로 해군 조선·해양지원선 3사 간접 참고"},
+    "금융·보험": {"etf": ("XLF", "미국 금융 섹터 ETF"), "leaders": [("JPM", "JP모건"), ("GS", "골드만삭스"), ("BAC", "뱅크오브아메리카")], "quality": "혼합", "note": "미국 대형 은행·IB 3사 바스켓"},
+    "통신서비스": {"etf": ("IYZ", "미국 통신서비스 ETF"), "leaders": [("TMUS", "T-모바일"), ("VZ", "버라이즌"), ("T", "AT&T")], "quality": "직접", "note": "미국 통신 3사 바스켓"},
+    "네트워크·광통신": {"etf": ("XTL", "미국 통신장비 ETF"), "leaders": [("ANET", "아리스타 네트웍스"), ("CIEN", "시에나"), ("COHR", "코히런트")], "quality": "직접", "note": "AI 네트워크 장비·광통신·광트랜시버 3사 바스켓"},
+    "화장품": {"etf": ("XLY", "미국 경기소비재 ETF"), "leaders": [("ELF", "엘프뷰티"), ("ULTA", "울타뷰티"), ("COTY", "코티")], "quality": "간접", "note": "중국 노이즈(EL) 제외, 북미 뷰티 성장·유통 3사 바스켓"},
+    "2차전지·ESS": {"etf": ("LIT", "리튬·배터리 글로벌 ETF"), "leaders": [("ALB", "앨버말"), ("FLNC", "플루언스 에너지"), ("QS", "퀀텀스케이프")], "quality": "혼합", "note": "리튬·ESS·차세대 배터리 미국 3사 바스켓(LIT ETF는 참고용)"},
+    "AI·데이터센터": {"etf": ("AIQ", "AI·기술 ETF"), "leaders": [("MSFT", "마이크로소프트"), ("ORCL", "오라클"), ("VRT", "버티브"), ("EQIX", "에퀴닉스")], "quality": "직접", "note": "하이퍼스케일러·데이터센터 리츠·냉각전력 인프라 4사 바스켓"},
+    "태양광·신재생": {"etf": ("TAN", "미국 태양광 ETF"), "leaders": [("FSLR", "퍼스트솔라"), ("ENPH", "인페이즈 에너지"), ("NXT", "넥스트파워")], "quality": "혼합", "note": "태양광 제조·인버터·트래커 대표 3사 바스켓"},
+    "에너지·정유": {"etf": ("XLE", "미국 에너지 섹터 ETF"), "leaders": [("XOM", "엑슨모빌"), ("CVX", "셰브론"), ("SLB", "슐럼버거")], "quality": "직접", "note": "원유·정유·에너지 서비스 3사 바스켓"},
+    "소재·금속": {"etf": ("XLB", "미국 소재 섹터 ETF"), "leaders": [("FCX", "프리포트맥모란"), ("NUE", "뉴코"), ("AA", "알코아")], "quality": "혼합", "note": "구리·철강·알루미늄 대표 3사 바스켓"},
 }
 
 US_WATCHLIST = [
@@ -198,9 +198,14 @@ KR_UNIVERSE = [
     ("전력기기·전력망", "010120", ".KS", "LS ELECTRIC"),
     ("전력기기·전력망", "103590", ".KS", "일진전기"),
     ("전력기기·전력망", "062040", ".KS", "산일전기"),
+    ("전력기기·전력망", "001440", ".KS", "대한전선"),
+    ("전력기기·전력망", "033100", ".KQ", "제룡전기"),
     ("원전·SMR", "034020", ".KS", "두산에너빌리티"),
+    ("원전·SMR", "000720", ".KS", "현대건설"),
     ("원전·SMR", "052690", ".KS", "한전기술"),
-    ("원전·SMR", "083650", ".KQ", "BHI"),
+    ("원전·SMR", "051600", ".KS", "한전KPS"),
+    ("원전·SMR", "083650", ".KQ", "비에이치아이"),
+    ("원전·SMR", "032820", ".KQ", "우리기술"),
     ("방산", "012450", ".KS", "한화에어로스페이스"),
     ("방산", "079550", ".KS", "LIG넥스원"),
     ("방산", "064350", ".KS", "현대로템"),
@@ -221,6 +226,9 @@ KR_UNIVERSE = [
     ("통신서비스", "032640", ".KS", "LG유플러스"),
     ("네트워크·광통신", "032500", ".KQ", "케이엠더블유"),
     ("네트워크·광통신", "073490", ".KQ", "LIG아큐버"),
+    ("네트워크·광통신", "138080", ".KQ", "오이솔루션"),
+    ("네트워크·광통신", "050890", ".KQ", "솔리드"),
+    ("네트워크·광통신", "218410", ".KQ", "RFHIC"),
     ("화장품", "278470", ".KS", "에이피알"),
     ("화장품", "257720", ".KQ", "실리콘투"),
     ("화장품", "192820", ".KS", "코스맥스"),
@@ -232,7 +240,8 @@ KR_UNIVERSE = [
     ("2차전지·ESS", "003670", ".KS", "포스코퓨처엠"),
     ("AI·데이터센터", "018260", ".KS", "삼성SDS"),
     ("AI·데이터센터", "035420", ".KS", "NAVER"),
-    ("AI·데이터센터", "066570", ".KS", "LG전자"),
+    ("AI·데이터센터", "007660", ".KS", "이수페타시스"),
+    ("AI·데이터센터", "009150", ".KS", "삼성전기"),
     ("AI·데이터센터", "083450", ".KQ", "GST"),
     ("에너지·정유", "010950", ".KS", "S-Oil"),
     ("에너지·정유", "078930", ".KS", "GS"),
@@ -1924,6 +1933,10 @@ def build_us_sector_leaders(histories, links):
             "미국검증평균한국수익률개선_pp": link.get("미국검증평균한국수익률개선_pp"),
             "미국검증평균한국초과수익개선_pp": link.get("미국검증평균한국초과수익개선_pp"),
             "미국검증신호일평균한국수익률_%": link.get("미국검증신호일평균한국수익률_%"),
+            "연계순위": link.get("연계순위"),
+            "연계강도점수": link.get("연계강도점수"),
+            "연계등급": link.get("연계등급", "⚪ 데이터 부족"),
+            "연계점수구성": link.get("연계점수구성", {}),
             "미국연계관찰등급": link.get("미국연계관찰등급"),
             "미국3일후속진단": link.get("미국3일후속진단"),
             "미국5일후속진단": link.get("미국5일후속진단"),
@@ -2710,6 +2723,70 @@ def _lead_pair_match_probe(us, kr):
     }
 
 
+def _score_us_kr_linkage(summary, horizon_diagnostics, kr_meta):
+    """Quantify US->KR sector linkage strength on a transparent 0~100 scale.
+
+    Breakdown (100 points total):
+    - ① 학습구간 비신호 대비 개선폭: 20점
+    - ② 검증구간 비신호 대비 후속강세 개선폭: 30점
+    - ③ 검증구간 한국 초과수익 개선폭: 20점
+    - ④ 검증구간 신호일 한국 평균수익률: 15점
+    - ⑤ 표본 신뢰도(10점) + 3·5일 지연 동조 보너스(5점): 15점
+    """
+    n = int(summary.get("표본") or 0)
+    tr_sig = int(summary.get("학습강세신호표본") or 0)
+    ho_sig = int(summary.get("검증강세신호표본") or 0)
+    if n < 20 or not kr_meta.get("커버리지통과", False):
+        return {
+            "연계강도점수": None,
+            "연계등급": "⚪ 데이터 부족",
+            "연계점수구성": {},
+        }
+
+    tr_lift = summary.get("학습강세개선_pp")
+    ho_lift = summary.get("검증강세개선_pp")
+    ho_rel = summary.get("검증평균한국초과수익개선_pp")
+    ho_ret = summary.get("검증신호일평균한국수익률_%")
+
+    s_train = _threshold_points(tr_lift, [(15.0, 20), (10.0, 16), (5.0, 12), (0.01, 6)]) or 0
+    s_hold = _threshold_points(ho_lift, [(15.0, 30), (10.0, 25), (5.0, 20), (0.01, 10)]) or 0
+    s_rel = _threshold_points(ho_rel, [(1.0, 20), (0.5, 16), (0.2, 12), (0.01, 6)]) or 0
+    s_ret = _threshold_points(ho_ret, [(1.5, 15), (0.8, 12), (0.3, 8), (0.01, 4)]) or 0
+
+    s_sample = 10 if (n >= 60 and tr_sig >= 10 and ho_sig >= 5) else (5 if n >= 30 else 0)
+    d3_rel = (horizon_diagnostics.get(3) or {}).get("한국초과수익개선_pp")
+    d5_rel = (horizon_diagnostics.get(5) or {}).get("한국초과수익개선_pp")
+    best_lag_rel = max(
+        [v for v in (d3_rel, d5_rel) if v is not None and np.isfinite(v)],
+        default=None,
+    )
+    s_lag = 5 if (best_lag_rel is not None and best_lag_rel >= 0.5) else (2 if (best_lag_rel is not None and best_lag_rel > 0) else 0)
+
+    total = round(float(s_train + s_hold + s_rel + s_ret + s_sample + s_lag), 1)
+    validated = bool(summary.get("연계검증"))
+    if validated and total >= 70.0:
+        grade = "🔥 핵심 연계 (검증통과)"
+    elif validated:
+        grade = "🟢 유효 연계 (검증통과)"
+    elif total >= 50.0:
+        grade = "🟡 근접·지연 연계 (관찰)"
+    else:
+        grade = "⚪ 독자·약연계 (국내중심)"
+
+    return {
+        "연계강도점수": total,
+        "연계등급": grade,
+        "연계점수구성": {
+            "학습개선(20)": int(s_train),
+            "검증개선(30)": int(s_hold),
+            "검증초과수익(20)": int(s_rel),
+            "검증평균수익(15)": int(s_ret),
+            "표본신뢰도(10)": int(s_sample),
+            "3·5일지연보너스(5)": int(s_lag),
+        },
+    }
+
+
 def build_us_links(kr_rows, charts, histories, asof=None):
     """Validate sector-level US strength -> next KRX-session sector follow-through.
 
@@ -2760,6 +2837,7 @@ def build_us_links(kr_rows, charts, histories, asof=None):
             )
             for horizon in (3, 5)
         }
+        linkage_eval = _score_us_kr_linkage(summary, horizon_diagnostics, kr_meta)
 
         sector_cfg = US_SECTOR_CONFIG.get(sector, {})
         symbols = [symbol for symbol, _ in sector_cfg.get("leaders", [])]
@@ -3025,6 +3103,10 @@ def build_us_links(kr_rows, charts, histories, asof=None):
             "미국프록시등급": sector_cfg.get("quality", "미분류"),
             "미국프록시설명": sector_cfg.get("note", ""),
             "미국연계관찰등급": "국내 섹터 유니버스 미구성" if not group else summary.get("연계관찰등급", "데이터 부족"),
+            "연계강도점수": linkage_eval["연계강도점수"],
+            "연계등급": "⚪ 국내 미구성" if not group else linkage_eval["연계등급"],
+            "연계점수구성": linkage_eval["연계점수구성"],
+            "연계순위": None,
             "미국연계점수25": None,
             "미국선행점수": None,
             "미국3일후속진단": horizon_diagnostics[3],
@@ -3034,6 +3116,17 @@ def build_us_links(kr_rows, charts, histories, asof=None):
             "국내섹터진단": kr_meta,
             "미국바스켓진단": us_meta,
         })
+    scored_links = [r for r in result if r.get("연계강도점수") is not None]
+    scored_links.sort(
+        key=lambda r: (
+            bool(r.get("미국연계검증")),
+            float(r.get("연계강도점수") or -1),
+            float(r.get("미국검증강세개선_pp") if r.get("미국검증강세개선_pp") is not None else -999),
+        ),
+        reverse=True,
+    )
+    for rank_i, r in enumerate(scored_links, 1):
+        r["연계순위"] = rank_i
     return result
 
 
@@ -3418,6 +3511,9 @@ def build_supply_rankings(kr_rows, charts, rotation, meta, links):
             '최근한국후속반응': link.get('최근한국후속반응'),
             '최근매칭한국유니버스대비_%p': link.get('최근매칭한국유니버스대비_%p'),
             '국내유니버스벤치마크사용종목수': link.get('국내유니버스벤치마크사용종목수'),
+            '연계순위': link.get('연계순위'),
+            '연계강도점수': link.get('연계강도점수'),
+            '연계등급': link.get('연계등급', '⚪ 데이터 부족'),
             '미국선행검증사유': link.get('미국선행검증사유'),
             '섹터연계점수': sector_total,
             '섹터연계점수구분': (
@@ -3442,7 +3538,8 @@ def build_supply_rankings(kr_rows, charts, rotation, meta, links):
             '미국바스켓상승비율_%', '미국바스켓표본', '미국강세신호표본', '미국검증강세신호표본',
             '미국검증후속강세율_%', '미국검증기본강세율_%', '미국검증강세개선_pp', '국내섹터최신성지연거래일',
             '국내섹터최신성확인', '최근한국후속반응', '최근매칭한국유니버스대비_%p',
-            '국내유니버스벤치마크사용종목수', '미국선행검증사유', '순환매순위', '순환단계', '섹터연계순위'
+            '국내유니버스벤치마크사용종목수', '연계순위', '연계강도점수', '연계등급',
+            '미국선행검증사유', '순환매순위', '순환단계', '섹터연계순위'
         )})
         row['국내수급점수'] = stock_score + domestic_score if stock_score is not None and domestic_score is not None else None
         row['수급연계점수'] = stock_score + domestic_score + us_score if all(
@@ -3503,7 +3600,7 @@ def attach_supply_to_targets(kr_rows, supply_stocks):
         '미국강세신호표본', '미국검증강세신호표본', '미국검증후속강세율_%',
         '미국검증기본강세율_%', '미국검증강세개선_pp', '국내섹터최신성지연거래일',
         '국내섹터최신성확인', '최근한국후속반응', '최근매칭한국유니버스대비_%p',
-        '국내유니버스벤치마크사용종목수', '미국선행검증사유'
+        '국내유니버스벤치마크사용종목수', '연계순위', '연계강도점수', '연계등급', '미국선행검증사유'
     )
 
     def finite(value):
@@ -4239,7 +4336,7 @@ def run_cloud_scan(universe=None) -> dict:
         asof=datetime.now(KST),
     )
     return {
-        "version": "V8.4.8 Cloud · 버그 수정·병렬 스캔 최적화·UI 안정화",
+        "version": "V8.5.0 Cloud · 19섹터 종목 정비 · 미국→한국 연계 순위·점수 도입",
         "data_quality": data_quality,
         "us_market_status": us_session_status,
         "supply_stocks":supply_stocks,"supply_sectors":supply_sectors,

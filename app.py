@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.4.8 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
+Korea Quant V8.5.0 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
 """
 import html
 from urllib.parse import urlparse
@@ -12,7 +12,7 @@ import streamlit as st
 from v5_cloud_scanner import run_cloud_scan, KR_UNIVERSE, parse_universe_csv, run_backtest
 
 st.set_page_config(
-    page_title="Korea Quant V8.4.8",
+    page_title="Korea Quant V8.5.0",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -78,7 +78,7 @@ st.markdown(
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v848(universe) -> dict:
+def get_cached_scan_v850(universe) -> dict:
     return run_cloud_scan(universe)
 
 
@@ -160,7 +160,7 @@ def render_score_detail(row: pd.Series) -> None:
         st.caption(
             f"수급 비교: {row.get('수급상태상세', '미확인')} · "
             f"수급 데이터 기준일 {row.get('수급기준일', '-')} · "
-            f"미국 연계: {row.get('미국연계상태', '미확인')}"
+            f"미국→한국 연계: {int(row['연계순위'])}위 ({float(row['연계강도점수']):.0f}/100점 · {row.get('연계등급', '-')}) · {row.get('미국연계상태', '미확인')}" if pd.notna(row.get("연계순위")) and pd.notna(row.get("연계강도점수")) else f"미국 연계: {row.get('미국연계상태', '미확인')}"
         )
     else:
         st.caption("점수 세부 내역이 없습니다. 상단 [지금 다시 스캔]을 눌러주세요.")
@@ -276,7 +276,7 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     st.plotly_chart(fig, use_container_width=True, key=f"{key_prefix}_{code}")
 
 
-st.markdown("### 📡 Korea Quant V8.4.8 Cloud")
+st.markdown("### 📡 Korea Quant V8.5.0 Cloud")
 st.caption("단일 100점 체계 · 확인된 데이터만 반영 · 부분 데이터는 확인 범위와 함께 표시")
 
 universe = tuple(KR_UNIVERSE)
@@ -295,14 +295,14 @@ with st.sidebar:
 col_btn, col_info = st.columns([1.15, 1.85])
 with col_btn:
     if st.button("🔄 지금 다시 스캔", use_container_width=True, type="primary"):
-        get_cached_scan_v848.clear()
+        get_cached_scan_v850.clear()
         st.rerun()
 
 with st.spinner(f"{len(universe)}종목 단일 100점 정밀 채점·수급·메인뉴스 스캔 중..."):
-    data = get_cached_scan_v848(universe)
+    data = get_cached_scan_v850(universe)
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.4.8 · 버그 수정·병렬 최적화·UI 안정화 · 미국 섹터 바스켓 선행 → 한국 다음 거래일 후속 강세 검증 · 단일 100점 만점")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.5.0 · 19섹터 종목 정비 · 미국→한국 연계 순위(1~19위)·점수(100점) 도입 · 단일 100점 만점")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
@@ -499,6 +499,13 @@ with tab_target:
         target_text = f"{target1:,}원" if target1 is not None else "미산정"
         target2_text = f"{target2:,}원" if target2 is not None else "미산정"
         rr_text = f"1 : {rr1:.2f}" if rr1 is not None else "미산정"
+        link_rank_v = _safe_int(r.get("연계순위"))
+        link_score_v = _safe_float(r.get("연계강도점수"))
+        link_rank_text = (
+            f"{link_rank_v}위 · {link_score_v:.0f}점"
+            if link_rank_v is not None and link_score_v is not None
+            else "미산정"
+        )
 
         st.markdown(
             f"""
@@ -516,7 +523,7 @@ with tab_target:
                     점수 범위: {_esc(coverage_text)}<br>
                     20일선 <b>{_esc(r.get('20일선위'))}</b>({ma_text}) · 60일선 정배열 <b>{_esc(r.get('60일선정배열'))}</b> ·
                     %B <b>{pct_text}</b> · 거래량 <b>{vol_text}</b> · 거래대금 {turnover:,}억<br>
-                    수급: <b>{_esc(r.get('수급상태상세', '수급 미확인'))}</b> · 미국: <b>{_esc(r.get('미국연계상태', '미확인'))}</b>
+                    수급: <b>{_esc(r.get('수급상태상세', '수급 미확인'))}</b> · 미국연계: <b>{link_rank_text}</b> <span style='opacity:0.8;'>({_esc(r.get('연계등급', '-'))})</span>
                 </div>
                 <div class="card-plan">
                     🛡️ 위험관리 참고: 손절 {stop_text} · 목표 1 {target_text} · 목표 2 {target2_text} · 손익비 {rr_text}
@@ -735,21 +742,22 @@ with tab_supply:
             fresh_count = int(sc.get('미국신규세션점수반영', pd.Series(False, index=sc.index)).fillna(False).sum())
             m3.metric("미국 신규 세션 점수 반영", f"{fresh_count}/{len(sc)}")
 
-            sector_order = st.selectbox("섹터 정렬", ["국내+미국 연계", "국내 수급", "외인 수급", "기관 수급", "거래대금 비중", "기존 순환매"], key="supply_sector_sort")
-            sortcols = {"국내+미국 연계": "섹터연계점수", "국내 수급": "국내섹터수급점수", "외인 수급": "섹터외인강도_%", "기관 수급": "섹터기관강도_%", "거래대금 비중": "거래대금점유율변화배수", "기존 순환매": "순환점수"}
-            if sector_order == "국내+미국 연계":
+            sector_order = st.selectbox("섹터 정렬", ["미국→한국 연계순위", "국내 수급", "국내+미국 수급연계", "외인 수급", "기관 수급", "거래대금 비중", "기존 순환매"], key="supply_sector_sort")
+            sortcols = {"국내 수급": "국내섹터수급점수", "외인 수급": "섹터외인강도_%", "기관 수급": "섹터기관강도_%", "거래대금 비중": "거래대금점유율변화배수", "기존 순환매": "순환점수"}
+            if sector_order == "미국→한국 연계순위":
+                sc_view = sc.sort_values(["연계순위", "연계강도점수"], ascending=[True, False], na_position="last")
+            elif sector_order == "국내+미국 수급연계":
                 sc_view = sc.assign(_group=sc["섹터연계점수구분"].map({"시차 기준 충족": 0, "잠정": 1, "미산정": 2})).sort_values(["_group", "섹터연계점수"], ascending=[True, False], na_position="last").drop(columns="_group")
             else:
                 sc_view = sc.sort_values(sortcols[sector_order], ascending=False, na_position="last")
 
             sector_cols = [
-                "섹터", "섹터연계순위", "섹터연계점수", "국내섹터수급점수",
-                "섹터외인강도_%", "섹터기관강도_%", "미국바스켓최근수익률_%",
-                "미국바스켓상대강도_%p", "미국바스켓상승비율_%",
-                "미국연계검증", "미국검증후속강세율_%", "미국검증기본강세율_%",
-                "미국검증강세개선_pp", "국내섹터최신성확인", "미국신규세션점수반영",
-                "미국연계점수", "최근한국후속반응", "최근매칭한국유니버스대비_%p",
-                "순환단계", "수급확인"
+                "연계순위", "섹터", "연계강도점수", "연계등급", "국내섹터수급점수",
+                "섹터연계순위", "섹터연계점수", "섹터외인강도_%", "섹터기관강도_%",
+                "미국바스켓최근수익률_%", "미국바스켓상대강도_%p", "미국바스켓상승비율_%",
+                "미국연계검증", "미국검증후속강세율_%", "미국검증강세개선_pp",
+                "국내섹터최신성확인", "미국신규세션점수반영", "미국연계점수",
+                "최근한국후속반응", "최근매칭한국유니버스대비_%p", "순환단계", "수급확인"
             ]
             st.dataframe(
                 sc_view[[c for c in sector_cols if c in sc_view.columns]],
@@ -814,17 +822,27 @@ with tab_supply:
             st.warning("미국 섹터 선행 데이터를 확보하지 못했습니다. 미국 ETF·대표기업 가격 이력을 확인하세요.")
         else:
             valid_leaders = leaders[leaders["미국선행점수"].notna()]
-            c1, c2, c3 = st.columns(3)
-            c1.metric("선행점수 산출", f"{len(valid_leaders)}/{len(leaders)}")
-            c2.metric("미국→한국 후속 검증", f"{int(leaders['한국시차검증'].fillna(False).sum())}/{len(leaders)}")
-            c3.metric("간접 프록시", f"{int((leaders['미국프록시등급'] == '간접').sum())}개")
-            order = st.selectbox("정렬 기준", ["미국 선행점수", "미국 ETF 1일", "미국 ETF 3일", "미국 ETF 5일", "한국 시차 검증"], key="us_sector_lead_sort")
+            top_linked = leaders[leaders["연계순위"].notna()].sort_values("연계순위")
+            top_link_label = (
+                f"{top_linked.iloc[0]['섹터']} ({float(top_linked.iloc[0]['연계강도점수']):.0f}점)"
+                if not top_linked.empty else "-"
+            )
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("미국→한국 연계 1위", top_link_label)
+            c2.metric("후속 검증 통과", f"{int(leaders['한국시차검증'].fillna(False).sum())}/{len(leaders)}섹터")
+            c3.metric("선행점수 산출", f"{len(valid_leaders)}/{len(leaders)}")
+            c4.metric("간접 프록시", f"{int((leaders['미국프록시등급'] == '간접').sum())}개")
+            order = st.selectbox("정렬 기준", ["미국→한국 연계순위", "미국 선행점수", "미국 ETF 1일", "미국 ETF 3일", "미국 ETF 5일", "한국 시차 검증"], key="us_sector_lead_sort")
             sort_map = {"미국 선행점수": "미국선행점수", "미국 ETF 1일": "미국ETF1일_%", "미국 ETF 3일": "미국ETF3일_%", "미국 ETF 5일": "미국ETF5일_%", "한국 시차 검증": "한국시차검증통과종목수"}
-            view = leaders.sort_values(sort_map[order], ascending=False, na_position="last")
+            if order == "미국→한국 연계순위":
+                view = leaders.sort_values(["연계순위", "연계강도점수"], ascending=[True, False], na_position="last")
+            else:
+                view = leaders.sort_values(sort_map[order], ascending=False, na_position="last")
             cols = [
-                "미국선행순위", "섹터", "미국대표ETF", "미국ETF1일_%",
-                "미국대표기업상대강도_1일_%p", "미국대표기업상승비율_1일_%",
-                "미국선행점수", "미국선행상태", "미국프록시등급",
+                "연계순위", "섹터", "연계강도점수", "연계등급",
+                "미국선행순위", "미국선행점수", "미국선행상태",
+                "미국대표ETF", "미국ETF1일_%", "미국대표기업상대강도_1일_%p",
+                "미국대표기업상승비율_1일_%", "미국프록시등급",
                 "한국시차검증상태", "한국시차검증표본", "미국강세신호표본",
                 "미국검증강세신호표본", "미국검증후속강세율_%",
                 "미국검증기본강세율_%", "미국검증비신호후속강세율_%",
@@ -878,7 +896,14 @@ with tab_supply:
                 )
                 st.markdown("**미국 대표기업 바스켓 구성 및 현재 강도**")
                 st.dataframe(pd.DataFrame(detail_row.get("미국대표기업상세", [])), hide_index=True, use_container_width=True)
-                st.json(detail_row.get("점수구성", {}))
+                st.markdown("**미국→한국 연계 점수 세부 (100점 만점) & 미국 선행 점수 구성**")
+                jc1, jc2 = st.columns(2)
+                with jc1:
+                    st.caption(f"연계 순위: {detail_row.get('연계순위', '-')}위 · 총 {detail_row.get('연계강도점수', '-')}점 ({detail_row.get('연계등급', '-')})")
+                    st.json(detail_row.get("연계점수구성", {}))
+                with jc2:
+                    st.caption(f"미국 선행 순위: {detail_row.get('미국선행순위', '-')}위 · 총 {detail_row.get('미국선행점수', '-')}점")
+                    st.json(detail_row.get("점수구성", {}))
             st.info("주의: 미국 대표기업 바스켓의 후속 관계가 검증되지 않은 섹터는 미국 가격이 상승해도 타깃 점수에 자동 가산하지 않습니다. 일부 섹터는 미국 상장 비교기업이 국내 산업과 완전히 일치하지 않는 간접 프록시일 수 있으므로 프록시 등급도 함께 확인하세요.")
 
     else:
@@ -1018,7 +1043,7 @@ with tab_lab:
         links = data.get("us_links", [])
         if links:
             summary_cols = [
-                "섹터", "미국연계검증", "미국선행검증사유", "미국바스켓표본",
+                "연계순위", "섹터", "연계강도점수", "연계등급", "미국연계검증", "미국선행검증사유", "미국바스켓표본",
                 "미국강세신호표본", "미국검증강세신호표본",
                 "미국검증후속강세율_%", "미국검증기본강세율_%",
                 "미국검증비신호후속강세율_%", "미국검증강세개선_pp",
@@ -1030,7 +1055,7 @@ with tab_lab:
                 "국내섹터최신성확인", "최근한국후속반응",
                 "미국신규세션점수반영", "미국연계상태"
             ]
-            links_df = pd.DataFrame(links)
+            links_df = pd.DataFrame(links).sort_values(["연계순위", "연계강도점수"], ascending=[True, False], na_position="last")
             st.dataframe(links_df[[c for c in summary_cols if c in links_df.columns]], hide_index=True, use_container_width=True)
             with st.expander("섹터별 미국 강세 → 한국 후속 반응 상세", expanded=True):
                 for link_row in links:
