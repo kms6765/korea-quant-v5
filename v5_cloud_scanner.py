@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.4.4 Cloud Engine — 미국 섹터 바스켓 선행·한국 후속 강세 매칭
+Korea Quant V8.4.5 Cloud Engine — 미국 섹터 바스켓 선행·한국 후속 강세 매칭
 기술 75 + 개별수급 15 + 섹터·미국 10, 확인 배점 기준 100점 환산.
 가중치와 임계값은 백테스트 전 초기 설정이다.
 """
@@ -17,6 +17,18 @@ import pandas as pd
 import requests
 
 KST = timezone(timedelta(hours=9))
+
+
+def _as_ns_datetime_index(values):
+    """Return a DatetimeIndex whose integer representation is always nanoseconds.
+
+    Pandas 3.x preserves/infer datetime resolutions (s/ms/us/ns), so `.asi8`
+    is no longer guaranteed to be nanoseconds. Matching against Timedelta.value
+    therefore requires an explicit common unit.
+    """
+    index = pd.DatetimeIndex(values)
+    as_unit = getattr(index, "as_unit", None)
+    return as_unit("ns") if callable(as_unit) else index
 
 
 def _nth_weekday(year, month, weekday, n):
@@ -1717,7 +1729,7 @@ def lead_pairs(us, kr):
         return pd.DataFrame(columns=columns)
 
     # Normalize US timestamps to UTC, regardless of source timezone.
-    us_idx = pd.DatetimeIndex(pd.to_datetime(us.index, errors='coerce', utc=True))
+    us_idx = _as_ns_datetime_index(pd.DatetimeIndex(pd.to_datetime(us.index, errors='coerce', utc=True)))
     us_values = pd.to_numeric(pd.Series(us.to_numpy()), errors='coerce').to_numpy(dtype=float)
     valid_us = (~us_idx.isna()) & np.isfinite(us_values)
     if not valid_us.any():
@@ -1731,11 +1743,11 @@ def lead_pairs(us, kr):
 
     # Naive Korean dates are interpreted as KST exchange dates. Aware dates
     # are converted to KST before extracting their calendar date.
-    kr_idx = pd.DatetimeIndex(pd.to_datetime(kr.index, errors='coerce'))
+    kr_idx = _as_ns_datetime_index(pd.DatetimeIndex(pd.to_datetime(kr.index, errors='coerce')))
     if kr_idx.tz is None:
-        kr_days = kr_idx.normalize()
+        kr_days = _as_ns_datetime_index(kr_idx.normalize())
     else:
-        kr_days = kr_idx.tz_convert(KST).tz_localize(None).normalize()
+        kr_days = _as_ns_datetime_index(kr_idx.tz_convert(KST).tz_localize(None).normalize())
 
     kr_values = pd.to_numeric(pd.Series(kr.to_numpy()), errors='coerce').to_numpy(dtype=float)
     valid_kr = (~kr_idx.isna()) & np.isfinite(kr_values)
@@ -1744,7 +1756,7 @@ def lead_pairs(us, kr):
 
     kr_days = kr_days[valid_kr]
     kr_values = kr_values[valid_kr]
-    opens = (kr_days + pd.Timedelta(hours=9)).tz_localize(KST).tz_convert('UTC')
+    opens = _as_ns_datetime_index((kr_days + pd.Timedelta(hours=9)).tz_localize(KST).tz_convert('UTC'))
     open_ns = opens.asi8
 
     # side='left' minus one excludes an exact-time match: US close must
@@ -1934,7 +1946,7 @@ def lead_pairs_horizon(us, kr, horizon=1):
     if horizon < 1 or us is None or kr is None or len(us) < horizon or len(kr) < horizon:
         return pd.DataFrame(columns=columns)
 
-    us_idx = pd.DatetimeIndex(pd.to_datetime(us.index, errors="coerce", utc=True))
+    us_idx = _as_ns_datetime_index(pd.DatetimeIndex(pd.to_datetime(us.index, errors="coerce", utc=True)))
     us_values = pd.to_numeric(pd.Series(us.to_numpy()), errors="coerce").to_numpy(dtype=float)
     valid_us = (~us_idx.isna()) & np.isfinite(us_values)
     us_ns = us_idx.asi8[valid_us]
@@ -1944,11 +1956,11 @@ def lead_pairs_horizon(us, kr, horizon=1):
     order = np.argsort(us_ns, kind="mergesort")
     us_ns, us_values = us_ns[order], us_values[order]
 
-    kr_idx = pd.DatetimeIndex(pd.to_datetime(kr.index, errors="coerce"))
+    kr_idx = _as_ns_datetime_index(pd.DatetimeIndex(pd.to_datetime(kr.index, errors="coerce")))
     if kr_idx.tz is None:
-        kr_days = kr_idx.normalize()
+        kr_days = _as_ns_datetime_index(kr_idx.normalize())
     else:
-        kr_days = kr_idx.tz_convert(KST).tz_localize(None).normalize()
+        kr_days = _as_ns_datetime_index(kr_idx.tz_convert(KST).tz_localize(None).normalize())
     kr_values = pd.to_numeric(pd.Series(kr.to_numpy()), errors="coerce").to_numpy(dtype=float)
     valid_kr = (~kr_idx.isna()) & np.isfinite(kr_values)
     kr_days, kr_values = kr_days[valid_kr], kr_values[valid_kr]
@@ -1961,7 +1973,7 @@ def lead_pairs_horizon(us, kr, horizon=1):
     if len(kr_values) < horizon:
         return pd.DataFrame(columns=columns)
 
-    opens = (kr_days + pd.Timedelta(hours=9)).tz_localize(KST).tz_convert("UTC").asi8
+    opens = _as_ns_datetime_index((kr_days + pd.Timedelta(hours=9)).tz_localize(KST).tz_convert("UTC")).asi8
     rows = []
     max_age_ns = pd.Timedelta(days=4).value
     for i in range(0, len(kr_values) - horizon + 1):
@@ -2248,7 +2260,7 @@ def _pair_us_sector_to_kr(us_basket, kr_returns, kr_breadth, kr_market_returns=N
         return pd.DataFrame(columns=columns)
 
     us = us_basket.copy().sort_index()
-    us_idx = pd.DatetimeIndex(pd.to_datetime(us.index, errors="coerce", utc=True))
+    us_idx = _as_ns_datetime_index(pd.DatetimeIndex(pd.to_datetime(us.index, errors="coerce", utc=True)))
     us_ns = us_idx.asi8
     valid_us = ~us_idx.isna()
     us = us.loc[valid_us]
@@ -2259,18 +2271,18 @@ def _pair_us_sector_to_kr(us_basket, kr_returns, kr_breadth, kr_market_returns=N
     us_idx = us_idx[order]
     us_ns = us_idx.asi8
 
-    kr_idx = pd.DatetimeIndex(pd.to_datetime(kr_returns.index, errors="coerce"))
+    kr_idx = _as_ns_datetime_index(pd.DatetimeIndex(pd.to_datetime(kr_returns.index, errors="coerce")))
     if kr_idx.tz is None:
-        kr_days = kr_idx.normalize()
+        kr_days = _as_ns_datetime_index(kr_idx.normalize())
     else:
-        kr_days = kr_idx.tz_convert(KST).tz_localize(None).normalize()
+        kr_days = _as_ns_datetime_index(kr_idx.tz_convert(KST).tz_localize(None).normalize())
     kr_values = pd.to_numeric(pd.Series(kr_returns.to_numpy()), errors="coerce").to_numpy(dtype=float)
     valid_kr = (~kr_idx.isna()) & np.isfinite(kr_values)
     kr_days, kr_values = kr_days[valid_kr], kr_values[valid_kr]
     order_kr = np.argsort(kr_days.asi8, kind="mergesort")
     kr_days, kr_values = kr_days[order_kr], kr_values[order_kr]
 
-    breadth_idx = pd.DatetimeIndex(pd.to_datetime(kr_breadth.index, errors="coerce"))
+    breadth_idx = _as_ns_datetime_index(pd.DatetimeIndex(pd.to_datetime(kr_breadth.index, errors="coerce")))
     if breadth_idx.tz is not None:
         breadth_idx = breadth_idx.tz_convert(KST).tz_localize(None)
     breadth_values = pd.to_numeric(pd.Series(kr_breadth.to_numpy()), errors="coerce").to_numpy(dtype=float)
@@ -2282,7 +2294,7 @@ def _pair_us_sector_to_kr(us_basket, kr_returns, kr_breadth, kr_market_returns=N
 
     market_map = {}
     if kr_market_returns is not None and len(kr_market_returns):
-        market_idx = pd.DatetimeIndex(pd.to_datetime(kr_market_returns.index, errors="coerce"))
+        market_idx = _as_ns_datetime_index(pd.DatetimeIndex(pd.to_datetime(kr_market_returns.index, errors="coerce")))
         if market_idx.tz is not None:
             market_idx = market_idx.tz_convert(KST).tz_localize(None)
         market_values = pd.to_numeric(pd.Series(kr_market_returns.to_numpy()), errors="coerce").to_numpy(dtype=float)
@@ -2292,7 +2304,7 @@ def _pair_us_sector_to_kr(us_basket, kr_returns, kr_breadth, kr_market_returns=N
             for day, value in zip(market_idx[market_valid], market_values[market_valid])
         }
 
-    opens = (kr_days + pd.Timedelta(hours=9)).tz_localize(KST).tz_convert("UTC").asi8
+    opens = _as_ns_datetime_index((kr_days + pd.Timedelta(hours=9)).tz_localize(KST).tz_convert("UTC")).asi8
     rows = []
     tolerance_ns = pd.Timedelta(days=max_age_days).value
     for i, open_ns in enumerate(opens):
@@ -2434,19 +2446,19 @@ def _lead_pair_match_probe(us, kr):
     if us is None or kr is None or len(us) == 0 or len(kr) == 0:
         return {"한국개장일수": len(kr) if kr is not None else 0,
                 "이전미국종가존재": 0, "4일이내매칭": 0}
-    us_idx = pd.DatetimeIndex(pd.to_datetime(us.index, errors="coerce", utc=True))
+    us_idx = _as_ns_datetime_index(pd.DatetimeIndex(pd.to_datetime(us.index, errors="coerce", utc=True)))
     us_idx = us_idx[~us_idx.isna()]
     if len(us_idx) == 0:
         return {"한국개장일수": len(kr), "이전미국종가존재": 0, "4일이내매칭": 0}
     us_ns = np.sort(us_idx.asi8)
-    kr_idx = pd.DatetimeIndex(pd.to_datetime(kr.index, errors="coerce"))
+    kr_idx = _as_ns_datetime_index(pd.DatetimeIndex(pd.to_datetime(kr.index, errors="coerce")))
     if kr_idx.tz is None:
-        kr_days = kr_idx.normalize()
+        kr_days = _as_ns_datetime_index(kr_idx.normalize())
     else:
-        kr_days = kr_idx.tz_convert(KST).tz_localize(None).normalize()
+        kr_days = _as_ns_datetime_index(kr_idx.tz_convert(KST).tz_localize(None).normalize())
     valid = ~kr_idx.isna()
     kr_days = kr_days[valid]
-    opens = (kr_days + pd.Timedelta(hours=9)).tz_localize(KST).tz_convert("UTC").asi8
+    opens = _as_ns_datetime_index((kr_days + pd.Timedelta(hours=9)).tz_localize(KST).tz_convert("UTC")).asi8
     j = np.searchsorted(us_ns, opens, side="left") - 1
     has_previous = j >= 0
     safe = np.maximum(j, 0)
@@ -3882,7 +3894,7 @@ def run_cloud_scan(universe=None) -> dict:
         asof=datetime.now(KST),
     )
     return {
-        "version": "V8.4.4 Cloud · 미국 섹터 바스켓 선행 → 한국 다음 거래일 후속 강세 검증",
+        "version": "V8.4.5 Cloud · Pandas 시간 정밀도 호환 수정 · 미국 섹터 바스켓 선행 → 한국 다음 거래일 후속 강세 검증",
         "data_quality": data_quality,
         "us_market_status": us_session_status,
         "supply_stocks":supply_stocks,"supply_sectors":supply_sectors,
