@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.2.1 Cloud — 시차 병합 호환성 핫픽스 · 단일 100점 체계
+Korea Quant V8.3 Cloud — 19대 섹터 선행 분석 · 단일 100점 체계
 """
 import html
 from urllib.parse import urlparse
@@ -12,7 +12,7 @@ import streamlit as st
 from v5_cloud_scanner import run_cloud_scan, KR_UNIVERSE, parse_universe_csv, run_backtest
 
 st.set_page_config(
-    page_title="Korea Quant V8.2.1",
+    page_title="Korea Quant V8.3",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -275,13 +275,13 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     st.plotly_chart(fig, use_container_width=True, key=f"{key_prefix}_{code}")
 
 
-st.markdown("### 📡 Korea Quant V8.2.1 Cloud")
+st.markdown("### 📡 Korea Quant V8.3 Cloud")
 st.caption("단일 100점 체계 · 확인된 데이터만 반영 · 부분 데이터는 확인 범위와 함께 표시")
 
 universe = tuple(KR_UNIVERSE)
 with st.sidebar:
     st.header("관심종목 확장")
-    st.caption("기본 55종목 + 추가 최대 45종목 CSV 업로드")
+    st.caption(f"기본 {len(KR_UNIVERSE)}종목 + 추가 최대 45종목 CSV 업로드")
     st.download_button("추가 종목 CSV 양식", data="섹터,종목코드,시장,종목명\n".encode("utf-8-sig"), file_name="universe_template.csv", mime="text/csv")
     extra = st.file_uploader("관심종목 CSV (UTF-8)", type=["csv"])
     if extra is not None:
@@ -304,7 +304,7 @@ with st.spinner(f"{len(universe)}종목 단일 100점 정밀 채점·수급·메
     data = get_cached_scan_v82(universe)
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.2.1 · 단일 100점 만점 · 와이드 레이아웃 · 메인뉴스")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.3 · 19대 섹터 선행 분석 · 단일 100점 만점")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
@@ -700,7 +700,7 @@ with tab_news:
 with tab_supply:
     sup_mode = st.radio(
         "수급·미장 보기",
-        ["🏆 섹터 수급·순환매", "📊 종목별 수급·거래량", "🌙 야간선물·VIX·미장"],
+        ["🏆 섹터 수급·순환매", "📊 종목별 수급·거래량", "🇺🇸 미국 섹터 선행", "🌙 야간선물·VIX·미장"],
         horizontal=True,
         label_visibility="collapsed",
     )
@@ -760,6 +760,32 @@ with tab_supply:
                 diag_cols = ["섹터", "종목명", "가격기준일", "수급기준일", "수급응답최신일", "수급지연거래일", "수급출처", "수급상태"]
                 st.dataframe(ss.loc[~ss["수급비교가능"], [c for c in diag_cols if c in ss.columns]], hide_index=True, use_container_width=True)
 
+    elif sup_mode == "🇺🇸 미국 섹터 선행":
+        leaders = pd.DataFrame(data.get("us_sector_leaders", []))
+        st.markdown("##### 🇺🇸 미국 섹터 선행 점수 · 한국 후속 연계 검증")
+        st.caption("미국 정규장 확정 종가만 사용합니다. 선행점수는 미국 상장 대표기업의 S&P500 대비 상대강도와 상승 종목 확산으로 계산합니다. ETF 수익률은 참고 표시이며, 글로벌 ETF의 한국 종목 보유로 인한 순환논리를 피하기 위해 점수와 한국 시차검증에는 미국 상장 기업 바스켓만 사용합니다. 한국 종목 점수에는 과거 시차 검증과 미반영 신규 세션 조건을 통과한 경우에만 별도 반영됩니다.")
+        if leaders.empty:
+            st.warning("미국 섹터 선행 데이터를 확보하지 못했습니다. 미국 ETF·대표기업 가격 이력을 확인하세요.")
+        else:
+            valid_leaders = leaders[leaders["미국선행점수"].notna()]
+            c1, c2, c3 = st.columns(3)
+            c1.metric("선행점수 산출", f"{len(valid_leaders)}/{len(leaders)}")
+            c2.metric("한국 시차 검증 통과", f"{int(leaders['한국시차검증'].fillna(False).sum())}/{len(leaders)}")
+            c3.metric("간접 프록시", f"{int((leaders['미국프록시등급'] == '간접').sum())}개")
+            order = st.selectbox("정렬 기준", ["미국 선행점수", "미국 ETF 1일", "미국 ETF 3일", "미국 ETF 5일", "한국 시차 검증"], key="us_sector_lead_sort")
+            sort_map = {"미국 선행점수": "미국선행점수", "미국 ETF 1일": "미국ETF1일_%", "미국 ETF 3일": "미국ETF3일_%", "미국 ETF 5일": "미국ETF5일_%", "한국 시차 검증": "한국시차검증통과종목수"}
+            view = leaders.sort_values(sort_map[order], ascending=False, na_position="last")
+            cols = ["미국선행순위", "섹터", "미국대표ETF", "미국ETF1일_%", "미국ETF3일_%", "미국ETF5일_%", "미국대표기업상승비율_1일_%", "미국대표기업상승비율_3일_%", "미국대표기업상대강도_3일_%p", "미국대표기업상대강도_5일_%p", "미국선행점수", "미국선행상태", "미국프록시등급", "한국시차검증상태", "미국데이터커버리지", "미국기준시각"]
+            st.dataframe(view[[c for c in cols if c in view.columns]], hide_index=True, use_container_width=True)
+            with st.expander("섹터별 미국 대표기업 및 점수 산출 세부"):
+                selected_sector = st.selectbox("상세 섹터", leaders["섹터"].tolist(), key="us_lead_detail_sector")
+                detail_row = leaders[leaders["섹터"] == selected_sector].iloc[0]
+                st.caption(f"프록시 성격: {detail_row.get('미국프록시등급')} · {detail_row.get('미국프록시설명')}")
+                st.caption(f"한국 시차 검증: {detail_row.get('한국시차검증통과종목수')}/{detail_row.get('한국시차검증필요종목수')} · {detail_row.get('한국시차검증상태')}")
+                st.dataframe(pd.DataFrame(detail_row.get("미국대표기업상세", [])), hide_index=True, use_container_width=True)
+                st.json(detail_row.get("점수구성", {}))
+            st.info("주의: 조선·해양플랜트와 화장품은 조선·해양플랜트와 화장품은 간접 프록시이며, 우주항공·태양광 등은 미국 상장 대표기업 바스켓으로 선행성을 평가합니다. 이 섹터는 미국 선행점수를 참고용으로만 보고, 실제 한국 후속 연계가 검증되기 전에는 타깃 점수에 자동 가산하지 않습니다.")
+
     else:
         if not df_us.empty:
             st.markdown("##### 🌙 야간선물 · EWY · 공포지수(VIX) · 반도체(SOX)")
@@ -775,7 +801,7 @@ with tab_supply:
                     delta_color=delta_color,
                 )
             st.divider()
-            st.markdown("##### 📊 10대 섹터 선행 ETF & 대장주 (1일 등락)")
+            st.markdown("##### 📊 19대 섹터 선행 ETF & 미국 대표기업 (1일 등락)")
             etf_df = df_us[df_us["섹터"] != "매크로"][["섹터", "티커", "명칭", "현재가", "등락률_%"]]
             st.dataframe(etf_df, use_container_width=True, hide_index=True)
 
@@ -826,7 +852,7 @@ with tab_lab:
 
     else:
         st.markdown("##### 📂 관심종목 CSV 확장")
-        st.caption("CSV 업로드는 왼쪽 사이드바의 '관심종목 확장'에서 한 번만 관리합니다. 기본 55종목 외에 최대 45종목을 추가할 수 있습니다.")
+        st.caption(f"CSV 업로드는 왼쪽 사이드바의 '관심종목 확장'에서 한 번만 관리합니다. 기본 {len(KR_UNIVERSE)}종목 외에 최대 45종목을 추가할 수 있습니다.")
         st.download_button("추가 종목 CSV 양식 받기", data="섹터,종목코드,시장,종목명\n".encode("utf-8-sig"), file_name="universe_template.csv", mime="text/csv")
         st.caption(f"현재 분석 대상: {len(universe)}종목")
         st.divider()

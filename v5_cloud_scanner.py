@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.2.1 Cloud Engine — merge_asof 호환성 핫픽스
+Korea Quant V8.3 Cloud Engine — 19대 섹터 선행 분석 및 원전·전력 분리
 기술 75 + 개별수급 15 + 섹터·미국 10, 확인 배점 기준 100점 환산.
 가중치와 임계값은 백테스트 전 초기 설정이다.
 """
@@ -109,35 +109,41 @@ HEADERS = {
     "Referer": "https://m.stock.naver.com/",
 }
 
+US_SECTOR_CONFIG = {
+    "반도체": {"etf": ("SOXX", "미국 반도체 ETF"), "leaders": [("NVDA", "엔비디아"), ("MU", "마이크론"), ("AMD", "AMD")], "quality": "직접", "note": "미국 반도체 기업 바스켓"},
+    "로봇": {"etf": ("BOTZ", "글로벌 로봇·AI ETF"), "leaders": [("TER", "테라다인"), ("ISRG", "인튜이티브 서지컬")] , "quality": "혼합", "note": "글로벌 ETF와 미국 자동화 기업"},
+    "보안": {"etf": ("CIBR", "사이버보안 ETF"), "leaders": [("PANW", "팔로알토 네트웍스"), ("CRWD", "크라우드스트라이크")] , "quality": "직접", "note": "사이버보안 기업 바스켓"},
+    "자동차": {"etf": ("CARZ", "글로벌 자동차 ETF"), "leaders": [("TSLA", "테슬라"), ("GM", "제너럴 모터스")] , "quality": "직접", "note": "완성차·전기차 수요 참고"},
+    "바이오": {"etf": ("XBI", "미국 바이오 ETF"), "leaders": [("LLY", "일라이 릴리"), ("REGN", "리제네론")] , "quality": "혼합", "note": "바이오텍 ETF와 대형 제약·바이오 기업"},
+    "원전·SMR": {"etf": ("NLR", "우라늄·원전 글로벌 ETF"), "leaders": [("CEG", "컨스텔레이션 에너지"), ("BWXT", "BWX 테크놀로지"), ("CCJ", "카메코")] , "quality": "혼합", "note": "NLR 2026-11-19 보유내역에 한전기술(052690)이 포함되어 ETF는 참고용으로만 표시하고 시차검증·점수는 미국 상장 기업만 사용"},
+    "전력기기·전력망": {"etf": ("GRID", "스마트그리드 글로벌 ETF"), "leaders": [("ETN", "이튼"), ("PWR", "퀀타 서비스"), ("GEV", "GE 버노바")] , "quality": "혼합", "note": "GRID 2026-12-01 보유내역에 HD현대일렉트릭(267260)·LS ELECTRIC(010120)이 포함되어 ETF는 참고용으로만 표시하고 시차검증·점수는 미국 상장 기업만 사용"},
+    "방산": {"etf": ("ITA", "미국 항공우주·방산 ETF"), "leaders": [("LMT", "록히드마틴"), ("RTX", "RTX")], "quality": "직접", "note": "미국 방산 계약·방산 대형주 중심"},
+    "우주항공·위성": {"etf": ("ARKX", "우주탐사·항공우주 ETF"), "leaders": [("RKLB", "로켓랩"), ("ASTS", "AST 스페이스모바일")], "quality": "혼합", "note": "미국 상장 발사체·위성통신 기업 중심; 국내 기업별 실제 매출·수주 노출은 별도 검증"},
+    "조선·해양플랜트": {"etf": ("XLI", "미국 산업재 ETF"), "leaders": [("HII", "헌팅턴 잉걸스"), ("GD", "제너럴 다이내믹스")], "quality": "간접", "note": "미국 상장 상선 조선업 비교군이 제한적이어서 해군 조선·산업재를 간접 참고"},
+    "금융·보험": {"etf": ("XLF", "미국 금융 섹터 ETF"), "leaders": [("JPM", "JP모건"), ("GS", "골드만삭스")] , "quality": "혼합", "note": "은행·자본시장 대표기업; 보험은 KIE 보조지표"},
+    "통신서비스": {"etf": ("IYZ", "미국 통신서비스 ETF"), "leaders": [("TMUS", "T-모바일"), ("VZ", "버라이즌")] , "quality": "직접", "note": "통신서비스 사업자 중심"},
+    "네트워크·광통신": {"etf": ("XTL", "미국 통신장비 ETF"), "leaders": [("ANET", "아리스타 네트웍스"), ("CIEN", "시에나")] , "quality": "직접", "note": "네트워크 장비·광통신 기업 중심"},
+    "화장품": {"etf": ("XLY", "미국 경기소비재 ETF"), "leaders": [("ELF", "엘프뷰티"), ("EL", "에스티로더")] , "quality": "간접", "note": "미국 전용 화장품 ETF 대체가 아닌 소비·뷰티 기업 참고 바스켓"},
+    "2차전지·ESS": {"etf": ("LIT", "리튬·배터리 글로벌 ETF"), "leaders": [("ALB", "앨버말"), ("FLNC", "플루언스 에너지"), ("QS", "퀀텀스케이프")], "quality": "혼합", "note": "LIT 2026-10-02 보유내역에 삼성SDI(006400)·LG에너지솔루션(373220)이 포함되어 ETF는 참고용으로만 표시하고 시차검증·점수는 미국 상장 기업만 사용"},
+    "AI·데이터센터": {"etf": ("AIQ", "AI·기술 ETF"), "leaders": [("MSFT", "마이크로소프트"), ("ORCL", "오라클"), ("VRT", "버티브")] , "quality": "혼합", "note": "AI·클라우드·데이터센터 전력·냉각을 함께 관찰"},
+    "태양광·신재생": {"etf": ("TAN", "미국 태양광 ETF"), "leaders": [("FSLR", "퍼스트솔라"), ("ENPH", "인페이즈 에너지"), ("NXT", "넥스트파워")], "quality": "혼합", "note": "태양광 제조·전력변환·추적장치 대표기업; 정책·금리 민감도 높음"},
+    "에너지·정유": {"etf": ("XLE", "미국 에너지 섹터 ETF"), "leaders": [("XOM", "엑슨모빌"), ("CVX", "셰브론"), ("SLB", "슐럼버거")], "quality": "직접", "note": "원유·가스·에너지 서비스 기업 바스켓"},
+    "소재·금속": {"etf": ("XLB", "미국 소재 섹터 ETF"), "leaders": [("FCX", "프리포트맥모란"), ("NUE", "뉴코"), ("AA", "알코아")], "quality": "혼합", "note": "구리·철강·알루미늄 등 산업 소재 참고"},
+}
+
 US_WATCHLIST = [
     ("매크로", "EWY", "MSCI 한국 ETF (야간대용)"),
     ("매크로", "NQ=F", "나스닥100 선물"),
     ("매크로", "ES=F", "S&P500 선물"),
+    ("매크로", "SPY", "S&P500 ETF (미국시장 기준)"),
     ("매크로", "^VIX", "공포지수 (VIX)"),
     ("매크로", "^SOX", "필라델피아 반도체"),
     ("매크로", "KRW=X", "원/달러 환율"),
     ("매크로", "^TNX", "미 10년물 금리"),
-    ("반도체", "SOXX", "미국 반도체 ETF"),
-    ("반도체", "NVDA", "엔비디아"),
-    ("반도체", "MU", "마이크론"),
-    ("로봇", "BOTZ", "글로벌X 로봇·AI ETF"),
-    ("로봇", "TSLA", "테슬라 (옵티머스/FSD)"),
-    ("보안", "CIBR", "사이버보안 ETF"),
-    ("보안", "PANW", "팔로알토 네트웍스"),
-    ("자동차", "CARZ", "글로벌 자동차 ETF"),
-    ("바이오", "XBI", "미국 중소형 바이오 ETF"),
-    ("바이오", "LLY", "일라이 릴리"),
-    ("전력·원전", "GRID", "글로벌 스마트그리드 ETF"),
-    ("전력·원전", "CEG", "컨스텔레이션 에너지(원전)"),
-    ("전력·원전", "GNRC", "제너락 (비상발전기)"),
-    ("방산·조선", "ITA", "미국 항공우주·방산 ETF"),
-    ("방산·조선", "LMT", "록히드마틴"),
-    ("금융·보험", "XLF", "미국 금융 섹터 ETF"),
-    ("통신", "IYZ", "미국 통신 섹터 ETF"),
-    ("통신", "TMUS", "T-모바일 (미국 통신)"),
-    ("화장품", "ELF", "엘프뷰티 (미국 뷰티 대장)"),
-    ("화장품", "EL", "에스티로더 (글로벌 화장품)"),
 ]
+for _sector, _cfg in US_SECTOR_CONFIG.items():
+    US_WATCHLIST.append((_sector, _cfg["etf"][0], _cfg["etf"][1]))
+    US_WATCHLIST.extend((_sector, sym, name) for sym, name in _cfg.get("leaders", []))
 
 KR_UNIVERSE = [
     ("로봇", "277810", ".KQ", "레인보우로보틱스"),
@@ -172,82 +178,95 @@ KR_UNIVERSE = [
     ("반도체", "058470", ".KQ", "리노공업"),
     ("반도체", "036930", ".KQ", "주성엔지니어링"),
     ("반도체", "403870", ".KQ", "HPSP"),
-    ("전력·원전", "267260", ".KS", "HD현대일렉트릭"),
-    ("전력·원전", "298040", ".KS", "효성중공업"),
-    ("전력·원전", "010120", ".KS", "LS ELECTRIC"),
-    ("전력·원전", "034020", ".KS", "두산에너빌리티"),
-    ("방산·조선", "012450", ".KS", "한화에어로스페이스"),
-    ("방산·조선", "079550", ".KS", "LIG넥스원"),
-    ("방산·조선", "064350", ".KS", "현대로템"),
-    ("방산·조선", "042660", ".KS", "한화오션"),
-    ("방산·조선", "329180", ".KS", "HD현대중공업"),
+    ("전력기기·전력망", "267260", ".KS", "HD현대일렉트릭"),
+    ("전력기기·전력망", "298040", ".KS", "효성중공업"),
+    ("전력기기·전력망", "010120", ".KS", "LS ELECTRIC"),
+    ("전력기기·전력망", "103590", ".KS", "일진전기"),
+    ("전력기기·전력망", "062040", ".KS", "산일전기"),
+    ("원전·SMR", "034020", ".KS", "두산에너빌리티"),
+    ("원전·SMR", "052690", ".KS", "한전기술"),
+    ("원전·SMR", "083650", ".KQ", "BHI"),
+    ("방산", "012450", ".KS", "한화에어로스페이스"),
+    ("방산", "079550", ".KS", "LIG넥스원"),
+    ("방산", "064350", ".KS", "현대로템"),
+    ("방산", "272210", ".KS", "한화시스템"),
+    ("우주항공·위성", "047810", ".KS", "한국항공우주"),
+    ("우주항공·위성", "211270", ".KQ", "AP위성"),
+    ("우주항공·위성", "462350", ".KQ", "이노스페이스"),
+    ("조선·해양플랜트", "042660", ".KS", "한화오션"),
+    ("조선·해양플랜트", "329180", ".KS", "HD현대중공업"),
+    ("조선·해양플랜트", "010140", ".KS", "삼성중공업"),
+    ("조선·해양플랜트", "009540", ".KS", "HD한국조선해양"),
     ("금융·보험", "105560", ".KS", "KB금융"),
     ("금융·보험", "055550", ".KS", "신한지주"),
     ("금융·보험", "138040", ".KS", "메리츠금융지주"),
     ("금융·보험", "005830", ".KS", "DB손해보험"),
-    ("통신", "017670", ".KS", "SK텔레콤"),
-    ("통신", "030200", ".KS", "KT"),
-    ("통신", "032640", ".KS", "LG유플러스"),
-    ("통신", "032500", ".KQ", "케이엠더블유"),
-    ("통신", "073490", ".KQ", "LIG아큐버"),
+    ("통신서비스", "017670", ".KS", "SK텔레콤"),
+    ("통신서비스", "030200", ".KS", "KT"),
+    ("통신서비스", "032640", ".KS", "LG유플러스"),
+    ("네트워크·광통신", "032500", ".KQ", "케이엠더블유"),
+    ("네트워크·광통신", "073490", ".KQ", "LIG아큐버"),
     ("화장품", "278470", ".KS", "에이피알"),
     ("화장품", "257720", ".KQ", "실리콘투"),
     ("화장품", "192820", ".KS", "코스맥스"),
     ("화장품", "161890", ".KS", "한국콜마"),
     ("화장품", "090430", ".KS", "아모레퍼시픽"),
+    ("2차전지·ESS", "373220", ".KS", "LG에너지솔루션"),
+    ("2차전지·ESS", "006400", ".KS", "삼성SDI"),
+    ("2차전지·ESS", "247540", ".KQ", "에코프로비엠"),
+    ("2차전지·ESS", "003670", ".KS", "포스코퓨처엠"),
+    ("AI·데이터센터", "018260", ".KS", "삼성SDS"),
+    ("AI·데이터센터", "035420", ".KS", "NAVER"),
+    ("AI·데이터센터", "066570", ".KS", "LG전자"),
+    ("AI·데이터센터", "083450", ".KQ", "GST"),
+    ("에너지·정유", "010950", ".KS", "S-Oil"),
+    ("에너지·정유", "078930", ".KS", "GS"),
+    ("에너지·정유", "018670", ".KS", "SK가스"),
+    ("소재·금속", "005490", ".KS", "POSCO홀딩스"),
+    ("소재·금속", "010130", ".KS", "고려아연"),
+    ("소재·금속", "004020", ".KS", "현대제철"),
+    ("태양광·신재생", "009830", ".KS", "한화솔루션"),
+    ("태양광·신재생", "010060", ".KS", "OCI홀딩스"),
+    ("태양광·신재생", "322000", ".KS", "HD현대에너지솔루션"),
 ]
 
 US_NEWS_QUERIES = [
     ("🇺🇸 미장 메인", '"Wall Street" OR "S&P 500" OR "Nasdaq" OR "Stock market today" OR "Fed" when:1d'),
     ("매크로·연준", '"Federal Reserve" OR "Powell" OR "US tariff" OR "CPI" OR "Treasury yield" when:2d'),
     ("반도체·AI", '"NVIDIA" OR "TSMC" OR "AI chips" OR "semiconductor export" OR "Micron" when:2d'),
-    ("로봇", '"Boston Dynamics" OR "Tesla Optimus" OR "humanoid robot" when:2d'),
-    ("보안", '"Palo Alto Networks" OR "CrowdStrike" OR "cyberattack" when:2d'),
-    ("자동차", '"auto tariff" OR "Hyundai Motor" OR "Tesla FSD" when:2d'),
-    ("바이오", '"FDA approval" OR "Eli Lilly" OR "Phase 3 biotech" when:2d'),
-    ("전력·원전", '"data center power" OR "nuclear power" OR "Eaton Corporation" OR "Generac" when:2d'),
-    ("방산·조선", '"defense contract" OR "US Navy" OR "Lockheed Martin" OR "shipbuilding" when:2d'),
-    ("통신", '"5G" OR "6G" OR "T-Mobile" OR "Verizon" OR "telecom AI network" when:2d'),
-    ("화장품", '"K-beauty" OR "e.l.f. Beauty" OR "Estee Lauder" OR "cosmetics export" when:2d'),
+    ("AI·데이터센터", '"AI data center" OR "hyperscaler capex" OR "data center cooling" OR "cloud infrastructure" when:2d'),
+    ("로봇·자동화", '"industrial robotics" OR "humanoid robot" OR "robotics automation" OR "Tesla Optimus" when:2d'),
+    ("보안·네트워크", '"Palo Alto Networks" OR "CrowdStrike" OR "cybersecurity" OR "optical networking" when:2d'),
+    ("자동차·배터리", '"EV demand" OR "battery storage" OR "lithium" OR "Tesla" OR "automotive tariff" when:2d'),
+    ("바이오·제약", '"FDA approval" OR "Eli Lilly" OR "biotech" OR "Phase 3 trial" when:2d'),
+    ("원전·SMR", '"nuclear power" OR "small modular reactor" OR "uranium" OR "BWXT" OR "Constellation Energy" when:2d'),
+    ("전력망·전력기기", '"power grid" OR "transformer demand" OR "Eaton" OR "GE Vernova" OR "Quanta Services" when:2d'),
+    ("방산", '"defense contract" OR "Lockheed Martin" OR "RTX" OR "NATO defense spending" when:2d'),
+    ("조선·해양", '"shipbuilding" OR "US Navy" OR "HII" OR "offshore vessel" when:2d'),
+    ("우주항공·위성", '"Rocket Lab" OR "AST SpaceMobile" OR "satellite launch" OR "space economy" when:2d'),
+    ("금융·보험", '"US banks" OR "financial sector" OR "insurance stocks" OR "bank earnings" when:2d'),
+    ("통신·광통신", '"5G" OR "6G" OR "telecom network" OR "Arista Networks" OR "Ciena" when:2d'),
+    ("화장품·뷰티", '"e.l.f. Beauty" OR "Estee Lauder" OR "Ulta Beauty" OR "beauty retail" when:2d'),
+    ("에너지·소재", '"crude oil" OR "refining margins" OR "copper" OR "industrial metals" OR "materials stocks" when:2d'),
+    ("태양광·신재생", '"solar energy" OR "First Solar" OR "Enphase" OR "solar tariffs" OR "clean energy policy" when:2d'),
 ]
 
 KR_MAIN_QUERIES = [
     ("증시시황", '(코스피 OR 코스닥 OR 증시 마감 OR 외국인 순매수 OR 기관 순매수) when:1d'),
-    ("주도주·실적", '(삼성전자 OR SK하이닉스 OR 현대차 OR 한화에어로스페이스 OR 알테오젠 OR 에이피알) (주가 OR 실적 OR 수주 OR 급등 OR 목표가) when:1d'),
-    ("특징주·테마", '(특징주 OR 신고가 OR 상한가 OR 수급) (반도체 OR 로봇 OR 바이오 OR 방산 OR 원전 OR 보안) when:1d'),
+    ("주도주·실적", '(삼성전자 OR SK하이닉스 OR 한화에어로스페이스 OR HD현대중공업 OR LG에너지솔루션 OR LS ELECTRIC) (주가 OR 실적 OR 수주 OR 급등 OR 목표가) when:1d'),
+    ("특징주·테마", '(특징주 OR 신고가 OR 상한가 OR 수급) (반도체 OR 로봇 OR 바이오 OR 방산 OR 우주항공 OR 원전 OR 전력망 OR 2차전지 OR AI데이터센터 OR 태양광) when:1d'),
 ]
 
 KR_POLICY_QUERIES = [
     ("반도체·AI·로봇", '(산업통상자원부 OR 과기정통부 OR 정부) (반도체 OR AI OR 로봇 OR 첨단전략산업) (지원 OR 보조금 OR 예산 OR 확정) when:3d'),
-    ("통신·6G·인프라", '(과기정통부 OR 방통위 OR 정부) (통신 OR 6G OR 주파수 OR AI데이터센터 OR 망사용료) when:3d'),
-    ("원전·전력망", '(산업부 OR 한전 OR 정부) (원전 OR SMR OR 전력망 OR 데이터센터) (수주 OR 착공 OR 계획 OR 확정) when:3d'),
-    ("방산·조선·수출", '(방사청 OR 국방부 OR 산업부) (방산 OR K-방산 OR 조선 OR MRO OR 수출) (계약 OR 수주 OR 지원) when:3d'),
-    ("금융·밸류업·금리", '(금융위원회 OR 기재부 OR 한국은행) (밸류업 OR 기준금리 OR 세제 OR 배당 OR 공매도) when:3d'),
-    ("바이오·화장품·관세", '(복지부 OR 식약처 OR 정부) (바이오 OR 신약 OR K뷰티 OR 화장품 OR 관세 OR 수출지원) when:3d'),
+    ("AI데이터센터·통신", '(과기정통부 OR 산업부 OR 정부) (AI데이터센터 OR 데이터센터 OR 클라우드 OR 광통신 OR 6G) (투자 OR 구축 OR 지원 OR 확정) when:3d'),
+    ("원전·SMR", '(산업부 OR 한전 OR 정부) (원전 OR SMR OR 핵연료 OR 우라늄) (수주 OR 착공 OR 계획 OR 확정) when:3d'),
+    ("전력망·전력기기", '(산업부 OR 한전 OR 정부) (전력망 OR 송전 OR 변압기 OR 배전 OR 전력기기) (투자 OR 증설 OR 수주 OR 확정) when:3d'),
+    ("방산·조선·우주", '(방사청 OR 국방부 OR 산업부) (방산 OR K-방산 OR 조선 OR MRO OR 우주항공 OR 위성) (계약 OR 수주 OR 지원) when:3d'),
+    ("2차전지·ESS", '(산업부 OR 환경부 OR 정부) (2차전지 OR 배터리 OR ESS OR 전고체) (지원 OR 투자 OR 수출 OR 확정) when:3d'),
+    ("태양광·신재생", '(산업부 OR 환경부 OR 정부) (태양광 OR 재생에너지 OR 신재생에너지 OR 분산에너지) (보급 OR 입찰 OR 지원 OR 예산 OR 확정) when:3d'),
+    ("금융·에너지·소재", '(금융위원회 OR 기재부 OR 한국은행 OR 산업부) (밸류업 OR 기준금리 OR 정유 OR 구리 OR 철강 OR 소재) (정책 OR 세제 OR 지원 OR 확정) when:3d'),
 ]
-
-US_HOT_KW = [
-    "s&p", "nasdaq", "nvidia", "tsmc", "export", "tariff", "powell", "fed", "cpi", "yield",
-    "boston dynamics", "atlas", "optimus", "humanoid", "contract", "deal",
-    "fda", "approval", "hack", "breach", "surge", "jump",
-    "blackout", "grid", "nuclear", "navy", "defense", "6g", "spectrum", "k-beauty"
-]
-
-KR_MAIN_HOT_KW = [
-    "코스피", "코스닥", "외국인", "기관", "신고가", "급등", "실적", "수주",
-    "반도체", "HBM", "AI", "로봇", "방산", "원전", "바이오", "금리", "환율"
-]
-
-KR_POLICY_HOT_KW = [
-    "확정", "발표", "예산", "보조금", "지원", "수주", "계약",
-    "밸류업", "기준금리", "통과", "규제완화", "세액공제", "승인", "착공", "주파수"
-]
-
-KR_TIER1_PRESS = (
-    "네이버증권", "연합인포맥스", "연합뉴스", "한국경제", "매일경제", "서울경제",
-    "머니투데이", "이데일리", "파이낸셜뉴스", "조선비즈", "아시아경제", "헤럴드경제",
-    "SBS Biz", "한국경제TV", "MTN", "뉴시스", "뉴스1", "디지털타임스", "전자신문"
-)
 
 KR_NOISE_KW = (
     "[표]", "[공시]", "[코스닥공시]", "[유가증권공시]", "[인사]", "[부고]", "[포토]",
@@ -264,18 +283,7 @@ US_NOISE_PRESS = (
     "MarketBeat", "TipRanks", "Zacks", "Motley Fool"
 )
 
-SECTOR_TO_US_ETF = {
-    "로봇": "BOTZ",
-    "보안": "CIBR",
-    "자동차": "CARZ",
-    "바이오": "XBI",
-    "반도체": "SOXX",
-    "전력·원전": "GRID",
-    "방산·조선": "ITA",
-    "금융·보험": "XLF",
-    "통신": "IYZ",
-    "화장품": "ELF",
-}
+SECTOR_TO_US_ETF = {sector: cfg["etf"][0] for sector, cfg in US_SECTOR_CONFIG.items()}
 
 PRIORITY_RANK = {
     "👑 최우선 타깃": 1,
@@ -1537,20 +1545,27 @@ def build_rotation_ranking(df_kr, charts_map, us_chg_map):
 # V7.0: all weights are initial rules, not estimated probabilities.
 SECTOR_TERMS = {
     '반도체': ('반도체','hbm','semiconductor','nvidia','tsmc','micron','ai chip'),
-    '로봇': ('로봇','robot','optimus','humanoid'),
+    '로봇': ('로봇','robot','optimus','humanoid','automation'),
     '보안': ('사이버보안','정보보안','cybersecurity','palo alto','crowdstrike'),
-    '자동차': ('자동차','완성차','auto tariff','hyundai motor','vehicle','automotive'),
+    '자동차': ('자동차','완성차','auto tariff','hyundai motor','vehicle','automotive','ev'),
     '바이오': ('바이오','신약','제약','biotech','fda','drug','eli lilly'),
-    '전력·원전': ('전력','원전','전력망','nuclear','grid','data center power','generac'),
-    '방산·조선': ('방산','조선','shipbuilding','defense','us navy','lockheed'),
+    '원전·SMR': ('원전','smr','nuclear','uranium','원자로','핵연료'),
+    '전력기기·전력망': ('전력기기','전력망','변압기','송전','배전','smart grid','power grid','eaton','ge vernova'),
+    '방산': ('방산','defense','lockheed','missile','무기체계','유도무기'),
+    '우주항공·위성': ('우주항공','위성','발사체','satellite','space launch','rocket lab','ast spacemobile'),
+    '조선·해양플랜트': ('조선','해양플랜트','shipbuilding','offshore plant','lng carrier','us navy shipbuilding'),
     '금융·보험': ('금융','은행','보험','밸류업','banking','bank','financial','insurance'),
-    '통신': ('통신','6g','5g','telecom','spectrum','t-mobile'),
+    '통신서비스': ('통신서비스','통신사','5g','6g','telecom carrier','t-mobile','verizon'),
+    '네트워크·광통신': ('광통신','광트랜시버','네트워크 장비','optical networking','optical transceiver','arista','ciena'),
     '화장품': ('화장품','뷰티','cosmetics','k-beauty','estee lauder','e.l.f.'),
-    '2차전지': ('2차전지','이차전지','배터리','battery','lithium'),
-    'AI·소프트웨어': ('소프트웨어','인공지능','software','artificial intelligence','palantir'),
-    '우주항공': ('우주항공','위성','satellite','space launch'),
-    '에너지': ('정유','석유','oil refinery','crude oil','energy'),
+    '2차전지·ESS': ('2차전지','이차전지','배터리','battery','lithium','ess','energy storage'),
+    'AI·데이터센터': ('ai 데이터센터','ai data center','데이터센터','data center','cloud computing','냉각','liquid cooling','gpu server'),
+    '에너지·정유': ('정유','석유','원유','oil refinery','crude oil','petroleum','refining margin','oil and gas'),
+    '태양광·신재생': ('태양광','태양전지','태양광 모듈','solar','photovoltaic','renewable energy','clean energy'),
+    '소재·금속': ('소재','금속','구리','철강','알루미늄','copper','steel','aluminum','materials'),
 }
+# Additional search-only themes: no assumed equity membership.
+
 # Additional search-only themes: no assumed equity membership.
 EXTRA_US_NEWS = [('신규 테마', '"battery investment" OR "software contract" OR "satellite launch" OR "energy investment" when:2d')]
 EXTRA_POLICY = [('신규 테마', '(정부 OR 산업부 OR 과기정통부) (배터리 OR 우주항공 OR 소프트웨어 OR 에너지) (확정 OR 지원 OR 규제) when:3d')]
@@ -1671,6 +1686,126 @@ def lead_pairs(us, kr):
     )
 
 
+
+def _compound_return_pct(series, periods):
+    """Compound the latest N completed daily returns; return None if incomplete."""
+    if series is None:
+        return None
+    values = pd.to_numeric(pd.Series(series), errors='coerce').dropna().tail(int(periods))
+    if len(values) < int(periods):
+        return None
+    result = (float(np.prod(1.0 + values.to_numpy(dtype=float) / 100.0)) - 1.0) * 100.0
+    return result if np.isfinite(result) else None
+
+
+def _threshold_points(value, bands):
+    if value is None or not np.isfinite(value):
+        return None
+    for threshold, points in bands:
+        if value >= threshold:
+            return points
+    return 0
+
+
+def build_us_sector_leaders(histories, links):
+    """Create a separate 0-100 US sector leadership board.
+
+    The score is based only on US-listed operating-company leaders relative to
+    SPY plus leader breadth. ETF returns are displayed as context, not scored,
+    because some global thematic ETFs also hold Korean-listed securities.
+    Historical US-to-Korea validation is shown separately and remains a
+    prerequisite for the existing target-score US component.
+    """
+    benchmark = histories.get("SPY", pd.Series(dtype=float))
+    benchmark_returns = {n: _compound_return_pct(benchmark, n) for n in (1, 3, 5)}
+    link_map = {row.get("섹터"): row for row in (links or [])}
+    rows = []
+
+    for sector, cfg in US_SECTOR_CONFIG.items():
+        etf = cfg["etf"][0]
+        etf_hist = histories.get(etf, pd.Series(dtype=float))
+        etf_returns = {n: _compound_return_pct(etf_hist, n) for n in (1, 3, 5)}
+        leader_data = []
+        for symbol, name in cfg.get("leaders", []):
+            hist = histories.get(symbol, pd.Series(dtype=float))
+            vals = {n: _compound_return_pct(hist, n) for n in (1, 3, 5)}
+            if all(vals[n] is not None for n in (1, 3, 5)):
+                leader_data.append({"티커": symbol, "명칭": name, **{f"{n}일등락률_%": vals[n] for n in (1, 3, 5)}})
+
+        spy_ok = all(benchmark_returns[n] is not None for n in (1, 3, 5))
+        etf_ok = all(etf_returns[n] is not None for n in (1, 3, 5))
+        score = None
+        components = {}
+        breadth_1d = breadth_3d = leader_rel_1d = leader_rel_3d = leader_rel_5d = None
+        if spy_ok and len(leader_data) >= 2:
+            # Median company returns reduce the influence of a single outlier.
+            leader_rel_1d = float(np.median([x["1일등락률_%"] for x in leader_data])) - benchmark_returns[1]
+            leader_rel_3d = float(np.median([x["3일등락률_%"] for x in leader_data])) - benchmark_returns[3]
+            leader_rel_5d = float(np.median([x["5일등락률_%"] for x in leader_data])) - benchmark_returns[5]
+            momentum_points = (
+                _threshold_points(leader_rel_1d, [(1.5, 20), (0.5, 16), (0.0, 12), (-0.5, 6)])
+                + _threshold_points(leader_rel_3d, [(2.5, 20), (1.0, 16), (0.0, 12), (-1.0, 6)])
+                + _threshold_points(leader_rel_5d, [(3.0, 20), (1.5, 16), (0.0, 12), (-1.5, 6)])
+            )
+            breadth_1d = 100.0 * sum(x["1일등락률_%"] > 0 for x in leader_data) / len(leader_data)
+            breadth_3d = 100.0 * sum(x["3일등락률_%"] > 0 for x in leader_data) / len(leader_data)
+            breadth_points = (
+                _threshold_points(breadth_1d, [(80, 20), (60, 16), (50, 12), (40, 6)])
+                + _threshold_points(breadth_3d, [(80, 20), (60, 16), (50, 12), (40, 6)])
+            )
+            score = float(momentum_points + breadth_points)
+            components = {"미국대표기업상대강도_1·3·5일": int(momentum_points), "미국대표기업상승확산_1·3일": int(breadth_points)}
+
+        link = link_map.get(sector, {})
+        detail = link.get("연계상세", [])
+        validated = [x for x in detail if x.get("연계확인") is True and int(x.get("표본") or 0) >= 30]
+        required_valid = max(2, math.ceil(len(cfg.get("leaders", [])) * 0.5))
+        kr_validation = len(validated) >= required_valid
+        latest_stamps = []
+        for symbol in [etf] + [x[0] for x in cfg.get("leaders", [])]:
+            hist = histories.get(symbol)
+            if hist is not None and not hist.empty:
+                latest_stamps.append(hist.index[-1])
+        latest_stamp = max(latest_stamps) if latest_stamps else None
+        if score is None:
+            state = "미국 대표기업 데이터 부족"
+        elif score >= 70:
+            state = "미국 선행 강세"
+        elif score >= 45:
+            state = "미국 선행 중립"
+        else:
+            state = "미국 선행 약세"
+        rows.append({
+            "섹터": sector, "미국대표ETF": etf,
+            "미국ETF1일_%": round(etf_returns[1], 3) if etf_returns[1] is not None else None,
+            "미국ETF3일_%": round(etf_returns[3], 3) if etf_returns[3] is not None else None,
+            "미국ETF5일_%": round(etf_returns[5], 3) if etf_returns[5] is not None else None,
+            "미국ETF_대SPY_1일_%p": round(etf_returns[1] - benchmark_returns[1], 3) if etf_ok and spy_ok else None,
+            "미국대표기업상승비율_1일_%": round(breadth_1d, 1) if breadth_1d is not None else None,
+            "미국대표기업상승비율_3일_%": round(breadth_3d, 1) if breadth_3d is not None else None,
+            "미국대표기업상대강도_1일_%p": round(leader_rel_1d, 3) if leader_rel_1d is not None else None,
+            "미국대표기업상대강도_3일_%p": round(leader_rel_3d, 3) if leader_rel_3d is not None else None,
+            "미국대표기업상대강도_5일_%p": round(leader_rel_5d, 3) if leader_rel_5d is not None else None,
+            "미국선행점수": round(score, 1) if score is not None else None,
+            "미국선행상태": state,
+            "미국프록시등급": cfg.get("quality", "미분류"),
+            "미국프록시설명": cfg.get("note", ""),
+            "미국데이터커버리지": f"ETF {'확인' if etf_ok else '미확인'} · 미국 대표기업 {len(leader_data)}/{len(cfg.get('leaders', []))} · SPY {'확인' if spy_ok else '미확인'}",
+            "한국시차검증": kr_validation,
+            "한국시차검증통과종목수": len(validated),
+            "한국시차검증필요종목수": required_valid,
+            "한국시차검증상태": "과거 선행성 검증 통과" if kr_validation else "과거 선행성 미검증",
+            "미국기준시각": str(pd.Timestamp(latest_stamp).tz_convert(KST)) if latest_stamp is not None else None,
+            "점수구성": components,
+            "미국대표기업상세": leader_data,
+        })
+
+    rows.sort(key=lambda x: (x["미국선행점수"] is not None, x["미국선행점수"] if x["미국선행점수"] is not None else -1), reverse=True)
+    for i, row in enumerate(rows, 1):
+        row["미국선행순위"] = i if row["미국선행점수"] is not None else None
+    return rows
+
+
 def build_us_links(kr_rows, charts, histories, asof=None):
     """Validate historical US-to-KR lead/lag and isolate fresh, not-yet-reflected US closes."""
     now = pd.Timestamp(asof or datetime.now(KST))
@@ -1705,7 +1840,10 @@ def build_us_links(kr_rows, charts, histories, asof=None):
                 kr_returns.append(close.pct_change(fill_method=None) * 100.0)
         kr = pd.concat(kr_returns, axis=1).dropna().mean(axis=1) if len(kr_returns) >= 2 else pd.Series(dtype=float)
 
-        symbols = [symbol for watch_sector, symbol, _ in US_WATCHLIST if watch_sector == sector]
+        sector_cfg = US_SECTOR_CONFIG.get(sector, {})
+        symbols = [symbol for symbol, _ in sector_cfg.get("leaders", [])]
+        if not symbols:
+            symbols = [symbol for watch_sector, symbol, _ in US_WATCHLIST if watch_sector == sector]
         rows = []
         last_kr_close = None
         if not kr.empty:
@@ -2344,7 +2482,7 @@ def run_cloud_scan(universe=None) -> dict:
         us_news_lists = list(ex.map(fetch_us_news, US_NEWS_QUERIES + EXTRA_US_NEWS))
         kr_policy_lists = list(ex.map(fetch_kr_policy_news, KR_POLICY_QUERIES + EXTRA_POLICY))
         kr_results = list(ex.map(analyze_kr_item, universe))
-        syms = [sym for sec,sym,_ in US_WATCHLIST if sec != "매크로"]
+        syms = list(dict.fromkeys([sym for sec,sym,_ in US_WATCHLIST if sec != "매크로"] + ["SPY"]))
         histories = dict(zip(syms, ex.map(fetch_us_history, syms)))
         night_row = fut_night.result()
         kr_main_rows = fut_kr_main.result()
@@ -2441,6 +2579,7 @@ def run_cloud_scan(universe=None) -> dict:
         idx_sig = f"🟡 [지수 관망/섹터 선별] {nq_tag}{night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
 
     links = build_us_links(kr_rows, charts_map, histories)
+    us_sector_leaders = build_us_sector_leaders(histories, links)
     latest_us_close = max((series.index[-1] for series in histories.values() if series is not None and not series.empty), default=None)
     us_session_status = us_market_session_status(datetime.now(KST), latest_us_close)
     supply_stocks, supply_sectors = build_supply_rankings(kr_rows, charts_map, sector_ranking, rotation_meta, links)
@@ -2451,10 +2590,10 @@ def run_cloud_scan(universe=None) -> dict:
     apply_integrated_ranking(kr_rows, links, event_scores, market_risk, market_known)
     df_kr = (pd.DataFrame(kr_rows).sort_values(['_rank','통합점수','기술환산점수','수급평가점수','거래량배수'],ascending=[True,False,False,False,False],na_position='last').drop(columns=['_rank']).reset_index(drop=True))
     return {
-        "version": "V8.2.1 Cloud · 단일 100점 정밀체계 · 시차 병합 핫픽스",
+        "version": "V8.3 Cloud · 19대 섹터 선행 분석 · 원전/전력 분리",
         "us_market_status": us_session_status,
         "supply_stocks":supply_stocks,"supply_sectors":supply_sectors,
-        "us_links": links, "events": events, "event_scores":event_scores,
+        "us_links": links, "us_sector_leaders": us_sector_leaders, "events": events, "event_scores":event_scores,
         "market_risk":bool(market_risk), "market_known":bool(market_known),
         "universe":list(universe),
         "updated_at": now_str,
