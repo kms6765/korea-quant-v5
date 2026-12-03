@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.3 Cloud — 19대 섹터 선행 분석 · 단일 100점 체계
+Korea Quant V8.4 Cloud — 통합 데이터 품질 검증 · 19대 섹터 선행
 """
 import html
 from urllib.parse import urlparse
@@ -12,7 +12,7 @@ import streamlit as st
 from v5_cloud_scanner import run_cloud_scan, KR_UNIVERSE, parse_universe_csv, run_backtest
 
 st.set_page_config(
-    page_title="Korea Quant V8.3",
+    page_title="Korea Quant V8.4",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -77,7 +77,7 @@ st.markdown(
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v82(universe) -> dict:
+def get_cached_scan_v84(universe) -> dict:
     return run_cloud_scan(universe)
 
 
@@ -275,7 +275,7 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     st.plotly_chart(fig, use_container_width=True, key=f"{key_prefix}_{code}")
 
 
-st.markdown("### 📡 Korea Quant V8.3 Cloud")
+st.markdown("### 📡 Korea Quant V8.4 Cloud")
 st.caption("단일 100점 체계 · 확인된 데이터만 반영 · 부분 데이터는 확인 범위와 함께 표시")
 
 universe = tuple(KR_UNIVERSE)
@@ -297,14 +297,14 @@ if st.session_state.get("custom_universe") is not None:
 col_btn, col_info = st.columns([1.15, 1.85])
 with col_btn:
     if st.button("🔄 지금 다시 스캔", use_container_width=True, type="primary"):
-        get_cached_scan_v82.clear()
+        get_cached_scan_v84.clear()
         st.rerun()
 
 with st.spinner(f"{len(universe)}종목 단일 100점 정밀 채점·수급·메인뉴스 스캔 중..."):
-    data = get_cached_scan_v82(universe)
+    data = get_cached_scan_v84(universe)
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.3 · 19대 섹터 선행 분석 · 단일 100점 만점")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.4 · 통합 데이터 품질 검증 · 단일 100점 만점")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
@@ -397,6 +397,20 @@ with st.expander(f"ℹ️ 분석 상태 ({coverage.get('valid',len(df_kr))}/{cov
     st.caption("단일 100점 체계: 기술 75 + 개별수급 15 + 국내 섹터 순환 6 + 검증된 신규 미국 세션 4. 확인된 항목의 배점 합계를 분모로 100점 환산하며, 과열 감점은 별도 반영합니다. 미확인 항목은 0점으로 채우지 않습니다.")
     if not failed.empty:
         st.dataframe(failed[["섹터", "종목명", "데이터상태"]], hide_index=True, use_container_width=True)
+
+dq_summary = data.get("data_quality", {})
+dq_state = dq_summary.get("전체판정", "미확인")
+dq_counts = dq_summary.get("요약", {})
+dq_message = (
+    f"🩺 통합 데이터 진단: {dq_state} · 통과 {dq_counts.get('PASS', 0)} · "
+    f"주의 {dq_counts.get('WARN', 0)} · 오류 {dq_counts.get('FAIL', 0)}"
+)
+if dq_state == "FAIL":
+    st.error(dq_message + " · 검증·설정 탭에서 오류 상세를 확인하세요.")
+elif dq_state == "WARN":
+    st.warning(dq_message + " · 검증·설정 탭에서 누락·지연 데이터를 확인하세요.")
+elif dq_state == "PASS":
+    st.success(dq_message + " · 검증·설정 탭에서 전체 결과를 확인할 수 있습니다.")
 
 if df_kr.empty:
     st.warning("분석 가능한 확정 일봉이 없습니다. [지금 다시 스캔]을 눌러주세요.")
@@ -808,12 +822,87 @@ with tab_supply:
 with tab_lab:
     lab_mode = st.radio(
         "도구 선택",
-        ["🧪 단기 백테스트", "🔗 시차·이벤트 분석", "💾 CSV 저장·종목확장"],
+        ["🩺 통합 데이터 진단", "🔗 시차·이벤트 분석", "💾 CSV 저장·종목확장", "🧪 단기 백테스트 (후순위)"],
         horizontal=True,
         label_visibility="collapsed",
     )
 
-    if lab_mode == "🧪 단기 백테스트":
+    if lab_mode == "🩺 통합 데이터 진단":
+        dq = data.get("data_quality", {})
+        status = dq.get("전체판정", "미확인")
+        summary = dq.get("요약", {})
+        st.markdown("##### 🩺 전체 데이터 통합 진단")
+        st.caption(
+            f"스캔 {data.get('updated_at', '-')} · 진단 {dq.get('생성시각', '-')} · "
+            "검증 화면은 현재 스캔 결과를 읽기만 하며 점수·순위·타깃 계산을 변경하지 않습니다."
+        )
+        if status == "PASS":
+            st.success("전체 진단: 정상 — 검사한 데이터·점수·위험관리 항목에서 구조적 오류가 발견되지 않았습니다.")
+        elif status == "FAIL":
+            st.error("전체 진단: 오류 발견 — 점수 또는 데이터 구조의 정합성 오류를 우선 수정해야 합니다.")
+        elif status == "WARN":
+            st.warning("전체 진단: 일부 확인 필요 — 외부 데이터 지연·결측 또는 시차 검증 미통과 항목이 있습니다.")
+        else:
+            st.info("통합 진단 결과가 없습니다. 다시 스캔해 주세요.")
+
+        q1, q2, q3, q4 = st.columns(4)
+        q1.metric("전체 검사", sum(summary.values()) if summary else 0)
+        q2.metric("통과", summary.get("PASS", 0))
+        q3.metric("주의", summary.get("WARN", 0))
+        q4.metric("오류", summary.get("FAIL", 0))
+
+        st.markdown("##### 영역별 진단")
+        categories = pd.DataFrame(dq.get("영역별요약", []))
+        if not categories.empty:
+            st.dataframe(categories, hide_index=True, use_container_width=True)
+        else:
+            st.info("영역별 진단 자료가 없습니다.")
+
+        st.markdown("##### 수정이 필요한 항목")
+        issues = pd.DataFrame(dq.get("문제목록", []))
+        if issues.empty:
+            st.success("현재 검사 기준에서 경고·오류 항목이 없습니다.")
+        else:
+            issue_filter = st.selectbox(
+                "문제 유형", ["전체", "FAIL만", "WARN만"], key="v84_issue_filter"
+            )
+            issue_view = issues.copy()
+            if issue_filter == "FAIL만":
+                issue_view = issue_view[issue_view["판정"] == "FAIL"]
+            elif issue_filter == "WARN만":
+                issue_view = issue_view[issue_view["판정"] == "WARN"]
+            st.dataframe(issue_view, hide_index=True, use_container_width=True)
+
+        with st.expander("전체 검사 항목 보기"):
+            checks = pd.DataFrame(dq.get("검사결과", []))
+            if not checks.empty:
+                st.dataframe(checks, hide_index=True, use_container_width=True)
+            else:
+                st.info("검사 결과가 없습니다.")
+
+        if not issues.empty:
+            st.download_button(
+                "진단 문제 목록 CSV",
+                issues.to_csv(index=False).encode("utf-8-sig"),
+                "korea_quant_v84_issues.csv",
+                "text/csv",
+                use_container_width=True,
+            )
+        if not categories.empty:
+            st.download_button(
+                "영역별 진단 CSV",
+                categories.to_csv(index=False).encode("utf-8-sig"),
+                "korea_quant_v84_data_health.csv",
+                "text/csv",
+                use_container_width=True,
+            )
+        st.info(
+            "주의: PASS는 현재 스캔에서 정의된 구조·정합성 검사를 통과했다는 뜻입니다. "
+            "미국→한국 선행성이 통과하지 않은 섹터는 오류로 취급하지 않고 WARN/미검증으로 남기며, "
+            "실시간 외부 API의 장기 안정성이나 투자 성과를 보증하지 않습니다."
+        )
+
+    elif lab_mode == "🧪 단기 백테스트 (후순위)":
         st.caption("신호일 확정 종가 평가 → 다음 거래일 시가 진입 → 1·3·5·10거래일 청산. 과거 투자자 수급·뉴스 스냅샷은 저장되어 있지 않으므로 기술 가격·거래량 점수만 검증합니다.")
         options = {r[1]: r for r in universe}
         with st.form("backtest_v82"):

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.3 Cloud Engine — 19대 섹터 선행 분석 및 원전·전력 분리
+Korea Quant V8.4 Cloud Engine — 통합 데이터 품질 검증 및 19대 섹터 선행
 기술 75 + 개별수급 15 + 섹터·미국 10, 확인 배점 기준 100점 환산.
 가중치와 임계값은 백테스트 전 초기 설정이다.
 """
@@ -1791,6 +1791,17 @@ def build_us_sector_leaders(histories, links):
             "미국프록시등급": cfg.get("quality", "미분류"),
             "미국프록시설명": cfg.get("note", ""),
             "미국데이터커버리지": f"ETF {'확인' if etf_ok else '미확인'} · 미국 대표기업 {len(leader_data)}/{len(cfg.get('leaders', []))} · SPY {'확인' if spy_ok else '미확인'}",
+            "미국대표기업확인수": len(leader_data),
+            "미국대표기업필요수": len(cfg.get("leaders", [])),
+            "미국대표기업커버리지_%": round(len(leader_data) / max(1, len(cfg.get("leaders", []))) * 100.0, 1),
+            "미국ETF데이터확인": bool(etf_ok),
+            "SPY데이터확인": bool(spy_ok),
+            "미국선행점수산정사유": (
+                "SPY 및 미국 대표기업 2개 이상, 1·3·5일 수익률 확보"
+                if score is not None else
+                "SPY 1·3·5일 수익률 부족" if not spy_ok else
+                f"미국 대표기업 유효 데이터 부족 ({len(leader_data)}/{len(cfg.get('leaders', []))}, 최소 2개 필요)"
+            ),
             "한국시차검증": kr_validation,
             "한국시차검증통과종목수": len(validated),
             "한국시차검증필요종목수": required_valid,
@@ -2470,6 +2481,432 @@ def attach_supply_to_targets(kr_rows, supply_stocks):
     return kr_rows
 
 
+
+def build_integrated_data_quality(
+    universe, kr_rows, charts_map, us_quotes, histories,
+    us_sector_leaders, us_links, supply_stocks, supply_sectors,
+    sector_ranking, us_news=None, kr_news=None, policy_news=None,
+    asof=None,
+):
+    """Build a read-only, end-to-end data-quality report for the current scan.
+
+    This report does not alter ranking or score values. It distinguishes
+    structural failures from expected market-data gaps/latency.
+    """
+    now = pd.Timestamp(asof or datetime.now(KST))
+    if now.tzinfo is None:
+        now = now.tz_localize(KST)
+    else:
+        now = now.tz_convert(KST)
+
+    checks = []
+    issues = []
+
+    def finite(value):
+        try:
+            return value is not None and pd.notna(value) and np.isfinite(float(value))
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    def add(category, item, actual, expected, status, detail, action=""):
+        row = {
+            "영역": str(category), "검사항목": str(item),
+            "현재값": str(actual), "기준": str(expected),
+            "판정": status, "상세": str(detail), "권장조치": str(action),
+        }
+        checks.append(row)
+        if status in ("FAIL", "WARN"):
+            issues.append(row.copy())
+
+    # 1) Universe and mapping integrity.
+    universe = list(universe or [])
+    codes = [str(item[1]).zfill(6) for item in universe if len(item) >= 4]
+    sectors = {str(item[0]) for item in universe if len(item) >= 4}
+    duplicate_codes = sorted({code for code in codes if codes.count(code) > 1})
+    expected_sectors = set(US_SECTOR_CONFIG)
+    missing_sectors = sorted(expected_sectors - sectors)
+    extra_sectors = sorted(sectors - expected_sectors)
+    add("유니버스·매핑", "국내 종목코드 중복", len(duplicate_codes), 0,
+        "FAIL" if duplicate_codes else "PASS",
+        ", ".join(duplicate_codes[:10]) if duplicate_codes else "중복 종목코드 없음",
+        "중복 코드를 제거하고 종목별 섹터를 하나로 확정")
+    add("유니버스·매핑", "기본 19개 섹터 매핑", f"{len(expected_sectors - set(missing_sectors))}/{len(expected_sectors)}",
+        f"{len(expected_sectors)}/{len(expected_sectors)}",
+        "FAIL" if missing_sectors else "PASS",
+        f"누락: {', '.join(missing_sectors) if missing_sectors else '없음'}; 사용자 추가 섹터: {', '.join(extra_sectors) if extra_sectors else '없음'}",
+        "기본 섹터 누락 시 유니버스 CSV의 섹터명을 확인")
+    add("유니버스·매핑", "미국 선행 섹터 설정", len(US_SECTOR_CONFIG), 19,
+        "PASS" if len(US_SECTOR_CONFIG) == 19 else "FAIL",
+        f"설정된 섹터: {len(US_SECTOR_CONFIG)}개",
+        "US_SECTOR_CONFIG의 섹터 정의를 확인")
+    add("유니버스·매핑", "미국 감시 티커 중복", len(set(x[1] for x in US_WATCHLIST)), len(US_WATCHLIST),
+        "PASS" if len(set(x[1] for x in US_WATCHLIST)) == len(US_WATCHLIST) else "FAIL",
+        "티커 중복 없음" if len(set(x[1] for x in US_WATCHLIST)) == len(US_WATCHLIST) else "중복 티커가 존재함",
+        "US_WATCHLIST에서 중복 티커 제거")
+
+    # 2) Korean price and chart coverage.
+    kr_rows = list(kr_rows or [])
+    charts_map = charts_map or {}
+    kr_total = len(universe)
+    kr_price_ok = [r for r in kr_rows if finite(r.get("기술점수75")) and finite(r.get("현재가"))]
+    chart_ok = []
+    chart_missing = []
+    chart_bad = []
+    latest_kr_dates = []
+    for row in kr_rows:
+        code = str(row.get("종목코드", ""))
+        bars = charts_map.get(code, []) or []
+        if not bars:
+            chart_missing.append(code)
+            continue
+        try:
+            frame = pd.DataFrame(bars)
+            if not {"date", "close", "volume"}.issubset(frame.columns):
+                chart_bad.append(code)
+                continue
+            frame["close"] = pd.to_numeric(frame["close"], errors="coerce")
+            frame["volume"] = pd.to_numeric(frame["volume"], errors="coerce")
+            dates = pd.to_datetime(frame["date"], errors="coerce")
+            if frame.empty or dates.isna().any() or frame["close"].isna().any() or (frame["close"] <= 0).any() or frame["volume"].isna().any() or (frame["volume"] < 0).any():
+                chart_bad.append(code)
+                continue
+            if dates.duplicated().any() or not dates.is_monotonic_increasing:
+                chart_bad.append(code)
+                continue
+            if len(frame) < 30:
+                chart_bad.append(code)
+                continue
+            latest_date = dates.iloc[-1].strftime("%Y-%m-%d")
+            latest_kr_dates.append(latest_date)
+            if str(row.get("기준일", "")) and str(row.get("기준일")) != latest_date:
+                chart_bad.append(code)
+                continue
+            chart_ok.append(code)
+        except Exception:
+            chart_bad.append(code)
+
+    add("국내 가격·차트", "기술점수 산출 종목", len(kr_price_ok), kr_total,
+        "PASS" if kr_total and len(kr_price_ok) == kr_total else "WARN",
+        f"전체 {kr_total}종목 중 {len(kr_price_ok)}종목의 기술점수와 현재가 확인",
+        "가격 API 실패 종목은 네이버·Yahoo 대체 경로와 종목코드를 확인")
+    add("국내 가격·차트", "차트 데이터 유효성", len(chart_ok), len(kr_rows),
+        "PASS" if kr_rows and len(chart_ok) == len(kr_rows) else "WARN",
+        f"차트 없음 {len(chart_missing)}종목 · 형식/날짜/가격 오류 {len(chart_bad)}종목",
+        "차트 날짜·종가·거래량과 종목 기준일을 대조")
+    for code in chart_missing:
+        add("국내 가격·차트", f"차트 누락 {code}", "미수집", "30개 이상 유효 일봉", "WARN",
+            "해당 종목의 차트 데이터가 비어 있음", "네이버 OHLCV 및 Yahoo 대체 경로 응답 확인")
+    for code in chart_bad:
+        add("국내 가격·차트", f"차트 형식/기준일 오류 {code}", "검증 실패", "날짜·종가·거래량 정상 및 기준일 일치", "WARN",
+            "중복 날짜, 비정상 값, 짧은 이력 또는 종목 기준일과 차트 마지막 날짜 불일치", "원천 일봉을 다시 수집하고 기준일 정렬 확인")
+    unique_kr_dates = sorted(set(latest_kr_dates))
+    add("국내 가격·차트", "국내 가격 기준일 일치", len(unique_kr_dates), 1,
+        "PASS" if len(unique_kr_dates) == 1 else ("WARN" if unique_kr_dates else "FAIL"),
+        f"확인된 최신 기준일: {', '.join(unique_kr_dates[-5:]) if unique_kr_dates else '없음'}",
+        "동일 거래일 기준의 종목만 섹터 순환·수급 비교에 사용")
+    latest_kr = max((pd.Timestamp(x) for x in latest_kr_dates), default=None)
+    kr_age = (now.normalize().tz_localize(None) - latest_kr).days if latest_kr is not None else None
+    add("국내 가격·차트", "국내 가격 최신성", kr_age if kr_age is not None else "미확인", "7 calendar days 이하",
+        "PASS" if kr_age is not None and 0 <= kr_age <= 7 else "WARN",
+        f"최근 확정 일봉 {latest_kr.date() if latest_kr is not None else '없음'}",
+        "휴장일을 감안해도 7일 초과면 원천 데이터 지연을 확인")
+
+    # 3) US quotes and historical price coverage.
+    us_quotes = list(us_quotes or [])
+    quote_map = {str(row.get("티커")): row for row in us_quotes}
+    expected_quote_symbols = {str(row[1]) for row in US_WATCHLIST}
+    quote_ok = {sym for sym in expected_quote_symbols if quote_map.get(sym, {}).get("상태") == "OK"
+                and finite(quote_map.get(sym, {}).get("현재가")) and float(quote_map.get(sym, {}).get("현재가")) > 0}
+    quote_missing = sorted(expected_quote_symbols - quote_ok)
+    add("미국 가격 데이터", "미국 감시 티커 현재가", f"{len(quote_ok)}/{len(expected_quote_symbols)}",
+        f"{len(expected_quote_symbols)}/{len(expected_quote_symbols)}",
+        "PASS" if len(quote_ok) == len(expected_quote_symbols) else "WARN",
+        f"미확인 티커: {', '.join(quote_missing[:15]) if quote_missing else '없음'}",
+        "티커별 상태·시세시각을 확인하고 실패 티커만 재조회")
+    for symbol in quote_missing:
+        quote_row = quote_map.get(symbol, {})
+        add("미국 가격 데이터", f"현재가 누락 {symbol}", quote_row.get("상태", "응답 없음"), "상태 OK 및 양수 현재가", "WARN",
+            f"티커 {symbol}의 현재가가 유효하지 않음", "해당 티커의 Yahoo 응답 상태·정규장 시각 확인")
+    histories = histories or {}
+    expected_history_symbols = {str(row[1]) for row in US_WATCHLIST if row[0] != "매크로"} | {"SPY"}
+    history_ok = {}
+    history_short = []
+    history_stale = []
+    for symbol in sorted(expected_history_symbols):
+        series = histories.get(symbol)
+        if series is None or len(series) < 6:
+            history_short.append(symbol)
+            continue
+        try:
+            idx = pd.DatetimeIndex(pd.to_datetime(series.index, errors="coerce", utc=True))
+            valid = idx[~idx.isna()]
+            if len(valid) < 6:
+                history_short.append(symbol)
+                continue
+            latest_stamp = valid.max()
+            age = now.tz_convert("UTC") - latest_stamp
+            if age < pd.Timedelta(minutes=-5):
+                history_stale.append(f"{symbol}(미래시각)")
+                continue
+            if age > pd.Timedelta(days=4):
+                history_stale.append(f"{symbol}({age.days}일)")
+                continue
+            history_ok[symbol] = latest_stamp
+        except Exception:
+            history_short.append(symbol)
+    add("미국 가격 데이터", "미국 종목·ETF 이력", f"{len(history_ok)}/{len(expected_history_symbols)}",
+        f"{len(expected_history_symbols)}/{len(expected_history_symbols)}",
+        "PASS" if len(history_ok) == len(expected_history_symbols) else "WARN",
+        f"이력 부족 {len(history_short)}개 · 최신성 초과 {len(history_stale)}개",
+        "이력 부족·지연 티커를 별도로 재수집하고 점수는 확인된 티커만 사용")
+    for symbol in history_short:
+        add("미국 가격 데이터", f"이력 부족 {symbol}", len(histories.get(symbol, [])) if histories.get(symbol) is not None else 0,
+            "최소 6개 일간 수익률", "WARN", f"{symbol}의 1·3·5일 수익률 산출용 이력이 부족함",
+            "티커·거래정지·상장일·Yahoo chart 응답 확인")
+    for item in history_stale:
+        add("미국 가격 데이터", f"이력 최신성 초과 {item}", "최신성 기준 초과", "최근 4일 이내 확정 종가", "WARN",
+            "주말·공휴일·조기폐장 캘린더와 실제 최신 종가를 대조해야 함",
+            "시장 휴장 여부를 확인하고 휴장이 아닌 경우 이력 재수집")
+    if history_stale:
+        add("미국 가격 데이터", "미국 이력 최신성 초과", len(history_stale), 0, "WARN",
+            ", ".join(history_stale[:15]), "주말·공휴일·조기폐장 여부와 마지막 정규장 종가를 대조")
+
+    # 4) US sector leader board and US->KR historical link validation.
+    leaders = list(us_sector_leaders or [])
+    leader_map = {str(row.get("섹터")): row for row in leaders}
+    leader_sectors = set(leader_map)
+    missing_leader_sectors = sorted(expected_sectors - leader_sectors)
+    score_ready = sum(finite(row.get("미국선행점수")) for row in leaders)
+    leader_data_ready = sum(int(row.get("미국대표기업확인수") or 0) >= 2 and bool(row.get("SPY데이터확인")) for row in leaders)
+    add("미국 섹터 선행", "19개 섹터 보드 생성", f"{len(leader_sectors & expected_sectors)}/19", "19/19",
+        "PASS" if not missing_leader_sectors and len(leader_sectors) == 19 else ("WARN" if leader_sectors else "FAIL"),
+        f"누락 섹터: {', '.join(missing_leader_sectors) if missing_leader_sectors else '없음'}",
+        "US_SECTOR_CONFIG와 미국 선행 보드 생성 결과의 섹터 키를 대조")
+    add("미국 섹터 선행", "미국 선행점수 산출", f"{score_ready}/{len(leaders)}", f"{len(leaders)}/{len(leaders)}",
+        "PASS" if leaders and score_ready == len(leaders) else "WARN",
+        f"미국 대표기업·SPY 데이터 요건 충족 {leader_data_ready}/{len(leaders)}개 섹터",
+        "섹터별 대표기업 데이터 커버리지와 SPY 이력을 확인")
+    for sector in sorted(expected_sectors):
+        leader = leader_map.get(sector, {})
+        available_n = int(leader.get("미국대표기업확인수") or 0)
+        required_n = int(leader.get("미국대표기업필요수") or len(US_SECTOR_CONFIG[sector].get("leaders", [])))
+        leader_status = "PASS" if finite(leader.get("미국선행점수")) else "WARN"
+        add("미국 섹터 선행", f"대표기업 데이터 {sector}", f"{available_n}/{required_n}",
+            "최소 2개 기업 + SPY 1·3·5일 이력", leader_status,
+            leader.get("미국선행점수산정사유", "섹터 데이터 없음"),
+            "해당 섹터 미국 대표기업의 상장상태·티커·가격 이력 확인")
+    links = list(us_links or [])
+    link_map = {str(row.get("섹터")): row for row in links}
+    link_sectors = set(link_map)
+    validated_symbols = sum(
+        1 for link in links for item in (link.get("연계상세") or [])
+        if item.get("연계확인") is True and int(item.get("표본") or 0) >= 30
+    )
+    total_link_symbols = sum(len(US_SECTOR_CONFIG.get(str(link.get("섹터")), {}).get("leaders", [])) for link in links)
+    validated_sectors = sum(
+        1 for sector, link in link_map.items()
+        if sum(1 for item in (link.get("연계상세") or []) if item.get("연계확인") is True and int(item.get("표본") or 0) >= 30)
+        >= max(2, math.ceil(len(US_SECTOR_CONFIG.get(sector, {}).get("leaders", [])) * 0.5))
+    )
+    add("미국→한국 시차", "섹터별 시차 연계 계산", f"{len(link_sectors & expected_sectors)}/19", "19/19",
+        "PASS" if expected_sectors.issubset(link_sectors) else "WARN",
+        f"검증 통과 미국 대표기업 {validated_symbols}/{total_link_symbols} · 시차 검증 통과 섹터 {validated_sectors}/{len(expected_sectors)}",
+        "미국 상장 운영기업별 표본·학습상관·검증상관을 확인; 통과하지 않은 섹터는 점수 제외")
+    add("미국→한국 시차", "과거 선행성 검증 통과 섹터", validated_sectors, f"최대 {len(expected_sectors)}",
+        "PASS" if validated_sectors > 0 else "WARN",
+        "검증 통과 섹터가 없으면 미국 가격은 참고용으로만 사용",
+        "표본 수·학습/검증 구간·상관 방향을 확인하고 통과 기준은 임의 완화하지 않음")
+    for sector in sorted(expected_sectors):
+        link = link_map.get(sector, {})
+        detail = link.get("연계상세") or []
+        passed = [item for item in detail if item.get("연계확인") is True and int(item.get("표본") or 0) >= 30]
+        required = max(2, math.ceil(len(US_SECTOR_CONFIG[sector].get("leaders", [])) * 0.5))
+        add("미국→한국 시차", f"과거 연계 검증 {sector}", f"{len(passed)}/{len(US_SECTOR_CONFIG[sector].get('leaders', []))}",
+            f"{required}개 이상 검증 통과", "PASS" if len(passed) >= required else "WARN",
+            link.get("미국연계상태", "연계 데이터 없음"),
+            "미국 종목별 표본·학습상관·검증상관을 확인; 상관 기준을 결과에 맞춰 임의 변경하지 않음")
+
+    # 5) Korean investor supply and sector rotation coverage.
+    supply_stocks = list(supply_stocks or [])
+    supply_sectors = list(supply_sectors or [])
+    supply_valid = sum(row.get("수급비교가능") is True for row in supply_stocks)
+    add("국내 수급", "종목별 외인·기관 수급", f"{supply_valid}/{len(supply_stocks)}",
+        f"{len(supply_stocks)}/{len(supply_stocks)}",
+        "PASS" if supply_stocks and supply_valid == len(supply_stocks) else "WARN",
+        "각 종목의 수급 기준일·응답 최신일·가격 기준일을 비교",
+        "수급 미확인 종목은 원천 응답과 날짜 정합성 진단을 확인")
+    for row in supply_stocks:
+        if row.get("수급비교가능") is not True:
+            code = str(row.get("종목코드", ""))
+            add("국내 수급", f"수급 미확인 {row.get('종목명', code)}({code})",
+                row.get("수급상태", "미확인"), "외인·기관 3거래일 연속 + 가격일자 정합",
+                "WARN", row.get("수급오류요약") or row.get("수급상태상세") or "수급 미확인",
+                "수급 응답 최신일·가격일자 샘플·조회경로를 확인")
+    sector_supply_valid = sum(finite(row.get("국내섹터수급점수")) for row in supply_sectors)
+    add("국내 수급", "국내 섹터 수급 점수", f"{sector_supply_valid}/{len(supply_sectors)}",
+        f"{len(supply_sectors)}/{len(supply_sectors)}",
+        "PASS" if supply_sectors and sector_supply_valid == len(supply_sectors) else "WARN",
+        "섹터별 최소 수급 표본과 거래대금·매수 확산 확인",
+        "표본이 부족한 섹터는 미산정으로 유지하고 종목별 수급 커버리지를 확인")
+    for row in supply_sectors:
+        if not finite(row.get("국내섹터수급점수")):
+            add("국내 수급", f"섹터 수급 미산정 {row.get('섹터', '-')}",
+                row.get("수급확인", "미확인"), "섹터 최소 표본·외인·기관·거래대금 확인",
+                "WARN", "섹터 구성 종목의 수급 표본 또는 가격 기준일이 부족함",
+                "해당 섹터 종목 수급 커버리지와 동일 기준일 여부 확인")
+    rotation_valid = sum(finite(row.get("가격순환점수")) for row in (sector_ranking or []))
+    add("국내 섹터 순환", "가격 순환 지표", f"{rotation_valid}/{len(sector_ranking or [])}",
+        f"{len(sector_ranking or [])}/{len(sector_ranking or [])}",
+        "PASS" if sector_ranking and rotation_valid == len(sector_ranking) else "WARN",
+        "동일 기준일·동일 종목 코호트·거래대금 점유율 기반",
+        "동일 기준일의 국내 종목 가격·거래량 커버리지를 확인")
+
+    # 6) Target score and risk-plan integrity.
+    scored = [row for row in kr_rows if finite(row.get("기술점수75"))]
+    score_range_bad = []
+    coverage_bad = []
+    coverage_formula_bad = []
+    base_formula_bad = []
+    final_score_bad = []
+    formula_bad = []
+    risk_bad = []
+    risk_missing = 0
+    risk_valid = 0
+    for row in kr_rows:
+        code = str(row.get("종목코드", ""))
+        tech = row.get("기술점수75")
+        if finite(tech) and not (0 <= float(tech) <= 75):
+            score_range_bad.append(code)
+        coverage = row.get("점수커버리지_점")
+        if finite(tech) and (not finite(coverage) or not 75 <= float(coverage) <= 100):
+            coverage_bad.append(code)
+        if finite(tech) and finite(coverage):
+            expected_coverage = 75.0
+            if finite(row.get("수급점수15")):
+                expected_coverage += 15.0
+            sector_confirmed = row.get("섹터점수확인배점", 0)
+            if finite(sector_confirmed):
+                expected_coverage += float(sector_confirmed)
+            if abs(expected_coverage - float(coverage)) > 0.01:
+                coverage_formula_bad.append(code)
+        final = row.get("통합점수", row.get("타깃종합점수"))
+        if finite(final) and not (0 <= float(final) <= 100):
+            final_score_bad.append(code)
+        target_base = row.get("타깃종합점수")
+        news_adjustment = row.get("뉴스정책가감점", 0)
+        if finite(target_base) and finite(final):
+            expected_final = float(np.clip(float(target_base) + (float(news_adjustment) if finite(news_adjustment) else 0.0), 0, 100))
+            if abs(expected_final - float(final)) > 0.11:
+                formula_bad.append(code)
+        if finite(tech) and finite(coverage) and finite(target_base):
+            raw_points = float(tech)
+            if finite(row.get("수급점수15")):
+                raw_points += float(row.get("수급점수15"))
+            if finite(row.get("섹터점수10")):
+                raw_points += float(row.get("섹터점수10"))
+            penalty = float(row.get("과열감점") or 0)
+            expected_base = float(np.clip(raw_points / float(coverage) * 100.0 + penalty, 0, 100))
+            if abs(expected_base - float(target_base)) > 0.11:
+                base_formula_bad.append(code)
+
+        entry = row.get("기준진입가")
+        stop = row.get("손절가")
+        target1 = row.get("목표가")
+        target2 = row.get("목표2가")
+        if all(finite(x) for x in (entry, stop, target1, target2)):
+            risk_valid += 1
+            if not (float(stop) < float(entry) < float(target1) < float(target2)):
+                risk_bad.append(code)
+            else:
+                calculated_rr = (float(target1) - float(entry)) / (float(entry) - float(stop))
+                if finite(row.get("손익비")) and abs(calculated_rr - float(row.get("손익비"))) > 0.05:
+                    risk_bad.append(code)
+                if finite(row.get("손익비2")):
+                    calculated_rr2 = (float(target2) - float(entry)) / (float(entry) - float(stop))
+                    if abs(calculated_rr2 - float(row.get("손익비2"))) > 0.05:
+                        risk_bad.append(code)
+                if finite(row.get("현재가")) and abs(float(row.get("현재가")) - float(entry)) > max(2.0, float(entry) * 0.001):
+                    risk_bad.append(code)
+        else:
+            risk_missing += 1
+
+    add("타깃 점수", "기술점수 범위", len(score_range_bad), 0,
+        "FAIL" if score_range_bad else "PASS",
+        f"오류 종목: {', '.join(score_range_bad[:10]) if score_range_bad else '없음'}",
+        "기술점수는 0~75 범위로 유지")
+    add("타깃 점수", "확인 배점 커버리지", len(coverage_bad), 0,
+        "FAIL" if coverage_bad else "PASS",
+        f"커버리지 오류 종목: {', '.join(coverage_bad[:10]) if coverage_bad else '없음'}",
+        "확인 배점은 75~100 범위, 미확인 항목은 분모에서 제외")
+    add("타깃 점수", "확인 배점 합산식", len(coverage_formula_bad), 0,
+        "FAIL" if coverage_formula_bad else "PASS",
+        f"배점 합산 오류 종목: {', '.join(coverage_formula_bad[:10]) if coverage_formula_bad else '없음'}",
+        "커버리지 = 기술 75 + 확인된 개별수급 15 + 확인된 섹터 배점")
+    add("타깃 점수", "기본 종합점수 산식", len(base_formula_bad), 0,
+        "FAIL" if base_formula_bad else "PASS",
+        f"산식 불일치 종목: {', '.join(base_formula_bad[:10]) if base_formula_bad else '없음'}",
+        "타깃종합점수 = clip((기술+확인 수급+확인 섹터)/커버리지×100 + 과열감점)")
+    add("타깃 점수", "최종 점수 범위", len(final_score_bad), 0,
+        "FAIL" if final_score_bad else "PASS",
+        f"0~100 범위 초과: {', '.join(final_score_bad[:10]) if final_score_bad else '없음'}",
+        "뉴스·정책 가감점 적용 후 0~100으로 제한")
+    add("타깃 점수", "기본점수와 뉴스 조정 정합성", len(formula_bad), 0,
+        "FAIL" if formula_bad else "PASS",
+        f"불일치 종목: {', '.join(formula_bad[:10]) if formula_bad else '없음'}",
+        "통합점수 = clip(타깃종합점수 + 뉴스정책가감점, 0, 100)")
+    add("위험관리", "손절·목표 가격 순서 및 손익비", len(risk_bad), 0,
+        "FAIL" if risk_bad else "PASS",
+        f"검증 가능 {risk_valid}종목 · 미산정 {risk_missing}종목 · 오류 {len(risk_bad)}종목",
+        "손절 < 기준진입가 < 목표1 < 목표2 및 손익비 재계산")
+    if risk_missing:
+        add("위험관리", "위험관리 데이터 커버리지", risk_valid, len(kr_rows),
+            "PASS" if risk_valid == len(kr_rows) else ("WARN" if risk_valid else "FAIL"),
+            f"손절·목표 시나리오 미산정 {risk_missing}종목",
+            "가격·ATR·지지선 데이터 부족 종목은 위험관리 점수/진입 우선순위에서 제외")
+
+    # 7) News collection is contextual, so absence is a warning rather than a score failure.
+    us_news_count = len(us_news or [])
+    kr_news_count = len(kr_news or [])
+    policy_count = len(policy_news or [])
+    add("뉴스·정책", "미국 뉴스 수집", us_news_count, "0건 초과",
+        "PASS" if us_news_count > 0 else "WARN",
+        f"{us_news_count}건 수집", "뉴스 공급원·검색 기간·중복 필터 확인")
+    add("뉴스·정책", "국내 메인뉴스·정책 수집", f"{kr_news_count}/{policy_count}", "각 0건 초과",
+        "PASS" if kr_news_count > 0 and policy_count > 0 else "WARN",
+        f"국내 메인뉴스 {kr_news_count}건 · 정책 {policy_count}건",
+        "검색 실패와 실제 기사 부재를 구분")
+
+    # Summaries.
+    status_counts = {status: sum(row["판정"] == status for row in checks) for status in ("PASS", "WARN", "FAIL")}
+    categories = []
+    for category in dict.fromkeys(row["영역"] for row in checks):
+        group = [row for row in checks if row["영역"] == category]
+        fail_n = sum(row["판정"] == "FAIL" for row in group)
+        warn_n = sum(row["판정"] == "WARN" for row in group)
+        pass_n = sum(row["판정"] == "PASS" for row in group)
+        category_status = "FAIL" if fail_n else ("WARN" if warn_n else "PASS")
+        categories.append({
+            "영역": category, "판정": category_status,
+            "통과": pass_n, "주의": warn_n, "오류": fail_n,
+            "검사항목": len(group),
+        })
+    overall = "FAIL" if status_counts["FAIL"] else ("WARN" if status_counts["WARN"] else "PASS")
+    return {
+        "전체판정": overall,
+        "생성시각": now.strftime("%Y-%m-%d %H:%M:%S KST"),
+        "요약": status_counts,
+        "영역별요약": categories,
+        "검사결과": checks,
+        "문제목록": issues,
+        "범위": {
+            "국내종목": len(universe), "국내분석행": len(kr_rows),
+            "미국감시티커": len(expected_quote_symbols),
+            "미국이력티커": len(expected_history_symbols),
+            "미국섹터": len(expected_sectors),
+        },
+    }
+
+
 def run_cloud_scan(universe=None) -> dict:
     universe = tuple(KR_UNIVERSE if universe is None else universe)
     if not universe: raise ValueError('관심종목이 비어 있습니다')
@@ -2589,8 +3026,25 @@ def run_cloud_scan(universe=None) -> dict:
     market_known = all(pd.notna(x) for x in (vix_val, us_chg_map.get('NQ=F'), us_chg_map.get('KRW=X')))
     apply_integrated_ranking(kr_rows, links, event_scores, market_risk, market_known)
     df_kr = (pd.DataFrame(kr_rows).sort_values(['_rank','통합점수','기술환산점수','수급평가점수','거래량배수'],ascending=[True,False,False,False,False],na_position='last').drop(columns=['_rank']).reset_index(drop=True))
+    data_quality = build_integrated_data_quality(
+        universe=universe,
+        kr_rows=kr_rows,
+        charts_map=charts_map,
+        us_quotes=df_us.to_dict(orient='records'),
+        histories=histories,
+        us_sector_leaders=us_sector_leaders,
+        us_links=links,
+        supply_stocks=supply_stocks,
+        supply_sectors=supply_sectors,
+        sector_ranking=sector_ranking,
+        us_news=df_us_news.to_dict(orient='records'),
+        kr_news=df_kr_main.to_dict(orient='records'),
+        policy_news=df_kr_policy.to_dict(orient='records'),
+        asof=datetime.now(KST),
+    )
     return {
-        "version": "V8.3 Cloud · 19대 섹터 선행 분석 · 원전/전력 분리",
+        "version": "V8.4 Cloud · 통합 데이터 품질 검증 · 19대 섹터 선행",
+        "data_quality": data_quality,
         "us_market_status": us_session_status,
         "supply_stocks":supply_stocks,"supply_sectors":supply_sectors,
         "us_links": links, "us_sector_leaders": us_sector_leaders, "events": events, "event_scores":event_scores,
