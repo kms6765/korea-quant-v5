@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.4.6 Cloud Engine — 미국 섹터 바스켓 선행·한국 후속 강세 매칭
+Korea Quant V8.4.7 Cloud Engine — 미국 섹터 바스켓 선행·한국 후속 강세 매칭
 기술 75 + 개별수급 15 + 섹터·미국 10, 확인 배점 기준 100점 환산.
 가중치와 임계값은 백테스트 전 초기 설정이다.
 """
@@ -1911,8 +1911,14 @@ def build_us_sector_leaders(histories, links):
             "미국검증강세신호표본": link.get("미국검증강세신호표본", 0),
             "미국검증후속강세율_%": link.get("미국검증후속강세율_%"),
             "미국검증기본강세율_%": link.get("미국검증기본강세율_%"),
+            "미국검증비신호후속강세율_%": link.get("미국검증비신호후속강세율_%"),
             "미국검증강세개선_pp": link.get("미국검증강세개선_pp"),
+            "미국검증평균한국수익률개선_pp": link.get("미국검증평균한국수익률개선_pp"),
+            "미국검증평균한국초과수익개선_pp": link.get("미국검증평균한국초과수익개선_pp"),
             "미국검증신호일평균한국수익률_%": link.get("미국검증신호일평균한국수익률_%"),
+            "미국연계관찰등급": link.get("미국연계관찰등급"),
+            "미국3일후속진단": link.get("미국3일후속진단"),
+            "미국5일후속진단": link.get("미국5일후속진단"),
             "최근한국후속반응": link.get("최근한국후속반응"),
             "최근매칭한국유니버스대비_%p": link.get("최근매칭한국유니버스대비_%p"),
             "국내유니버스벤치마크사용종목수": link.get("국내유니버스벤치마크사용종목수"),
@@ -2174,11 +2180,30 @@ def _build_us_sector_basket_series(sector, histories):
         panel.gt(0).sum(axis=1).div(counts.replace(0, np.nan)).mul(100.0)
         .where(counts >= required)
     )
+    breadth_by_horizon = {}
+    for horizon in (3, 5):
+        # Each leader's compounded return over the trailing US sessions.
+        compounded = (
+            (1.0 + panel / 100.0)
+            .rolling(horizon, min_periods=horizon)
+            .apply(np.prod, raw=True)
+            .sub(1.0)
+            .mul(100.0)
+        )
+        horizon_counts = compounded.notna().sum(axis=1)
+        breadth_by_horizon[horizon] = (
+            compounded.gt(0).sum(axis=1)
+            .div(horizon_counts.replace(0, np.nan))
+            .mul(100.0)
+            .where(horizon_counts >= required)
+        )
     spy = _clean_us_daily_returns((histories or {}).get("SPY"))
     out = pd.DataFrame({
         "US": basket,
         "SPY": spy.reindex(basket.index),
         "US상승비율": breadth,
+        "US상승비율_3일": breadth_by_horizon[3],
+        "US상승비율_5일": breadth_by_horizon[5],
         "US구성수": counts,
     })
     out["US상대"] = out["US"] - out["SPY"]
@@ -2343,29 +2368,40 @@ def _pair_us_sector_to_kr(us_basket, kr_returns, kr_breadth, kr_market_returns=N
 
 
 def _sector_followthrough_summary(frame):
-    """Evaluate whether a strong US sector session is followed by KR sector strength.
+    """Evaluate US-sector strength followed by next-KRX-session sector strength.
 
-    Predeclared initial event definition:
-      US strong = basket return >= +0.5%, excess vs SPY >= +0.3%p,
-                  and at least 60% of US leaders rise.
-      KR follow-through = KR sector return > 0 and at least 50% of KR
-                          constituents rise on the matched next KRX session.
+    The primary lift compares US-signal days with NON-signal days. The previous
+    implementation compared signal days with an all-days baseline that already
+    included the signal days, diluting the measured incremental effect.
 
-    Validation uses chronological 70/30 train/holdout. It requires at least
-    60 paired sessions, 10 train signals, 5 holdout signals, positive train
-    lift, at least +5 percentage-point holdout lift vs the holdout baseline,
-    and positive mean KR return on holdout signal days.
+    The all-days baseline is retained as a separate diagnostic for continuity.
     """
     empty = {
         "표본": 0, "학습표본": 0, "검증표본": 0,
         "미국강세신호표본": 0, "학습강세신호표본": 0, "검증강세신호표본": 0,
+        "학습비신호표본": 0, "검증비신호표본": 0,
         "학습후속강세율_%": None, "학습기본강세율_%": None,
         "검증후속강세율_%": None, "검증기본강세율_%": None,
+        "학습비신호후속강세율_%": None, "검증비신호후속강세율_%": None,
         "학습강세개선_pp": None, "검증강세개선_pp": None,
+        "학습전체기준개선_pp": None, "검증전체기준개선_pp": None,
         "학습신호일평균한국수익률_%": None,
+        "학습비신호일평균한국수익률_%": None,
+        "학습평균한국수익률개선_pp": None,
         "검증신호일평균한국수익률_%": None,
+        "검증비신호일평균한국수익률_%": None,
+        "검증평균한국수익률개선_pp": None,
+        "학습신호일평균한국초과수익률_%": None,
+        "학습비신호일평균한국초과수익률_%": None,
+        "학습평균한국초과수익개선_pp": None,
+        "검증신호일평균한국초과수익률_%": None,
+        "검증비신호일평균한국초과수익률_%": None,
+        "검증평균한국초과수익개선_pp": None,
+        "학습신호일평균한국수익률중앙값_%": None,
+        "검증신호일평균한국수익률중앙값_%": None,
         "전체상관": None, "학습상관": None, "검증상관": None,
-        "연계검증": False, "검증실패사유": "미국·한국 매칭 표본 없음",
+        "연계검증": False, "연계관찰등급": "데이터 부족",
+        "검증실패사유": "미국·한국 매칭 표본 없음",
     }
     if frame is None or frame.empty:
         return empty
@@ -2373,6 +2409,8 @@ def _sector_followthrough_summary(frame):
     data = frame.copy().sort_values("한국기준일").reset_index(drop=True)
     numeric_cols = ["US", "KR", "KR상대", "US상대", "US상승비율", "KR상승비율"]
     for col in numeric_cols:
+        if col not in data.columns:
+            data[col] = np.nan
         data[col] = pd.to_numeric(data[col], errors="coerce")
     data = data.dropna(subset=numeric_cols).reset_index(drop=True)
     n = len(data)
@@ -2386,25 +2424,81 @@ def _sector_followthrough_summary(frame):
         & (data["US상대"] >= 0.3)
         & (data["US상승비율"] >= 60.0)
     )
-    kr_strong = (data["KR"] > 0.0) & (data["KR상승비율"] >= 50.0) & (data["KR상대"] >= 0.2)
+    kr_strong = (
+        (data["KR"] > 0.0)
+        & (data["KR상승비율"] >= 50.0)
+        & (data["KR상대"] >= 0.2)
+    )
     split = max(1, min(n - 1, int(n * 0.7)))
-    train = data.iloc[:split]
-    hold = data.iloc[split:]
-    train_signal = us_strong.iloc[:split]
-    hold_signal = us_strong.iloc[split:]
-    train_response = kr_strong.iloc[:split]
-    hold_response = kr_strong.iloc[split:]
+    train = data.iloc[:split].copy()
+    hold = data.iloc[split:].copy()
+    train_signal = us_strong.iloc[:split].to_numpy(dtype=bool)
+    hold_signal = us_strong.iloc[split:].to_numpy(dtype=bool)
+    train_response = kr_strong.iloc[:split].to_numpy(dtype=bool)
+    hold_response = kr_strong.iloc[split:].to_numpy(dtype=bool)
+
+    def _rate(values):
+        return float(np.mean(values)) if len(values) else None
+
+    def _mean(values):
+        values = pd.to_numeric(pd.Series(values), errors="coerce").dropna()
+        return float(values.mean()) if len(values) else None
 
     train_signal_n = int(train_signal.sum())
     hold_signal_n = int(hold_signal.sum())
-    train_hit = float(train_response[train_signal].mean()) if train_signal_n else None
-    hold_hit = float(hold_response[hold_signal].mean()) if hold_signal_n else None
-    train_base = float(train_response.mean()) if len(train_response) else None
-    hold_base = float(hold_response.mean()) if len(hold_response) else None
-    train_signal_mean = float(train.loc[train_signal, "KR"].mean()) if train_signal_n else None
-    train_lift = (train_hit - train_base) * 100.0 if train_hit is not None and train_base is not None else None
-    hold_lift = (hold_hit - hold_base) * 100.0 if hold_hit is not None and hold_base is not None else None
-    hold_signal_mean = float(hold.loc[hold_signal, "KR"].mean()) if hold_signal_n else None
+    train_non_n = int((~train_signal).sum())
+    hold_non_n = int((~hold_signal).sum())
+
+    train_hit = _rate(train_response[train_signal])
+    hold_hit = _rate(hold_response[hold_signal])
+    train_base_all = _rate(train_response)
+    hold_base_all = _rate(hold_response)
+    train_base_non = _rate(train_response[~train_signal])
+    hold_base_non = _rate(hold_response[~hold_signal])
+
+    # Incremental predictive value is signal days versus non-signal days.
+    train_lift = (
+        (train_hit - train_base_non) * 100.0
+        if train_hit is not None and train_base_non is not None else None
+    )
+    hold_lift = (
+        (hold_hit - hold_base_non) * 100.0
+        if hold_hit is not None and hold_base_non is not None else None
+    )
+    train_all_lift = (
+        (train_hit - train_base_all) * 100.0
+        if train_hit is not None and train_base_all is not None else None
+    )
+    hold_all_lift = (
+        (hold_hit - hold_base_all) * 100.0
+        if hold_hit is not None and hold_base_all is not None else None
+    )
+
+    train_signal_kr = _mean(train.loc[train_signal, "KR"])
+    train_non_kr = _mean(train.loc[~train_signal, "KR"])
+    hold_signal_kr = _mean(hold.loc[hold_signal, "KR"])
+    hold_non_kr = _mean(hold.loc[~hold_signal, "KR"])
+    train_kr_lift = (
+        train_signal_kr - train_non_kr
+        if train_signal_kr is not None and train_non_kr is not None else None
+    )
+    hold_kr_lift = (
+        hold_signal_kr - hold_non_kr
+        if hold_signal_kr is not None and hold_non_kr is not None else None
+    )
+
+    train_signal_rel = _mean(train.loc[train_signal, "KR상대"])
+    train_non_rel = _mean(train.loc[~train_signal, "KR상대"])
+    hold_signal_rel = _mean(hold.loc[hold_signal, "KR상대"])
+    hold_non_rel = _mean(hold.loc[~hold_signal, "KR상대"])
+    train_rel_lift = (
+        train_signal_rel - train_non_rel
+        if train_signal_rel is not None and train_non_rel is not None else None
+    )
+    hold_rel_lift = (
+        hold_signal_rel - hold_non_rel
+        if hold_signal_rel is not None and hold_non_rel is not None else None
+    )
 
     corr_summary = _lead_corr_summary(data[["US", "KR"]])
     if n < 60:
@@ -2415,17 +2509,37 @@ def _sector_followthrough_summary(frame):
         reason = f"검증구간 미국 강세 신호 부족({hold_signal_n}/5)"
     elif train_lift is None or train_lift <= 0:
         reason = (
-            f"학습구간 개선 부족({train_lift:.1f}%p)"
-            if train_lift is not None else "학습구간 개선폭 계산 불가"
+            f"학습구간 개선 부족(비신호 대비 {train_lift:.1f}%p)"
+            if train_lift is not None else "학습구간 비신호 비교 불가"
         )
     elif hold_lift is None or hold_lift < 5.0:
-        reason = f"검증구간 후속 강세 개선 부족({hold_lift:.1f}%p)" if hold_lift is not None else "검증구간 후속 강세율 계산 불가"
-    elif hold_signal_mean is None or hold_signal_mean <= 0:
+        reason = (
+            f"검증구간 비신호 대비 후속강세 개선 부족({hold_lift:.1f}%p)"
+            if hold_lift is not None else "검증구간 비신호 비교 불가"
+        )
+    elif hold_signal_kr is None or hold_signal_kr <= 0:
         reason = "검증구간 미국 강세일의 한국 평균 수익률 0 이하"
+    elif hold_rel_lift is None or hold_rel_lift <= 0:
+        reason = "검증구간 미국 강세일의 한국 초과수익이 비신호일보다 낮음"
     else:
         reason = "미국 강세 후 한국 섹터 후속 강세 확인"
 
     validated = reason == "미국 강세 후 한국 섹터 후속 강세 확인"
+    if n < 60 or train_signal_n < 10 or hold_signal_n < 5:
+        evidence_grade = "표본 부족"
+    elif train_lift is not None and hold_lift is not None and train_lift > 0 and hold_lift > 0 and hold_rel_lift is not None and hold_rel_lift > 0:
+        evidence_grade = "선행 후보"
+    elif hold_lift is not None and hold_lift < 0:
+        evidence_grade = "검증구간 역행"
+    else:
+        evidence_grade = "관찰"
+
+    def _pct(value):
+        return round(value * 100.0, 1) if value is not None else None
+
+    def _r3(value):
+        return round(value, 3) if value is not None else None
+
     return {
         "표본": n,
         "학습표본": len(train),
@@ -2433,21 +2547,130 @@ def _sector_followthrough_summary(frame):
         "미국강세신호표본": int(us_strong.sum()),
         "학습강세신호표본": train_signal_n,
         "검증강세신호표본": hold_signal_n,
-        "학습후속강세율_%": round(train_hit * 100.0, 1) if train_hit is not None else None,
-        "학습기본강세율_%": round(train_base * 100.0, 1) if train_base is not None else None,
-        "검증후속강세율_%": round(hold_hit * 100.0, 1) if hold_hit is not None else None,
-        "검증기본강세율_%": round(hold_base * 100.0, 1) if hold_base is not None else None,
-        "학습강세개선_pp": round(train_lift, 1) if train_lift is not None else None,
-        "검증강세개선_pp": round(hold_lift, 1) if hold_lift is not None else None,
-        "학습신호일평균한국수익률_%": round(train_signal_mean, 3) if train_signal_mean is not None else None,
-        "검증신호일평균한국수익률_%": round(hold_signal_mean, 3) if hold_signal_mean is not None else None,
-        "전체상관": corr_summary.get("학습상관") if n < 60 else round(float(data["US"].corr(data["KR"]),), 3) if data["US"].std() and data["KR"].std() else None,
+        "학습비신호표본": train_non_n,
+        "검증비신호표본": hold_non_n,
+        "학습후속강세율_%": _pct(train_hit),
+        "학습기본강세율_%": _pct(train_base_all),
+        "검증후속강세율_%": _pct(hold_hit),
+        "검증기본강세율_%": _pct(hold_base_all),
+        "학습비신호후속강세율_%": _pct(train_base_non),
+        "검증비신호후속강세율_%": _pct(hold_base_non),
+        "학습강세개선_pp": _r3(train_lift),
+        "검증강세개선_pp": _r3(hold_lift),
+        "학습전체기준개선_pp": _r3(train_all_lift),
+        "검증전체기준개선_pp": _r3(hold_all_lift),
+        "학습신호일평균한국수익률_%": _r3(train_signal_kr),
+        "학습비신호일평균한국수익률_%": _r3(train_non_kr),
+        "학습평균한국수익률개선_pp": _r3(train_kr_lift),
+        "검증신호일평균한국수익률_%": _r3(hold_signal_kr),
+        "검증비신호일평균한국수익률_%": _r3(hold_non_kr),
+        "검증평균한국수익률개선_pp": _r3(hold_kr_lift),
+        "학습신호일평균한국초과수익률_%": _r3(train_signal_rel),
+        "학습비신호일평균한국초과수익률_%": _r3(train_non_rel),
+        "학습평균한국초과수익개선_pp": _r3(train_rel_lift),
+        "검증신호일평균한국초과수익률_%": _r3(hold_signal_rel),
+        "검증비신호일평균한국초과수익률_%": _r3(hold_non_rel),
+        "검증평균한국초과수익개선_pp": _r3(hold_rel_lift),
+        "학습신호일평균한국수익률중앙값_%": _r3(_mean(train.loc[train_signal, "KR"].median()) if train_signal_n else None),
+        "검증신호일평균한국수익률중앙값_%": _r3(_mean(hold.loc[hold_signal, "KR"].median()) if hold_signal_n else None),
+        "전체상관": round(float(data["US"].corr(data["KR"])), 3) if data["US"].std() and data["KR"].std() else None,
         "학습상관": corr_summary.get("학습상관"),
         "검증상관": corr_summary.get("검증상관"),
         "연계검증": bool(validated),
+        "연계관찰등급": evidence_grade,
         "검증실패사유": reason,
     }
 
+
+def _build_sector_horizon_pairs(us_basket, kr_returns, kr_market_returns, horizon):
+    """Build aligned US trailing / Korean forward compounded-return pairs.
+
+    US horizon ends at the latest completed US close before the KRX open.
+    Korean horizon starts with that KRX session. Used for 3/5-session
+    diagnostics only; it does not change the predeclared 1-session score gate.
+    """
+    columns = ["US", "SPY", "US상대", "US상승비율", "KR", "KR시장", "KR상대", "US시각", "한국기준일"]
+    if us_basket is None or us_basket.empty or kr_returns is None or kr_returns.empty:
+        return pd.DataFrame(columns=columns)
+
+    us_pair = lead_pairs_horizon(us_basket["US"], kr_returns, horizon)
+    spy_pair = lead_pairs_horizon(us_basket["SPY"], kr_returns, horizon)
+    market_pair = lead_pairs_horizon(us_basket["US"], kr_market_returns, horizon)
+    if us_pair.empty or spy_pair.empty or market_pair.empty:
+        return pd.DataFrame(columns=columns)
+
+    keys = ["US시각", "한국기준일"]
+    out = us_pair.rename(columns={"US": "US", "KR": "KR"})
+    out = out.merge(
+        spy_pair[keys + ["US"]].rename(columns={"US": "SPY"}),
+        on=keys, how="inner",
+    )
+    out = out.merge(
+        market_pair[keys + ["KR"]].rename(columns={"KR": "KR시장"}),
+        on=keys, how="inner",
+    )
+    if out.empty:
+        return pd.DataFrame(columns=columns)
+
+    breadth_col = f"US상승비율_{int(horizon)}일"
+    if breadth_col not in us_basket.columns:
+        breadth_col = "US상승비율"
+    breadth_map = pd.to_numeric(us_basket[breadth_col], errors="coerce")
+    out["US상승비율"] = [
+        breadth_map.get(pd.Timestamp(stamp), np.nan) for stamp in out["US시각"]
+    ]
+    out["US상대"] = out["US"] - out["SPY"]
+    out["KR상대"] = out["KR"] - out["KR시장"]
+    out = out.replace([np.inf, -np.inf], np.nan).dropna(subset=columns)
+    return out[columns].sort_values("한국기준일").reset_index(drop=True)
+
+
+def _summarize_sector_horizon(frame):
+    """Descriptive 3/5-session signal-vs-nonsignal returns; never score-gated."""
+    if frame is None or frame.empty:
+        return {
+            "표본": 0, "미국강세신호": 0, "검증신호": 0,
+            "신호한국수익률_%": None, "비신호한국수익률_%": None,
+            "한국수익률개선_pp": None, "신호한국초과수익률_%": None,
+            "비신호한국초과수익률_%": None, "한국초과수익개선_pp": None,
+            "후속양수익률_%": None, "비신호후속양수익률_%": None,
+            "후속양수익개선_pp": None,
+        }
+    data = frame.copy()
+    for col in ["US", "US상대", "US상승비율", "KR", "KR상대"]:
+        data[col] = pd.to_numeric(data[col], errors="coerce")
+    data = data.dropna(subset=["US", "US상대", "US상승비율", "KR", "KR상대"])
+    signal = (data["US"] >= 0.5) & (data["US상대"] >= 0.3) & (data["US상승비율"] >= 60.0)
+    non = ~signal
+    if not signal.any() or not non.any():
+        return {
+            "표본": len(data), "미국강세신호": int(signal.sum()), "검증신호": 0,
+            "신호한국수익률_%": None, "비신호한국수익률_%": None,
+            "한국수익률개선_pp": None, "신호한국초과수익률_%": None,
+            "비신호한국초과수익률_%": None, "한국초과수익개선_pp": None,
+            "후속양수익률_%": None, "비신호후속양수익률_%": None,
+            "후속양수익개선_pp": None,
+        }
+    s_kr = float(data.loc[signal, "KR"].mean())
+    n_kr = float(data.loc[non, "KR"].mean())
+    s_rel = float(data.loc[signal, "KR상대"].mean())
+    n_rel = float(data.loc[non, "KR상대"].mean())
+    s_hit = float((data.loc[signal, "KR"] > 0).mean())
+    n_hit = float((data.loc[non, "KR"] > 0).mean())
+    return {
+        "표본": int(len(data)),
+        "미국강세신호": int(signal.sum()),
+        "검증신호": int(signal.sum()),
+        "신호한국수익률_%": round(s_kr, 3),
+        "비신호한국수익률_%": round(n_kr, 3),
+        "한국수익률개선_pp": round(s_kr - n_kr, 3),
+        "신호한국초과수익률_%": round(s_rel, 3),
+        "비신호한국초과수익률_%": round(n_rel, 3),
+        "한국초과수익개선_pp": round(s_rel - n_rel, 3),
+        "후속양수익률_%": round(s_hit * 100.0, 1),
+        "비신호후속양수익률_%": round(n_hit * 100.0, 1),
+        "후속양수익개선_pp": round((s_hit - n_hit) * 100.0, 1),
+    }
 
 def _lead_pair_match_probe(us, kr):
     """Explain whether zero lead pairs come from missing history or date matching."""
@@ -2509,14 +2732,26 @@ def build_us_links(kr_rows, charts, histories, asof=None):
     kr_market_returns, kr_market_breadth, kr_market_meta = _build_kr_universe_benchmark(charts)
     result = []
 
-    for sector in sorted({r["섹터"] for r in kr_rows}):
-        group = [r for r in kr_rows if r["섹터"] == sector]
+    # Emit every configured US sector, even when the domestic universe has no
+    # mapped constituents. Missing Korean coverage must be visible, not silently
+    # omitted from the 19-sector diagnostics.
+    configured_sectors = set(US_SECTOR_CONFIG)
+    observed_sectors = {r["섹터"] for r in (kr_rows or []) if r.get("섹터")}
+    sector_order = sorted(observed_sectors) + sorted(configured_sectors - observed_sectors)
+    for sector in sector_order:
+        group = [r for r in (kr_rows or []) if r.get("섹터") == sector]
         kr, kr_breadth, kr_meta = _build_sector_kr_return_series(
             group, charts, latest_kr_date, include_breadth=True
         )
         us_basket, us_meta = _build_us_sector_basket_series(sector, histories)
         paired = _pair_us_sector_to_kr(us_basket, kr, kr_breadth, kr_market_returns)
         summary = _sector_followthrough_summary(paired)
+        horizon_diagnostics = {
+            horizon: _summarize_sector_horizon(
+                _build_sector_horizon_pairs(us_basket, kr, kr_market_returns, horizon)
+            )
+            for horizon in (3, 5)
+        }
 
         sector_cfg = US_SECTOR_CONFIG.get(sector, {})
         symbols = [symbol for symbol, _ in sector_cfg.get("leaders", [])]
@@ -2557,7 +2792,9 @@ def build_us_links(kr_rows, charts, histories, asof=None):
                 and train_corr >= 0.2 and hold_corr > 0
             )
             match_probe = _lead_pair_match_probe(us, kr)
-            if not len(us):
+            if not group:
+                ticker_reason = "국내 섹터 유니버스 미구성"
+            elif not len(us):
                 ticker_reason = "미국 가격 이력 없음 또는 유효 수익률 0건"
             elif not len(kr):
                 ticker_reason = kr_meta.get("사유", "국내 섹터 수익률 생성 불가")
@@ -2682,7 +2919,9 @@ def build_us_links(kr_rows, charts, histories, asof=None):
             latest_pair_kr_return = None
             latest_pair_kr_relative = None
 
-        if not len(us_basket):
+        if not group:
+            validation_reason = "국내 섹터 유니버스 미구성"
+        elif not len(us_basket):
             validation_reason = us_meta.get("사유", "미국 대표기업 바스켓 데이터 없음")
         elif not len(kr):
             validation_reason = kr_meta.get("사유", "국내 섹터 수익률 생성 불가")
@@ -2693,7 +2932,9 @@ def build_us_links(kr_rows, charts, histories, asof=None):
         else:
             validation_reason = summary.get("검증실패사유", "시차 검증 미확인")
 
-        if historical_valid and fresh_validated:
+        if not group:
+            state = "국내 섹터 유니버스 미구성 · 미국 선행 데이터 참고만"
+        elif historical_valid and fresh_validated:
             state = "미국 섹터 바스켓 선행성 검증 통과 · 신규 미국 종가 (다음 한국 거래일 점수 반영)"
         elif historical_valid and post_kr_close and not kr_data_fresh:
             state = "한국 섹터 가격 데이터 지연 · 신규 미국 종가 점수 반영 보류"
@@ -2726,12 +2967,25 @@ def build_us_links(kr_rows, charts, histories, asof=None):
             "미국검증강세신호표본": summary.get("검증강세신호표본", 0),
             "미국학습후속강세율_%": summary.get("학습후속강세율_%"),
             "미국학습기본강세율_%": summary.get("학습기본강세율_%"),
+            "미국학습비신호후속강세율_%": summary.get("학습비신호후속강세율_%"),
             "미국학습강세개선_pp": summary.get("학습강세개선_pp"),
+            "미국학습전체기준개선_pp": summary.get("학습전체기준개선_pp"),
             "미국학습신호일평균한국수익률_%": summary.get("학습신호일평균한국수익률_%"),
+            "미국학습비신호일평균한국수익률_%": summary.get("학습비신호일평균한국수익률_%"),
+            "미국학습평균한국수익률개선_pp": summary.get("학습평균한국수익률개선_pp"),
+            "미국학습평균한국초과수익개선_pp": summary.get("학습평균한국초과수익개선_pp"),
             "미국검증후속강세율_%": summary.get("검증후속강세율_%"),
             "미국검증기본강세율_%": summary.get("검증기본강세율_%"),
+            "미국검증비신호후속강세율_%": summary.get("검증비신호후속강세율_%"),
             "미국검증강세개선_pp": summary.get("검증강세개선_pp"),
+            "미국검증전체기준개선_pp": summary.get("검증전체기준개선_pp"),
             "미국검증신호일평균한국수익률_%": summary.get("검증신호일평균한국수익률_%"),
+            "미국검증비신호일평균한국수익률_%": summary.get("검증비신호일평균한국수익률_%"),
+            "미국검증평균한국수익률개선_pp": summary.get("검증평균한국수익률개선_pp"),
+            "미국검증신호일평균한국초과수익률_%": summary.get("검증신호일평균한국초과수익률_%"),
+            "미국검증비신호일평균한국초과수익률_%": summary.get("검증비신호일평균한국초과수익률_%"),
+            "미국검증평균한국초과수익개선_pp": summary.get("검증평균한국초과수익개선_pp"),
+            "미국연계관찰등급": summary.get("연계관찰등급"),
             "미국바스켓전체상관": summary.get("전체상관"),
             "미국바스켓학습상관": summary.get("학습상관"),
             "미국바스켓검증상관": summary.get("검증상관"),
@@ -2761,8 +3015,13 @@ def build_us_links(kr_rows, charts, histories, asof=None):
             "국내유니버스벤치마크최신일": kr_market_meta.get("최신일"),
             "국내유니버스벤치마크생성사유": kr_market_meta.get("사유"),
             "미국대표기업": ", ".join(symbols),
+            "미국프록시등급": sector_cfg.get("quality", "미분류"),
+            "미국프록시설명": sector_cfg.get("note", ""),
+            "미국연계관찰등급": "국내 섹터 유니버스 미구성" if not group else summary.get("연계관찰등급", "데이터 부족"),
             "미국연계점수25": None,
             "미국선행점수": None,
+            "미국3일후속진단": horizon_diagnostics[3],
+            "미국5일후속진단": horizon_diagnostics[5],
             "연계상세": detail_rows,
             "섹터선행검증상세": summary,
             "국내섹터진단": kr_meta,
@@ -3531,10 +3790,18 @@ def build_integrated_data_quality(
     fresh_sectors = sum(
         bool(link.get("미국신규세션점수반영")) for link in links
     )
-    add("미국→한국 시차", "섹터별 미국 바스켓-한국 후속일 매칭", f"{len(link_sectors & expected_sectors)}/19", "19/19",
+    domestic_mapped = sum(
+        int(link.get("국내섹터구성종목수") or 0) > 0 for link in links
+        if str(link.get("섹터")) in expected_sectors
+    )
+    paired_sectors = sum(
+        int(link.get("미국바스켓표본") or 0) > 0 for link in links
+        if str(link.get("섹터")) in expected_sectors
+    )
+    add("미국→한국 시차", "19개 섹터 연계 진단 행 생성", f"{len(link_sectors & expected_sectors)}/19", "19/19",
         "PASS" if expected_sectors.issubset(link_sectors) else "WARN",
-        f"미국·한국 섹터 바스켓 연결 {len(link_sectors & expected_sectors)}/19 · 신규 미국 세션 {fresh_sectors}/19",
-        "미국 대표기업 바스켓의 확정 종가를 한국 다음 거래일 시초 전 시각과 매칭")
+        f"섹터별 진단 행 {len(link_sectors & expected_sectors)}/19 · 국내 종목 매핑 {domestic_mapped}/19 · 실제 매칭 표본 생성 {paired_sectors}/19",
+        "국내 종목이 없는 섹터는 빈 행으로 명시하고, 매칭 표본이 생성된 섹터만 별도 집계")
     add("미국→한국 시차", "미국 강세 후 한국 후속 강세 검증", validated_sectors, f"최대 {len(expected_sectors)}",
         "PASS" if validated_sectors > 0 else "WARN",
         "개별 미국 종목의 상관 통과 개수가 아니라 미국 섹터 바스켓 강세일의 한국 후속 강세율과 기본 상승률을 비교",
@@ -3550,11 +3817,14 @@ def build_integrated_data_quality(
             f"(학습 {link.get('미국학습강세신호표본', 0)} / 검증 {link.get('미국검증강세신호표본', 0)}) · "
             f"학습 후속={link.get('미국학습후속강세율_%')}% · "
             f"학습 기본={link.get('미국학습기본강세율_%')}% · "
-            f"학습 개선={link.get('미국학습강세개선_pp')}%p · "
+            f"학습 개선(비신호 대비)={link.get('미국학습강세개선_pp')}%p · "
+            f"학습 비신호 후속={link.get('미국학습비신호후속강세율_%')}% · "
             f"검증 후속={link.get('미국검증후속강세율_%')}% · "
-            f"검증 기본={link.get('미국검증기본강세율_%')}% · "
-            f"검증 개선={link.get('미국검증강세개선_pp')}%p · "
-            f"검증 신호일 평균 KR수익률={link.get('미국검증신호일평균한국수익률_%')}% · "
+            f"검증 전체기준={link.get('미국검증기본강세율_%')}% · "
+            f"검증 비신호={link.get('미국검증비신호후속강세율_%')}% · "
+            f"검증 개선(비신호 대비)={link.get('미국검증강세개선_pp')}%p · "
+            f"검증 평균 KR수익률 개선={link.get('미국검증평균한국수익률개선_pp')}%p · "
+            f"검증 평균 KR초과수익 개선={link.get('미국검증평균한국초과수익개선_pp')}%p · "
             f"KR 최신성 지연={link.get('국내섹터최신성지연거래일', '미확인')}거래일 · "
             f"KR 추적 유니버스 기준선={link.get('국내유니버스벤치마크사용종목수', 0)}종목"
         )
@@ -3569,8 +3839,8 @@ def build_integrated_data_quality(
             actual,
             "매칭 ≥60 · 학습 신호 ≥10 · 검증 신호 ≥5 · 학습 개선 >0%p · 검증 개선 ≥+5%p · 검증 신호일 평균 KR수익률 >0%",
             "PASS" if passed else "WARN",
-            f"{reason} · 국내 구성종목 {link.get('국내섹터사용종목수', 0)}/{link.get('국내섹터구성종목수', 0)} · {latest_detail} · 최근 반응: {link.get('최근한국후속반응', '미확인')}",
-            "이벤트 기준: 미국 바스켓 +0.5% 이상·SPY 대비 +0.3%p 이상·미국 상승비율 60% 이상; 한국 후속 기준: 섹터 수익률 0% 초과·상승비율 50% 이상·국내 유니버스 대비 +0.2%p 이상. 학습·검증 수치를 함께 확인")
+            f"{reason} · 프록시={link.get('미국프록시등급', '미분류')} · 국내 구성종목 {link.get('국내섹터사용종목수', 0)}/{link.get('국내섹터구성종목수', 0)} · {latest_detail} · 최근 반응: {link.get('최근한국후속반응', '미확인')} · 관찰등급={link.get('미국연계관찰등급', '미확인')} · 3일진단={link.get('미국3일후속진단', {})} · 5일진단={link.get('미국5일후속진단', {})}",
+            "1일 주검증: 미국 바스켓 +0.5% 이상·SPY 대비 +0.3%p 이상·미국 상승비율 60% 이상; 한국 후속 기준: 섹터 수익률 0% 초과·상승비율 50% 이상·국내 추적 유니버스 대비 +0.2%p 이상. 개선폭은 미국 강세일과 비신호일을 비교. 3·5일은 진단용이며 점수 반영에 사용하지 않음")
 
     # 5) Korean investor supply and sector rotation coverage.
     supply_stocks = list(supply_stocks or [])
@@ -3916,7 +4186,7 @@ def run_cloud_scan(universe=None) -> dict:
         asof=datetime.now(KST),
     )
     return {
-        "version": "V8.4.6 Cloud · 학습·검증 진단 지표 공개 · Pandas 시간 정밀도 호환 수정",
+        "version": "V8.4.7 Cloud · 학습·검증 진단 지표 공개 · Pandas 시간 정밀도 호환 수정",
         "data_quality": data_quality,
         "us_market_status": us_session_status,
         "supply_stocks":supply_stocks,"supply_sectors":supply_sectors,
