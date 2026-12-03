@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.5.0 Cloud Engine — 12개 대분류 · ETF 최신 구성종목 기반 미국 섹터 분석
+Korea Quant V8.4.8 Cloud Engine — 미국 섹터 바스켓 선행·한국 후속 강세 매칭
 기술 75 + 개별수급 15 + 섹터·미국 10, 확인 배점 기준 100점 환산.
 가중치와 임계값은 백테스트 전 초기 설정이다.
 """
 from concurrent.futures import ThreadPoolExecutor
+import threading
 from datetime import datetime, timedelta, timezone
 import math
 import re
@@ -17,6 +18,7 @@ import pandas as pd
 import requests
 
 KST = timezone(timedelta(hours=9))
+_NAVER_SEMAPHORE = threading.Semaphore(4)
 
 
 def _as_ns_datetime_index(values):
@@ -331,27 +333,6 @@ US_HOT_KW = (
 )
 
 SECTOR_TO_US_ETF = {sector: cfg["etf"][0] for sector, cfg in US_SECTOR_CONFIG.items()}
-
-# 화면용 12개 대분류. 기존 19개 세부 섹터와 국내 종목 매핑은 그대로 보존한다.
-MACRO_SECTOR_GROUPS = {
-    "반도체": ["반도체"],
-    "AI·디지털": ["AI·데이터센터", "보안", "통신서비스", "네트워크·광통신"],
-    "원전": ["원전·SMR"],
-    "전력": ["전력기기·전력망"],
-    "방산·우주": ["방산", "우주항공·위성"],
-    "조선·해양": ["조선·해양플랜트"],
-    "로봇·자동화": ["로봇"],
-    "2차전지·ESS": ["2차전지·ESS"],
-    "바이오·헬스케어": ["바이오"],
-    "자동차·모빌리티": ["자동차"],
-    "에너지·소재": ["에너지·정유", "소재·금속", "태양광·신재생"],
-    "내수·금융": ["화장품", "금융·보험"],
-}
-LEGACY_TO_MACRO = {
-    child: parent
-    for parent, children in MACRO_SECTOR_GROUPS.items()
-    for child in children
-}
 
 PRIORITY_RANK = {
     "👑 최우선 타깃": 1,
@@ -1168,7 +1149,8 @@ def analyze_kr_item(item):
     try:
         _, ticker, suffix, _ = item
         now = datetime.now(KST)
-        df = completed_daily_bars(fetch_naver_ohlcv(ticker, count=180), now)
+        with _NAVER_SEMAPHORE:
+            df = completed_daily_bars(fetch_naver_ohlcv(ticker, count=180), now)
         source = "Naver"
         if df is None or len(df) < 144:
             df = completed_daily_bars(fetch_yahoo_ohlcv_backup(ticker, suffix), now)
@@ -1177,7 +1159,8 @@ def analyze_kr_item(item):
             return unavailable(item, "확정 일봉 144개 미만/조회 실패")
         if (pd.Timestamp(now.date()) - df.index[-1]).days > 7:
             return unavailable(item, "가격 데이터 7일 초과 지연")
-        inv = fetch_naver_investor_3d(ticker, df.index)
+        with _NAVER_SEMAPHORE:
+            inv = fetch_naver_investor_3d(ticker, df.index)
         return score_kr_history(item, df, inv, source, history_len=180)
     except Exception as exc:
         return unavailable(item, f"분석 실패: {type(exc).__name__}")
@@ -1206,7 +1189,11 @@ def _volume_wait_reason(index, relvol, returns, clv, wick, events, near):
         failures.append(f"윗꼬리 비율 {float(upper_wick):.2f}(>0.35)" if pd.notna(upper_wick) else "윗꼬리 비율 미확인")
     if not failures:
         failures.append("최근 유효 확인 이벤트가 20거래일 내에 없습니다.")
-    return f"최근 상단 진입일 {i}: " + " · ".join(failures)
+    try:
+        event_date = str(pd.Timestamp(relvol.index[i]).date())
+    except Exception:
+        event_date = f"인덱스 {i}"
+    return f"최근 상단 진입일({event_date}): " + " · ".join(failures)
 
 
 def _wilder_atr(high, low, close, n=14):
@@ -1715,22 +1702,10 @@ def parse_universe_csv(raw, base=None, max_extra=45):
     return tuple(base)
 
 
-def _yahoo_symbol_for_query(symbol):
-    """Convert US share-class tickers (e.g. BRK.B) to Yahoo's BRK-B form."""
-    raw = str(symbol or "").strip().upper()
-    if not raw:
-        return raw
-    suffix = raw.rsplit(".", 1)[-1] if "." in raw else ""
-    if "." in raw and suffix not in FOREIGN_EXCHANGE_SUFFIXES:
-        return raw.replace(".", "-")
-    return raw
-
-
 def fetch_us_history(symbol):
     """US-listed daily returns timestamped at the actual regular-session close."""
     try:
-        query_symbol = _yahoo_symbol_for_query(symbol)
-        url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(query_symbol)}?interval=1d&range=1y'
+        url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=1d&range=1y'
         response = requests.get(url, headers=HEADERS, timeout=10)
         response.raise_for_status()
         result = response.json()['chart']['result'][0]
@@ -1749,153 +1724,6 @@ def fetch_us_history(symbol):
         return pd.Series(dtype=float, index=pd.DatetimeIndex([], tz='UTC'))
 
 
-FOREIGN_EXCHANGE_SUFFIXES = {
-    "KR", "KS", "KQ", "JP", "HK", "CN", "CH", "FR", "DE", "GB", "AU",
-    "TW", "IT", "BR", "NL", "CA", "FI", "NO", "SE", "DK", "ES", "BE",
-    "PT", "AT", "TR", "SG", "IN", "MX", "IL", "IE", "NZ", "ZA",
-    "TO", "V", "L", "T", "SW", "PA", "AS", "MI", "MC", "SA", "TA",
-    "JK", "BK", "NS", "BO", "KL", "JO", "OL", "ST", "CO", "HE",
-    "WA", "IS", "VI", "LS", "DU", "F", "MU", "SZ", "SS", "TWO",
-}
-TICKERINSIDE_API = "https://tickerinside.com/api/v1/fund/{ticker}.json"
-
-
-def is_us_listed_holdings_symbol(symbol):
-    """Keep US-listed tickers/ADRs; exclude foreign-exchange-suffixed holdings."""
-    raw = str(symbol or "").strip().upper()
-    if not raw or any(ch.isspace() for ch in raw) or raw in {"CASH", "USD", "CASH.US"}:
-        return False
-    if raw[0].isdigit():
-        return False
-    if "." in raw:
-        suffix = raw.rsplit(".", 1)[-1]
-        if suffix in FOREIGN_EXCHANGE_SUFFIXES:
-            return False
-    return bool(re.fullmatch(r"[A-Z][A-Z0-9.-]{0,14}", raw))
-
-
-def _parse_etf_holdings_payload(sector, ticker, payload):
-    """Normalize one TickerInside fund payload into a dated holdings record."""
-    url = f"https://tickerinside.com/etf/{str(ticker).lower()}/"
-    base = {
-        "섹터": sector, "ETF": ticker, "상태": "ERROR",
-        "구성기준일": None, "API기준일": None, "자료출처": None,
-        "출처URL": url, "라이선스": None, "전체보유수": 0,
-        "미국상장보유수": 0, "제외해외보유수": 0,
-        "미국상장보유비중합_%": 0.0, "제외해외보유비중_%": 0.0,
-        "점수사용가능": False, "보유종목": [], "미국상장상위종목": [], "오류": "",
-    }
-    try:
-        holdings = payload.get("holdings")
-        if not isinstance(holdings, dict) or not holdings:
-            raise ValueError("holdings 필드가 비어 있거나 형식이 다름")
-
-        all_rows, us_rows, excluded_rows = [], [], []
-        for symbol, weight in holdings.items():
-            try:
-                w = float(weight)
-            except (TypeError, ValueError):
-                continue
-            if not np.isfinite(w) or w <= 0:
-                continue
-            row = {"티커": str(symbol).upper(), "비중_%": w}
-            all_rows.append(row)
-            (us_rows if is_us_listed_holdings_symbol(symbol) else excluded_rows).append(row)
-
-        all_rows.sort(key=lambda x: x["비중_%"], reverse=True)
-        us_rows.sort(key=lambda x: x["비중_%"], reverse=True)
-        excluded_rows.sort(key=lambda x: x["비중_%"], reverse=True)
-
-        asof_raw = payload.get("holdings_as_of") or payload.get("report_date")
-        holdings_date = pd.to_datetime(asof_raw, errors="coerce")
-        age_days = None
-        if not pd.isna(holdings_date):
-            age_days = max(0, (pd.Timestamp.now(tz=KST).date() - holdings_date.date()).days)
-
-        source_layer = str(payload.get("source_layer") or "unknown")
-        if source_layer == "issuer":
-            freshness = "발행사 자료"
-        elif source_layer == "sec_nport":
-            freshness = "SEC 분기공시"
-        else:
-            freshness = "출처유형 미확인"
-
-        score_eligible = bool(age_days is not None and age_days <= 120 and len(us_rows) >= 3)
-        base.update({
-            "상태": "OK",
-            "구성기준일": str(asof_raw) if asof_raw else None,
-            "API기준일": payload.get("as_of"),
-            "자료출처": source_layer,
-            "자료유형": freshness,
-            "자료경과일": age_days,
-            "출처URL": payload.get("page_url") or url,
-            "출처인용": payload.get("cite_as"),
-            "라이선스": payload.get("license"),
-            "전체보유수": len(all_rows),
-            "미국상장보유수": len(us_rows),
-            "제외해외보유수": len(excluded_rows),
-            "미국상장보유비중합_%": round(sum(x["비중_%"] for x in us_rows), 3),
-            "제외해외보유비중_%": round(sum(x["비중_%"] for x in excluded_rows), 3),
-            "점수사용가능": score_eligible,
-            "보유종목": all_rows,
-            "미국상장상위종목": us_rows[:8],
-            "오류": "" if score_eligible else (
-                f"구성정보는 수집했으나 점수 기준 미충족: 기준일 경과 {age_days}일, "
-                f"미국 상장 종목 {len(us_rows)}개"
-            ),
-        })
-        return base
-    except Exception as exc:
-        base["오류"] = f"{type(exc).__name__}: {str(exc)[:180]}"
-        return base
-
-
-def fetch_etf_holdings(item):
-    """Fetch one ETF holdings file; used as the batch fallback path."""
-    sector, ticker = item
-    url = TICKERINSIDE_API.format(ticker=str(ticker).lower())
-    try:
-        response = requests.get(url, headers=HEADERS, timeout=10)
-        response.raise_for_status()
-        return _parse_etf_holdings_payload(sector, ticker, response.json())
-    except Exception as exc:
-        return {
-            "섹터": sector, "ETF": ticker, "상태": "ERROR",
-            "구성기준일": None, "API기준일": None, "자료출처": None,
-            "출처URL": f"https://tickerinside.com/etf/{str(ticker).lower()}/",
-            "라이선스": None, "전체보유수": 0, "미국상장보유수": 0,
-            "제외해외보유수": 0, "미국상장보유비중합_%": 0.0,
-            "제외해외보유비중_%": 0.0, "점수사용가능": False,
-            "보유종목": [], "미국상장상위종목": [],
-            "오류": f"{type(exc).__name__}: {str(exc)[:180]}",
-        }
-
-
-def fetch_etf_holdings_batch(items):
-    """Fetch up to 10 ETF holdings files per request, with per-ETF fallback on batch failure."""
-    items = list(items or [])
-    results = []
-    for offset in range(0, len(items), 10):
-        chunk = items[offset:offset + 10]
-        tickers = [str(ticker).upper() for _, ticker in chunk]
-        batch_url = "https://tickerinside.com/api/v1/batch?" + urllib.parse.urlencode({
-            "funds": ",".join(tickers)
-        })
-        try:
-            response = requests.get(batch_url, headers=HEADERS, timeout=15)
-            response.raise_for_status()
-            payload = response.json()
-            funds = payload.get("funds", {}) if isinstance(payload, dict) else {}
-            for sector, ticker in chunk:
-                fund_payload = funds.get(str(ticker).upper()) or funds.get(str(ticker).lower())
-                if isinstance(fund_payload, dict):
-                    results.append(_parse_etf_holdings_payload(sector, ticker, fund_payload))
-                else:
-                    results.append(fetch_etf_holdings((sector, ticker)))
-        except Exception:
-            # A failed batch must not hide all constituent data; retry each ETF separately.
-            results.extend(fetch_etf_holdings(item) for item in chunk)
-    return results
 def lead_pairs(us, kr):
     """
     Match each Korean trading-day open to the latest preceding US close.
@@ -1988,261 +1816,103 @@ def _threshold_points(value, bands):
     return 0
 
 
-def _current_etf_holdings_metrics(holdings_meta, histories):
-    """Calculate live constituent return/breadth from the latest dated holdings snapshot."""
-    holdings_meta = holdings_meta or {}
-    details = []
-    valid = []
-    for item in holdings_meta.get("미국상장상위종목", []) or []:
-        symbol = str(item.get("티커", "")).upper()
-        weight = float(item.get("비중_%", 0) or 0)
-        hist = _clean_us_daily_returns((histories or {}).get(symbol))
-        values = {h: _compound_return_pct(hist, h) for h in (1, 3, 5)}
-        ok = weight > 0 and all(values[h] is not None for h in (1, 3, 5))
-        row = {
-            "티커": symbol, "비중_%": round(weight, 4),
-            "1일등락률_%": round(values[1], 3) if values[1] is not None else None,
-            "3일등락률_%": round(values[3], 3) if values[3] is not None else None,
-            "5일등락률_%": round(values[5], 3) if values[5] is not None else None,
-            "가격데이터": "확인" if ok else "미확인",
-        }
-        details.append(row)
-        if ok:
-            valid.append({"weight": weight, **values, "symbol": symbol})
-
-    total_weight = sum(x["weight"] for x in valid)
-    source_weight = sum(float(x.get("비중_%", 0) or 0) for x in holdings_meta.get("미국상장상위종목", []) or [])
-    metrics = {}
-    if total_weight > 0:
-        for h in (1, 3, 5):
-            metrics[f"가중수익률_{h}일_%"] = sum(x["weight"] * x[h] for x in valid) / total_weight
-        for h in (1, 3):
-            metrics[f"가중상승비율_{h}일_%"] = (
-                sum(x["weight"] for x in valid if x[h] > 0) / total_weight * 100.0
-            )
-    else:
-        for h in (1, 3, 5):
-            metrics[f"가중수익률_{h}일_%"] = None
-        for h in (1, 3):
-            metrics[f"가중상승비율_{h}일_%"] = None
-
-    metrics.update({
-        "유효구성종목수": len(valid),
-        "대상구성종목수": len(holdings_meta.get("미국상장상위종목", []) or []),
-        "가격데이터커버리지_%": round(len(valid) / max(1, len(holdings_meta.get("미국상장상위종목", []) or [])) * 100.0, 1),
-        "비중커버리지_%": round(total_weight / source_weight * 100.0, 1) if source_weight > 0 else 0.0,
-        "상세": details,
-    })
-    return metrics
-
-
-def build_us_sector_leaders(histories, links, holdings_by_sector=None):
-    """Current US ETF strength board using dated ETF holdings; historical validation remains ETF-price based."""
+def build_us_sector_leaders(histories, links):
+    """US sector leadership board plus sector-basket Korean follow-through validation."""
     benchmark = _clean_us_daily_returns((histories or {}).get("SPY"))
     benchmark_returns = {n: _compound_return_pct(benchmark, n) for n in (1, 3, 5)}
     link_map = {row.get("섹터"): row for row in (links or [])}
-    legacy_mode = holdings_by_sector is None
-    holdings_by_sector = holdings_by_sector or {}
     rows = []
 
     for sector, cfg in US_SECTOR_CONFIG.items():
         etf = cfg["etf"][0]
         etf_hist = _clean_us_daily_returns((histories or {}).get(etf))
         etf_returns = {n: _compound_return_pct(etf_hist, n) for n in (1, 3, 5)}
+        leader_data = []
+        for symbol, name in cfg.get("leaders", []):
+            hist = _clean_us_daily_returns((histories or {}).get(symbol))
+            vals = {n: _compound_return_pct(hist, n) for n in (1, 3, 5)}
+            if all(vals[n] is not None for n in (1, 3, 5)):
+                leader_data.append({
+                    "티커": symbol, "명칭": name,
+                    **{f"{n}일등락률_%": vals[n] for n in (1, 3, 5)}
+                })
+
         spy_ok = all(benchmark_returns[n] is not None for n in (1, 3, 5))
         etf_ok = all(etf_returns[n] is not None for n in (1, 3, 5))
-        legacy_data = []
-        if legacy_mode:
-            for symbol, name in cfg.get("leaders", []):
-                hist = _clean_us_daily_returns((histories or {}).get(symbol))
-                vals = {n: _compound_return_pct(hist, n) for n in (1, 3, 5)}
-                if all(vals[n] is not None for n in (1, 3, 5)):
-                    legacy_data.append({
-                        "티커": symbol, "명칭": name,
-                        **{f"{n}일등락률_%": vals[n] for n in (1, 3, 5)}
-                    })
-        etf_relative = {
-            n: (etf_returns[n] - benchmark_returns[n])
-            if etf_returns[n] is not None and benchmark_returns[n] is not None else None
-            for n in (1, 3, 5)
-        }
-
-        holdings_meta = holdings_by_sector.get(sector, {})
-        holdings_metrics = _current_etf_holdings_metrics(holdings_meta, histories)
-        holdings_ok = bool(
-            holdings_meta.get("상태") == "OK"
-            and holdings_meta.get("점수사용가능")
-            and holdings_metrics["유효구성종목수"] >= 3
-            and holdings_metrics["비중커버리지_%"] >= 60.0
-        )
-        holdings_relative = {
-            n: (
-                holdings_metrics.get(f"가중수익률_{n}일_%") - benchmark_returns[n]
-                if holdings_metrics.get(f"가중수익률_{n}일_%") is not None and benchmark_returns[n] is not None
-                else None
-            )
-            for n in (1, 3, 5)
-        }
-
         score = None
         components = {}
-        if spy_ok and etf_ok and holdings_ok and all(holdings_relative[n] is not None for n in (1, 3, 5)):
-            etf_points = (
-                _threshold_points(etf_relative[1], [(1.5, 15), (0.5, 12), (0.0, 8), (-0.5, 4)])
-                + _threshold_points(etf_relative[3], [(2.5, 15), (1.0, 12), (0.0, 8), (-1.0, 4)])
-                + _threshold_points(etf_relative[5], [(3.0, 10), (1.5, 8), (0.0, 5), (-1.5, 2)])
+        breadth_1d = breadth_3d = leader_rel_1d = leader_rel_3d = leader_rel_5d = None
+        if spy_ok and len(leader_data) >= 2:
+            leader_rel_1d = float(np.median([x["1일등락률_%"] for x in leader_data])) - benchmark_returns[1]
+            leader_rel_3d = float(np.median([x["3일등락률_%"] for x in leader_data])) - benchmark_returns[3]
+            leader_rel_5d = float(np.median([x["5일등락률_%"] for x in leader_data])) - benchmark_returns[5]
+            momentum_points = (
+                _threshold_points(leader_rel_1d, [(1.5, 20), (0.5, 16), (0.0, 12), (-0.5, 6)])
+                + _threshold_points(leader_rel_3d, [(2.5, 20), (1.0, 16), (0.0, 12), (-1.0, 6)])
+                + _threshold_points(leader_rel_5d, [(3.0, 20), (1.5, 16), (0.0, 12), (-1.5, 6)])
             )
-            holding_points = (
-                _threshold_points(holdings_relative[1], [(1.5, 10), (0.5, 8), (0.0, 5), (-0.5, 2)])
-                + _threshold_points(holdings_relative[3], [(2.5, 10), (1.0, 8), (0.0, 5), (-1.0, 2)])
-                + _threshold_points(holdings_relative[5], [(3.0, 10), (1.5, 8), (0.0, 5), (-1.5, 2)])
-            )
+            breadth_1d = 100.0 * sum(x["1일등락률_%"] > 0 for x in leader_data) / len(leader_data)
+            breadth_3d = 100.0 * sum(x["3일등락률_%"] > 0 for x in leader_data) / len(leader_data)
             breadth_points = (
-                _threshold_points(holdings_metrics["가중상승비율_1일_%"], [(80, 15), (60, 12), (50, 8), (40, 4)])
-                + _threshold_points(holdings_metrics["가중상승비율_3일_%"], [(80, 15), (60, 12), (50, 8), (40, 4)])
+                _threshold_points(breadth_1d, [(80, 20), (60, 16), (50, 12), (40, 6)])
+                + _threshold_points(breadth_3d, [(80, 20), (60, 16), (50, 12), (40, 6)])
             )
-            score = float(etf_points + holding_points + breadth_points)
+            score = float(momentum_points + breadth_points)
             components = {
-                "ETF상대강도_1·3·5일": int(etf_points),
-                "ETF구성종목가중상대강도_1·3·5일": int(holding_points),
-                "ETF구성종목가중상승확산_1·3일": int(breadth_points),
+                "미국대표기업상대강도_1·3·5일": int(momentum_points),
+                "미국대표기업상승확산_1·3일": int(breadth_points),
             }
-
-        if legacy_mode:
-            # Backward compatibility for older direct callers/tests only.
-            # The production scan always passes a holdings map and never uses this branch.
-            if spy_ok and len(legacy_data) >= 2:
-                legacy_rel = {
-                    n: float(np.median([x[f"{n}일등락률_%"] for x in legacy_data])) - benchmark_returns[n]
-                    for n in (1, 3, 5)
-                }
-                legacy_breadth = {
-                    n: 100.0 * sum(x[f"{n}일등락률_%"] > 0 for x in legacy_data) / len(legacy_data)
-                    for n in (1, 3)
-                }
-                momentum_points = (
-                    _threshold_points(legacy_rel[1], [(1.5, 20), (0.5, 16), (0.0, 12), (-0.5, 6)])
-                    + _threshold_points(legacy_rel[3], [(2.5, 20), (1.0, 16), (0.0, 12), (-1.0, 6)])
-                    + _threshold_points(legacy_rel[5], [(3.0, 20), (1.5, 16), (0.0, 12), (-1.5, 6)])
-                )
-                breadth_points = (
-                    _threshold_points(legacy_breadth[1], [(80, 20), (60, 16), (50, 12), (40, 6)])
-                    + _threshold_points(legacy_breadth[3], [(80, 20), (60, 16), (50, 12), (40, 6)])
-                )
-                score = float(momentum_points + breadth_points)
-                holdings_relative = legacy_rel
-                holdings_metrics = {
-                    "유효구성종목수": len(legacy_data),
-                    "대상구성종목수": len(cfg.get("leaders", [])),
-                    "가격데이터커버리지_%": round(len(legacy_data) / max(1, len(cfg.get("leaders", []))) * 100.0, 1),
-                    "비중커버리지_%": 100.0,
-                    "가중상승비율_1일_%": legacy_breadth[1],
-                    "가중상승비율_3일_%": legacy_breadth[3],
-                    "상세": [
-                        {
-                            "티커": x["티커"], "비중_%": round(100.0 / len(legacy_data), 3),
-                            "1일등락률_%": round(x["1일등락률_%"], 3),
-                            "3일등락률_%": round(x["3일등락률_%"], 3),
-                            "5일등락률_%": round(x["5일등락률_%"], 3),
-                            "가격데이터": "확인",
-                        } for x in legacy_data
-                    ],
-                }
-                components = {
-                    "미국대표기업상대강도_1·3·5일": int(momentum_points),
-                    "미국대표기업상승확산_1·3일": int(breadth_points),
-                }
-                holdings_ok = True
-            else:
-                score = None
 
         link = link_map.get(sector, {})
         kr_validation = bool(link.get("미국연계검증", False))
-        latest_stamp = etf_hist.index[-1] if len(etf_hist) else None
+        latest_stamps = []
+        for symbol in [etf] + [x[0] for x in cfg.get("leaders", [])]:
+            hist = _clean_us_daily_returns((histories or {}).get(symbol))
+            if len(hist):
+                latest_stamps.append(hist.index[-1])
+        latest_stamp = max(latest_stamps) if latest_stamps else None
         if score is None:
-            if legacy_mode:
-                state = "미국 대표기업 데이터 부족" if spy_ok else "SPY 데이터 부족"
-            elif not holdings_meta or holdings_meta.get("상태") != "OK":
-                state = "ETF 구성정보 미확인"
-            elif not holdings_meta.get("점수사용가능"):
-                state = "ETF 구성정보 기준일 확인 필요"
-            elif holdings_metrics["유효구성종목수"] < 3:
-                state = "ETF 구성종목 가격 데이터 부족"
-            elif holdings_metrics["비중커버리지_%"] < 60:
-                state = "ETF 구성종목 비중 커버리지 부족"
-            else:
-                state = "ETF·SPY 가격 데이터 부족"
+            state = "미국 대표기업 데이터 부족"
         elif score >= 70:
-            state = "미국 ETF·구성종목 동반 강세"
+            state = "미국 선행 강세"
         elif score >= 45:
-            state = "미국 ETF·구성종목 중립"
+            state = "미국 선행 중립"
         else:
-            state = "미국 ETF·구성종목 약세"
+            state = "미국 선행 약세"
 
-        metric_detail_by_ticker = {
-            item.get("티커"): item for item in holdings_metrics.get("상세", [])
-        }
-        holdings_detail = []
-        if legacy_mode:
-            holdings_detail = [dict(x, **{"ETF비중_%": round(100.0 / max(1, len(legacy_data)), 3), "상장시장": "레거시 미국 대표종목", "미국선행계산포함": True, "가격데이터": "확인"}) for x in legacy_data]
-        for holding in (holdings_meta.get("보유종목", []) or [])[:15]:
-            symbol = str(holding.get("티커", "")).upper()
-            is_us = is_us_listed_holdings_symbol(symbol)
-            perf = metric_detail_by_ticker.get(symbol, {})
-            holdings_detail.append({
-                "티커": symbol,
-                "ETF비중_%": round(float(holding.get("비중_%", 0) or 0), 4),
-                "상장시장": "미국 상장/ADR" if is_us else "해외 상장",
-                "미국선행계산포함": bool(is_us and perf),
-                "1일등락률_%": perf.get("1일등락률_%"),
-                "3일등락률_%": perf.get("3일등락률_%"),
-                "5일등락률_%": perf.get("5일등락률_%"),
-                "가격데이터": perf.get("가격데이터", "가격 미수집" if is_us else "미국 선행 계산 제외"),
-            })
         rows.append({
-            "섹터": sector,
-            "대분류": LEGACY_TO_MACRO.get(sector, "기타"),
-            "미국대표ETF": etf,
+            "섹터": sector, "미국대표ETF": etf,
             "미국ETF1일_%": round(etf_returns[1], 3) if etf_returns[1] is not None else None,
             "미국ETF3일_%": round(etf_returns[3], 3) if etf_returns[3] is not None else None,
             "미국ETF5일_%": round(etf_returns[5], 3) if etf_returns[5] is not None else None,
-            "미국ETF_대SPY_1일_%p": round(etf_relative[1], 3) if etf_relative[1] is not None else None,
-            "미국ETF_대SPY_3일_%p": round(etf_relative[3], 3) if etf_relative[3] is not None else None,
-            "미국ETF_대SPY_5일_%p": round(etf_relative[5], 3) if etf_relative[5] is not None else None,
-            "미국대표기업상승비율_1일_%": holdings_metrics.get("가중상승비율_1일_%"),
-            "미국대표기업상승비율_3일_%": holdings_metrics.get("가중상승비율_3일_%"),
-            "미국대표기업상대강도_1일_%p": holdings_relative[1],
-            "미국대표기업상대강도_3일_%p": holdings_relative[3],
-            "미국대표기업상대강도_5일_%p": holdings_relative[5],
+            "미국ETF_대SPY_1일_%p": round(etf_returns[1] - benchmark_returns[1], 3) if etf_ok and spy_ok else None,
+            "미국대표기업상승비율_1일_%": round(breadth_1d, 1) if breadth_1d is not None else None,
+            "미국대표기업상승비율_3일_%": round(breadth_3d, 1) if breadth_3d is not None else None,
+            "미국대표기업상대강도_1일_%p": round(leader_rel_1d, 3) if leader_rel_1d is not None else None,
+            "미국대표기업상대강도_3일_%p": round(leader_rel_3d, 3) if leader_rel_3d is not None else None,
+            "미국대표기업상대강도_5일_%p": round(leader_rel_5d, 3) if leader_rel_5d is not None else None,
             "미국선행점수": round(score, 1) if score is not None else None,
             "미국선행상태": state,
             "미국프록시등급": cfg.get("quality", "미분류"),
             "미국프록시설명": cfg.get("note", ""),
-            "미국데이터커버리지": (
-                f"ETF {'확인' if etf_ok else '미확인'} · 미국 대표기업 {len(legacy_data)}/{len(cfg.get('leaders', []))} · SPY {'확인' if spy_ok else '미확인'}"
-                if legacy_mode else
-                f"ETF {'확인' if etf_ok else '미확인'} · "
-                f"보유종목 {holdings_metrics['유효구성종목수']}/{holdings_metrics['대상구성종목수']} · "
-                f"보유기준일 {holdings_meta.get('구성기준일') or '미확인'}"
-            ),
-            "미국대표기업확인수": holdings_metrics["유효구성종목수"],
-            "미국대표기업필요수": 2 if legacy_mode else 3,
-            "미국대표기업대상수": holdings_metrics["대상구성종목수"],
-            "미국대표기업커버리지_%": holdings_metrics["가격데이터커버리지_%"],
-            "미국대표기업비중커버리지_%": holdings_metrics["비중커버리지_%"],
+            "미국데이터커버리지": f"ETF {'확인' if etf_ok else '미확인'} · 미국 대표기업 {len(leader_data)}/{len(cfg.get('leaders', []))} · SPY {'확인' if spy_ok else '미확인'}",
+            "미국대표기업확인수": len(leader_data),
+            "미국대표기업필요수": len(cfg.get("leaders", [])),
+            "미국대표기업커버리지_%": round(len(leader_data) / max(1, len(cfg.get("leaders", []))) * 100.0, 1),
             "미국ETF데이터확인": bool(etf_ok),
             "SPY데이터확인": bool(spy_ok),
             "미국선행점수산정사유": (
-                "ETF·SPY 1·3·5일 및 상위 미국상장 ETF 구성종목 3개 이상·비중 커버리지 확보"
+                "SPY 및 미국 대표기업 2개 이상, 1·3·5일 수익률 확보"
                 if score is not None else
-                holdings_meta.get("오류") or state
+                "SPY 1·3·5일 수익률 부족" if not spy_ok else
+                f"미국 대표기업 유효 데이터 부족 ({len(leader_data)}/{len(cfg.get('leaders', []))}, 최소 2개 필요)"
             ),
             "한국시차검증": kr_validation,
             "한국시차검증통과종목수": 1 if kr_validation else 0,
             "한국시차검증필요종목수": 1,
             "한국시차검증상태": (
-                "미국 ETF → 한국 다음 거래일 후속 강세 검증 통과"
-                if kr_validation else link.get("미국선행검증사유", "ETF 후속 검증 미통과")
+                "미국 섹터 바스켓 → 한국 다음 거래일 후속 강세 검증 통과"
+                if kr_validation else link.get("미국선행검증사유", "섹터 바스켓 후속 검증 미통과")
             ),
             "한국시차검증표본": link.get("미국바스켓표본", 0),
             "미국강세신호표본": link.get("미국강세신호표본", 0),
@@ -2263,20 +1933,14 @@ def build_us_sector_leaders(histories, links, holdings_by_sector=None):
             "미국연계검증": kr_validation,
             "미국신규세션점수반영": bool(link.get("미국신규세션점수반영", False)),
             "미국연계상태": link.get("미국연계상태"),
-            "미국현재강세신호": bool(link.get("미국현재강세신호", False)),
+            "미국현재강세신호": link.get("미국현재강세신호", False),
             "국내섹터최신성지연거래일": link.get("국내섹터최신성지연거래일"),
             "국내섹터최신성확인": link.get("국내섹터최신성확인", False),
             "미국바스켓최근수익률_%": link.get("미국바스켓최근수익률_%"),
             "미국바스켓상대강도_%p": link.get("미국바스켓상대강도_%p"),
             "미국바스켓상승비율_%": link.get("미국바스켓상승비율_%"),
             "미국기준시각": str(latest_stamp.tz_convert(KST)) if latest_stamp is not None else None,
-            "ETF구성기준일": holdings_meta.get("구성기준일"),
-            "ETF구성자료출처": holdings_meta.get("자료출처"),
-            "ETF구성자료경과일": holdings_meta.get("자료경과일"),
-            "ETF미국상장보유비중_%": holdings_meta.get("미국상장보유비중합_%"),
-            "ETF한국등해외보유비중_%": holdings_meta.get("제외해외보유비중_%"),
-            "ETF구성종목상세": holdings_detail,
-            "미국대표기업상세": holdings_detail,
+            "미국대표기업상세": leader_data,
             "점수구성": components,
         })
 
@@ -2286,34 +1950,6 @@ def build_us_sector_leaders(histories, links, holdings_by_sector=None):
     return rows
 
 
-def build_us_macro_sector_leaders(us_sector_leaders):
-    """Aggregate 19 detailed sector rows into 12 concise display groups.
-
-    Parent scores are descriptive dashboard averages only; they never feed
-    target ranking. Individual sub-sector validation remains independent.
-    """
-    by_sector = {row.get("섹터"): row for row in (us_sector_leaders or [])}
-    rows = []
-    for parent, children in MACRO_SECTOR_GROUPS.items():
-        child_rows = [by_sector[s] for s in children if s in by_sector]
-        score_values = [float(r["미국선행점수"]) for r in child_rows if r.get("미국선행점수") is not None]
-        etf1 = [float(r["미국ETF1일_%"]) for r in child_rows if r.get("미국ETF1일_%") is not None]
-        etf3 = [float(r["미국ETF3일_%"]) for r in child_rows if r.get("미국ETF3일_%") is not None]
-        etf5 = [float(r["미국ETF5일_%"]) for r in child_rows if r.get("미국ETF5일_%") is not None]
-        validated = sum(bool(r.get("한국시차검증")) for r in child_rows)
-        rows.append({
-            "대분류": parent,
-            "세부섹터수": len(children),
-            "데이터확인세부수": sum(bool(r.get("미국ETF데이터확인")) for r in child_rows),
-            "미국선행점수_참고": round(float(np.mean(score_values)), 1) if score_values else None,
-            "미국ETF1일_중앙값_%": round(float(np.median(etf1)), 3) if etf1 else None,
-            "미국ETF3일_중앙값_%": round(float(np.median(etf3)), 3) if etf3 else None,
-            "미국ETF5일_중앙값_%": round(float(np.median(etf5)), 3) if etf5 else None,
-            "한국시차검증통과세부수": validated,
-            "하위섹터상세": child_rows,
-            "점수용도": "대분류 화면 참고용 평균이며 타깃 점수에 직접 사용하지 않음",
-        })
-    return rows
 def lead_pairs_horizon(us, kr, horizon=1):
     """Pair trailing US returns before KRX open with forward KRX returns over 1/3/5 sessions.
 
@@ -2519,81 +2155,79 @@ def _clean_us_daily_returns(series):
     return out[~out.index.duplicated(keep="last")]
 
 
-def _build_us_sector_basket_series(sector, histories, holdings_data=None):
-    """Build historical US sector signal from ETF returns, with legacy fallback only for old callers.
+def _build_us_sector_basket_series(sector, histories):
+    """Build one daily US sector signal from its operating-company leaders.
 
-    Production scans pass a holdings map (even when a provider request fails), so
-    they use the ETF's own historical return series. The static leader basket is
-    retained only for compatibility with old tests/callers that do not pass the
-    new holdings argument at all.
+    The sector signal is the median daily return of the available US-listed
+    leaders. ETF returns are deliberately excluded from the signal because
+    global thematic ETFs may hold Korean-listed securities.
     """
     cfg = US_SECTOR_CONFIG.get(sector, {})
-    etf = cfg.get("etf", ("", ""))[0]
-    etf_returns = _clean_us_daily_returns((histories or {}).get(etf))
+    leaders = [symbol for symbol, _ in cfg.get("leaders", [])]
+    series_by_symbol = {}
+    rejected = []
+    for symbol in leaders:
+        series = _clean_us_daily_returns((histories or {}).get(symbol))
+        if len(series) < 30:
+            rejected.append(f"{symbol}: 미국 일별 수익률 부족({len(series)}/30)")
+            continue
+        series_by_symbol[symbol] = series
+
+    required = max(2, math.ceil(len(leaders) * 0.5))
+    if len(series_by_symbol) < required:
+        return pd.DataFrame(columns=["US", "SPY", "US상대", "US상승비율", "US구성수"]), {
+            "사용티커수": len(series_by_symbol), "필요티커수": required,
+            "전체티커수": len(leaders), "일별표본수": 0,
+            "제외사유": rejected, "사유": f"미국 대표기업 바스켓 구성 부족({len(series_by_symbol)}/{required})",
+        }
+
+    panel = pd.concat(series_by_symbol, axis=1).sort_index()
+    counts = panel.notna().sum(axis=1)
+    basket = panel.median(axis=1, skipna=True).where(counts >= required)
+    breadth = (
+        panel.gt(0).sum(axis=1).div(counts.replace(0, np.nan)).mul(100.0)
+        .where(counts >= required)
+    )
+    breadth_by_horizon = {}
+    for horizon in (3, 5):
+        # Each leader's compounded return over the trailing US sessions.
+        compounded = (
+            (1.0 + panel / 100.0)
+            .rolling(horizon, min_periods=horizon)
+            .apply(np.prod, raw=True)
+            .sub(1.0)
+            .mul(100.0)
+        )
+        horizon_counts = compounded.notna().sum(axis=1)
+        breadth_by_horizon[horizon] = (
+            compounded.gt(0).sum(axis=1)
+            .div(horizon_counts.replace(0, np.nan))
+            .mul(100.0)
+            .where(horizon_counts >= required)
+        )
     spy = _clean_us_daily_returns((histories or {}).get("SPY"))
-
-    if etf_returns.empty and holdings_data is None:
-        series_by_symbol = {}
-        for symbol, _ in cfg.get("leaders", []):
-            series = _clean_us_daily_returns((histories or {}).get(symbol))
-            if len(series) >= 30:
-                series_by_symbol[symbol] = series
-        required = max(2, math.ceil(len(cfg.get("leaders", [])) * 0.5))
-        if len(series_by_symbol) >= required and not spy.empty:
-            panel = pd.concat(series_by_symbol, axis=1).sort_index()
-            counts = panel.notna().sum(axis=1)
-            basket = panel.median(axis=1, skipna=True).where(counts >= required)
-            breadth = panel.gt(0).sum(axis=1).div(counts.replace(0, np.nan)).mul(100.0).where(counts >= required)
-            aligned = pd.DataFrame({"US": basket, "SPY": spy.reindex(basket.index), "US상승비율": breadth, "US구성수": counts})
-            aligned = aligned.dropna(subset=["US", "SPY"])
-            aligned["US상대"] = aligned["US"] - aligned["SPY"]
-            return aligned, {
-                "사용티커수": len(series_by_symbol), "필요티커수": required,
-                "전체티커수": len(cfg.get("leaders", [])), "일별표본수": int(len(aligned)),
-                "ETF": etf, "레거시대체": True, "제외사유": [],
-                "사유": "ETF 가격 이력 없음 · 레거시 대표기업 바스켓 대체(호환 모드)",
-            }
-
-    if etf_returns.empty or spy.empty:
-        return pd.DataFrame(columns=["US", "SPY", "US상대", "US상승비율", "US구성수"]), {
-            "사용티커수": int(not etf_returns.empty),
-            "필요티커수": 1,
-            "전체티커수": 1,
-            "일별표본수": 0,
-            "제외사유": [],
-            "ETF": etf,
-            "사유": "미국 ETF 또는 SPY 가격 이력 없음",
-        }
-
-    aligned = pd.concat(
-        [etf_returns.rename("US"), spy.rename("SPY")],
-        axis=1,
-        join="inner",
-    ).dropna().sort_index()
-    if aligned.empty:
-        return pd.DataFrame(columns=["US", "SPY", "US상대", "US상승비율", "US구성수"]), {
-            "사용티커수": 0, "필요티커수": 1, "전체티커수": 1,
-            "일별표본수": 0, "제외사유": [], "ETF": etf,
-            "사유": "미국 ETF와 SPY 거래일 공통 구간 없음",
-        }
-
-    aligned["US상대"] = aligned["US"] - aligned["SPY"]
-    aligned["US상승비율"] = np.nan
-    aligned["US구성수"] = np.nan
+    out = pd.DataFrame({
+        "US": basket,
+        "SPY": spy.reindex(basket.index),
+        "US상승비율": breadth,
+        "US상승비율_3일": breadth_by_horizon[3],
+        "US상승비율_5일": breadth_by_horizon[5],
+        "US구성수": counts,
+    })
+    out["US상대"] = out["US"] - out["SPY"]
+    out = out.replace([np.inf, -np.inf], np.nan).dropna(subset=["US", "SPY", "US상대"])
     meta = {
-        "사용티커수": 1,
-        "필요티커수": 1,
-        "전체티커수": 1,
-        "일별표본수": int(len(aligned)),
-        "ETF": etf,
-        "레거시대체": False,
-        "최신미국종가": str(aligned.index[-1].tz_convert(KST)) if len(aligned) else None,
-        "제외사유": [],
-        "사유": "미국 ETF 과거 수익률 시계열 생성 완료",
-        "과거검증기준": "ETF 자체 과거 수익률(SPY 대비), 최신 구성종목을 과거에 소급 적용하지 않음",
-        "구성정보기준일": (holdings_data or {}).get(sector, {}).get("구성기준일"),
+        "사용티커수": len(series_by_symbol),
+        "필요티커수": required,
+        "전체티커수": len(leaders),
+        "일별표본수": int(len(out)),
+        "최신미국종가": str(out.index[-1].tz_convert(KST)) if len(out) else None,
+        "제외사유": rejected,
+        "사유": "미국 섹터 바스켓 생성 완료" if len(out) >= 30 else f"미국 섹터 바스켓 표본 부족({len(out)}/30)",
     }
-    return aligned, meta
+    return out, meta
+
+
 def _build_kr_universe_benchmark(charts_map):
     """Equal-weight return/breadth proxy for the currently monitored KR universe.
 
@@ -2717,7 +2351,7 @@ def _pair_us_sector_to_kr(us_basket, kr_returns, kr_breadth, kr_market_returns=N
         kr_breadth_value = breadth_map.get(day)
         kr_market_value = market_map.get(day)
         us_row = us.iloc[j]
-        required_values = [us_row.get("US"), us_row.get("US상대")]
+        required_values = [us_row.get("US"), us_row.get("US상대"), us_row.get("US상승비율")]
         if kr_breadth_value is None or kr_market_value is None or not all(pd.notna(value) for value in required_values):
             continue
         rows.append({
@@ -2726,9 +2360,9 @@ def _pair_us_sector_to_kr(us_basket, kr_returns, kr_breadth, kr_market_returns=N
             "KR시장": float(kr_market_value),
             "KR상대": float(kr_values[i] - kr_market_value),
             "US상대": float(us_row["US상대"]),
-            "US상승비율": float(us_row["US상승비율"]) if pd.notna(us_row.get("US상승비율")) else None,
+            "US상승비율": float(us_row["US상승비율"]),
             "KR상승비율": float(kr_breadth_value),
-            "US구성수": int(us_row.get("US구성수", 0)) if pd.notna(us_row.get("US구성수")) else None,
+            "US구성수": int(us_row.get("US구성수", 0)),
             "US시각": us_idx[j],
             "한국기준일": str(day.date()),
         })
@@ -2781,7 +2415,7 @@ def _sector_followthrough_summary(frame):
         return empty
 
     data = frame.copy().sort_values("한국기준일").reset_index(drop=True)
-    numeric_cols = ["US", "KR", "KR상대", "US상대", "KR상승비율"]
+    numeric_cols = ["US", "KR", "KR상대", "US상대", "US상승비율", "KR상승비율"]
     for col in numeric_cols:
         if col not in data.columns:
             data[col] = np.nan
@@ -2793,7 +2427,11 @@ def _sector_followthrough_summary(frame):
         out.update({"표본": n, "검증실패사유": f"매칭 표본 부족({n}/60)"})
         return out
 
-    us_strong = (data["US"] >= 0.5) & (data["US상대"] >= 0.3)
+    us_strong = (
+        (data["US"] >= 0.5)
+        & (data["US상대"] >= 0.3)
+        & (data["US상승비율"] >= 60.0)
+    )
     kr_strong = (
         (data["KR"] > 0.0)
         & (data["KR상승비율"] >= 50.0)
@@ -2986,11 +2624,12 @@ def _build_sector_horizon_pairs(us_basket, kr_returns, kr_market_returns, horizo
     if breadth_col not in us_basket.columns:
         breadth_col = "US상승비율"
     breadth_map = pd.to_numeric(us_basket[breadth_col], errors="coerce")
-    out["US상승비율"] = np.nan  # 최신 ETF 구성종목을 과거 시점에 소급하지 않음
+    out["US상승비율"] = [
+        breadth_map.get(pd.Timestamp(stamp), np.nan) for stamp in out["US시각"]
+    ]
     out["US상대"] = out["US"] - out["SPY"]
     out["KR상대"] = out["KR"] - out["KR시장"]
-    required = ["US", "SPY", "US상대", "KR", "KR시장", "KR상대", "US시각", "한국기준일"]
-    out = out.replace([np.inf, -np.inf], np.nan).dropna(subset=required)
+    out = out.replace([np.inf, -np.inf], np.nan).dropna(subset=columns)
     return out[columns].sort_values("한국기준일").reset_index(drop=True)
 
 
@@ -3006,10 +2645,10 @@ def _summarize_sector_horizon(frame):
             "후속양수익개선_pp": None,
         }
     data = frame.copy()
-    for col in ["US", "US상대", "KR", "KR상대"]:
+    for col in ["US", "US상대", "US상승비율", "KR", "KR상대"]:
         data[col] = pd.to_numeric(data[col], errors="coerce")
-    data = data.dropna(subset=["US", "US상대", "KR", "KR상대"])
-    signal = (data["US"] >= 0.5) & (data["US상대"] >= 0.3)
+    data = data.dropna(subset=["US", "US상대", "US상승비율", "KR", "KR상대"])
+    signal = (data["US"] >= 0.5) & (data["US상대"] >= 0.3) & (data["US상승비율"] >= 60.0)
     non = ~signal
     if not signal.any() or not non.any():
         return {
@@ -3071,12 +2710,12 @@ def _lead_pair_match_probe(us, kr):
     }
 
 
-def build_us_links(kr_rows, charts, histories, asof=None, holdings_by_sector=None):
-    """Validate US ETF sector strength -> next KRX-session Korean sector follow-through.
+def build_us_links(kr_rows, charts, histories, asof=None):
+    """Validate sector-level US strength -> next KRX-session sector follow-through.
 
-    The ETF historical price series is the primary signal. Current ETF holdings
-    are used for live breadth/score and detail display, not retroactively applied
-    to historical dates. Individual US ticker correlations remain diagnostics.
+    Individual US ticker correlations are retained as secondary diagnostics.
+    The primary validation and target-score gate now use a US operating-company
+    basket matched to the Korean sector basket on the next KRX trading session.
     """
     now = pd.Timestamp(asof or datetime.now(KST))
     if now.tzinfo is None:
@@ -3092,18 +2731,9 @@ def build_us_links(kr_rows, charts, histories, asof=None, holdings_by_sector=Non
                 continue
     latest_kr_day = max(all_kr_days) if all_kr_days else None
     latest_kr_date = str(latest_kr_day.date()) if latest_kr_day is not None else None
-    session_reference_symbols = (
-        {cfg.get("etf", ("", ""))[0] for cfg in US_SECTOR_CONFIG.values()}
-        | {sym for sec, sym, _ in US_WATCHLIST if sec == "매크로"}
-    )
     latest_us = max(
-        (
-            histories[symbol].index[-1]
-            for symbol in session_reference_symbols
-            if symbol in (histories or {})
-            and histories[symbol] is not None
-            and not histories[symbol].empty
-        ),
+        (series.index[-1] for series in histories.values()
+         if series is not None and not series.empty),
         default=None,
     )
     market_state = us_market_session_status(asof_utc, latest_us)
@@ -3121,7 +2751,7 @@ def build_us_links(kr_rows, charts, histories, asof=None, holdings_by_sector=Non
         kr, kr_breadth, kr_meta = _build_sector_kr_return_series(
             group, charts, latest_kr_date, include_breadth=True
         )
-        us_basket, us_meta = _build_us_sector_basket_series(sector, histories, holdings_by_sector)
+        us_basket, us_meta = _build_us_sector_basket_series(sector, histories)
         paired = _pair_us_sector_to_kr(us_basket, kr, kr_breadth, kr_market_returns)
         summary = _sector_followthrough_summary(paired)
         horizon_diagnostics = {
@@ -3132,16 +2762,9 @@ def build_us_links(kr_rows, charts, histories, asof=None, holdings_by_sector=Non
         }
 
         sector_cfg = US_SECTOR_CONFIG.get(sector, {})
-        holdings_meta = (holdings_by_sector or {}).get(sector, {})
-        if holdings_by_sector is not None:
-            symbols = [
-                item.get("티커") for item in (holdings_meta.get("미국상장상위종목", []) or [])
-                if item.get("티커")
-            ]
-        else:
-            symbols = [symbol for symbol, _ in sector_cfg.get("leaders", [])]
+        symbols = [symbol for symbol, _ in sector_cfg.get("leaders", [])]
         if not symbols:
-            symbols = [symbol for symbol, _ in sector_cfg.get("leaders", [])]
+            symbols = [symbol for watch_sector, symbol, _ in US_WATCHLIST if watch_sector == sector]
 
         # Per-ticker statistics remain available for debugging, but they are
         # not the primary sector-link gate.
@@ -3220,7 +2843,7 @@ def build_us_links(kr_rows, charts, histories, asof=None, holdings_by_sector=Non
                 "국내섹터이력표본수": kr_meta.get("일별표본수", 0),
                 "국내섹터생성사유": kr_meta.get("사유"),
                 "매칭후보진단": match_probe,
-                "다중기간진단": "섹터 바스켓의 1일 후속 반응을 주 검증으로 사용; 개별 티커 상관은 참고",
+                "검증참고설명": "섹터 바스켓의 1일 후속 반응을 주 검증으로 사용; 개별 티커 상관은 참고",
                 "미국종가시각": str(us.index[-1].tz_convert(KST)) if len(us) else None,
                 "신규세션확인": False,
                 "점수반영가능": False,
@@ -3262,31 +2885,23 @@ def build_us_links(kr_rows, charts, histories, asof=None, holdings_by_sector=Non
             reference_fresh and last_kr_close is not None and latest_stamp > last_kr_close
         )
         historical_valid = bool(summary.get("연계검증") and kr_meta.get("커버리지통과", False))
+        fresh_validated = bool(historical_valid and post_kr_close and kr_data_fresh)
 
         latest_us_row = us_basket.iloc[-1] if not us_basket.empty else None
         current_us_return = float(latest_us_row["US"]) if latest_us_row is not None else None
         current_us_relative = float(latest_us_row["US상대"]) if latest_us_row is not None else None
-        current_holdings_metrics = _current_etf_holdings_metrics((holdings_by_sector or {}).get(sector, {}), histories)
-        current_us_breadth = current_holdings_metrics.get("가중상승비율_1일_%")
-        if holdings_by_sector is None and latest_us_row is not None and pd.notna(latest_us_row.get("US상승비율")):
-            current_us_breadth = float(latest_us_row["US상승비율"])
-        holdings_snapshot_valid = bool(
-            (holdings_by_sector is None)
-            or ((holdings_by_sector or {}).get(sector, {}).get("상태") == "OK"
-                and (holdings_by_sector or {}).get(sector, {}).get("점수사용가능"))
-        )
+        current_us_breadth = float(latest_us_row["US상승비율"]) if latest_us_row is not None else None
         current_us_strong = bool(
-            holdings_snapshot_valid
-            and current_us_return is not None and current_us_relative is not None and current_us_breadth is not None
+            current_us_return is not None and current_us_relative is not None and current_us_breadth is not None
             and current_us_return >= 0.5 and current_us_relative >= 0.3 and current_us_breadth >= 60.0
         )
-        fresh_validated = bool(historical_valid and post_kr_close and kr_data_fresh and current_us_strong)
 
         latest_pair = paired.iloc[-1] if not paired.empty else None
         if latest_pair is not None:
             paired_us_strong = bool(
                 latest_pair["US"] >= 0.5
                 and latest_pair["US상대"] >= 0.3
+                and latest_pair["US상승비율"] >= 60.0
             )
             paired_kr_strong = bool(
                 latest_pair["KR"] > 0.0
@@ -3331,8 +2946,6 @@ def build_us_links(kr_rows, charts, histories, asof=None, holdings_by_sector=Non
             state = "미국 섹터 바스켓 선행성 검증 통과 · 신규 미국 종가 (다음 한국 거래일 점수 반영)"
         elif historical_valid and post_kr_close and not kr_data_fresh:
             state = "한국 섹터 가격 데이터 지연 · 신규 미국 종가 점수 반영 보류"
-        elif historical_valid and post_kr_close and kr_data_fresh and not current_us_strong:
-            state = "과거 선행성 검증 통과 · 최신 미국 ETF/구성종목 강세 신호 없음 (점수 미반영)"
         elif historical_valid:
             state = "미국 섹터 바스켓 선행성 검증 통과 · 신규 미반영 종가 없음 (참고)"
         elif len(us_basket) and len(kr) and not len(kr_market_returns):
@@ -3380,7 +2993,6 @@ def build_us_links(kr_rows, charts, histories, asof=None, holdings_by_sector=Non
             "미국검증신호일평균한국초과수익률_%": summary.get("검증신호일평균한국초과수익률_%"),
             "미국검증비신호일평균한국초과수익률_%": summary.get("검증비신호일평균한국초과수익률_%"),
             "미국검증평균한국초과수익개선_pp": summary.get("검증평균한국초과수익개선_pp"),
-            "미국연계관찰등급": summary.get("연계관찰등급"),
             "미국바스켓전체상관": summary.get("전체상관"),
             "미국바스켓학습상관": summary.get("학습상관"),
             "미국바스켓검증상관": summary.get("검증상관"),
@@ -3435,20 +3047,48 @@ def classify_event(title):
     return '방향 미확인',0,[]
 
 
-def build_event_signals(us_rows, policy_rows, asof=None):
+def _parse_news_pub_utc(raw_value):
     from email.utils import parsedate_to_datetime
+    raw = str(raw_value or '').strip()
+    if not raw:
+        return None
+    try:
+        dt = parsedate_to_datetime(raw)
+        if dt is not None:
+            ts = pd.Timestamp(dt)
+            if ts.tzinfo is None:
+                ts = ts.tz_localize(KST)
+            return ts.tz_convert('UTC')
+    except Exception:
+        pass
+    try:
+        ts = pd.to_datetime(raw, errors='coerce')
+        if pd.isna(ts):
+            return None
+        if ts.tzinfo is None:
+            ts = ts.tz_localize(KST)
+        return ts.tz_convert('UTC')
+    except Exception:
+        return None
+
+
+def build_event_signals(us_rows, policy_rows, asof=None):
     from collections import defaultdict
-    now=pd.Timestamp(asof or datetime.now(KST)).tz_convert('UTC')
+    now_ts = pd.Timestamp(asof or datetime.now(KST))
+    if now_ts.tzinfo is None:
+        now_ts = now_ts.tz_localize(KST)
+    now = now_ts.tz_convert('UTC')
     events=[]; seen=set()
     for kind,rows in [('미국',us_rows),('정책',policy_rows)]:
         for r in rows:
             title=str(r.get('헤드라인') or r.get('제목') or '')
-            try:
-                pub=pd.Timestamp(parsedate_to_datetime(r.get('발행시각','')))
-                if pub.tzinfo is None: continue
-                age=(now-pub).total_seconds()/3600
-                if not 0<=age<=(48 if kind=='미국' else 72): continue
-            except Exception: continue
+            pub = _parse_news_pub_utc(r.get('발행시각', ''))
+            if pub is None:
+                continue
+            age = (now - pub).total_seconds() / 3600
+            if not -0.25 <= age <= (48 if kind == '미국' else 72):
+                continue
+            age = max(0.0, age)
             normalized=re.sub(r'[^\w]+',' ',title.lower().rsplit(' - ',1)[0]).strip()
             if not normalized or normalized in seen: continue
             seen.add(normalized)
@@ -3551,14 +3191,16 @@ def backtest_history(item, df, cost_pct=.3, min_score=65, max_gap=5, horizons=(1
         # fixed warmup window consistent with scanner; only data through signal close.
         r,_=score_kr_history(item,df.iloc[max(0,i-179):i+1],missing_investor(),'historical')
         if r.get('패턴점수') is None: continue
-        if not (r.get('가격패턴충족') and r.get('기술환산점수', 0)>=min_score): continue
+        eff_tech = max(0.0, float(r.get('기술환산점수', 0)) + float(r.get('과열감점') or 0))
+        if not (r.get('가격패턴충족') and eff_tech >= min_score): continue
+        if r.get('손절폭경고') or r.get('리스크상태') == '보상 여력 부족': continue
         if i-last_signal<max(horizons): continue  # nonoverlap per ticker
         opportunities+=1; last_signal=i
         prev=float(df['종가'].iloc[i]); entry=float(df['시가'].iloc[i+1]); gap=(entry/prev-1)*100
         entry_row=df.iloc[i+1]
         if not np.isfinite(entry) or entry<=0 or gap>max_gap or entry_row['거래량']<=0 or (gap>=29 and entry_row['고가']==entry):
             skipped+=1; continue
-        row={'종목코드':item[1],'종목명':item[3],'신호일':str(df.index[i].date()),'진입일':str(df.index[i+1].date()),'기술점수_100':r.get('기술환산점수'),'진입가':entry,'갭_%':round(gap,2),'상단이격_%':r.get('상단이격_%'),'거래량배수':r.get('확인거래량배수')}
+        row={'종목코드':item[1],'종목명':item[3],'신호일':str(df.index[i].date()),'진입일':str(df.index[i+1].date()),'기술점수_100':round(eff_tech, 1),'진입가':entry,'갭_%':round(gap,2),'상단이격_%':r.get('상단이격_%'),'거래량배수':r.get('확인거래량배수')}
         for h in horizons:
             end=df.iloc[i+h]; end_price=float(end['종가']);
             if not np.isfinite(end_price) or end_price<=0 or end['거래량']<=0:
@@ -3766,6 +3408,13 @@ def build_supply_rankings(kr_rows, charts, rotation, meta, links):
             '미국검증후속강세율_%': link.get('미국검증후속강세율_%'),
             '미국검증기본강세율_%': link.get('미국검증기본강세율_%'),
             '미국검증강세개선_pp': link.get('미국검증강세개선_pp'),
+            '국내섹터최신성지연거래일': link.get('국내섹터최신성지연거래일'),
+            '국내섹터최신성확인': link.get('국내섹터최신성확인', False),
+            '섹터가격순환점수': rotation_row.get('가격순환점수'),
+            '섹터순환점수출처': (
+                '수급 포함 순환점수' if rotation_row.get('순환점수') is not None
+                else ('가격 순환 지표 대체 (섹터 수급 미확인)' if rotation_row.get('가격순환점수') is not None else '미확인')
+            ),
             '최근한국후속반응': link.get('최근한국후속반응'),
             '최근매칭한국유니버스대비_%p': link.get('최근매칭한국유니버스대비_%p'),
             '국내유니버스벤치마크사용종목수': link.get('국내유니버스벤치마크사용종목수'),
@@ -3792,7 +3441,8 @@ def build_supply_rankings(kr_rows, charts, rotation, meta, links):
             '미국신규세션점수반영', '미국선행점수', '미국바스켓최근수익률_%', '미국바스켓상대강도_%p',
             '미국바스켓상승비율_%', '미국바스켓표본', '미국강세신호표본', '미국검증강세신호표본',
             '미국검증후속강세율_%', '미국검증기본강세율_%', '미국검증강세개선_pp', '국내섹터최신성지연거래일',
-            '국내섹터최신성확인', '최근한국후속반응', '미국선행검증사유', '순환매순위', '순환단계', '섹터연계순위'
+            '국내섹터최신성확인', '최근한국후속반응', '최근매칭한국유니버스대비_%p',
+            '국내유니버스벤치마크사용종목수', '미국선행검증사유', '순환매순위', '순환단계', '섹터연계순위'
         )})
         row['국내수급점수'] = stock_score + domestic_score if stock_score is not None and domestic_score is not None else None
         row['수급연계점수'] = stock_score + domestic_score + us_score if all(
@@ -3883,13 +3533,15 @@ def attach_supply_to_targets(kr_rows, supply_stocks):
         stock_score_15 = round(float(stock_flow_40) / 40.0 * 15.0, 1) if stock_flow_valid else None
 
         domestic_sector_35 = supply.get('국내섹터수급점수')
-        rotation_100 = row.get('섹터순환점수')
+        rotation_val = row.get('섹터순환점수')
+        rotation_src = str(row.get('섹터순환점수출처') or '')
         if finite(domestic_sector_35):
             sector_domestic_score = float(domestic_sector_35) / 35.0 * 6.0
             sector_source = '국내 섹터 수급'
-        elif finite(rotation_100):
-            sector_domestic_score = float(rotation_100) / 100.0 * 6.0
-            sector_source = '가격 순환 지표 대체'
+        elif finite(rotation_val):
+            rot_denom = 80.0 if '가격 순환 지표' in rotation_src else 100.0
+            sector_domestic_score = min(6.0, float(rotation_val) / rot_denom * 6.0)
+            sector_source = '가격 순환 지표 대체(80점 환산)' if rot_denom == 80.0 else '섹터 순환 점수'
         else:
             sector_domestic_score = None
             sector_source = '국내 섹터 미확인'
@@ -3967,7 +3619,7 @@ def build_integrated_data_quality(
     universe, kr_rows, charts_map, us_quotes, histories,
     us_sector_leaders, us_links, supply_stocks, supply_sectors,
     sector_ranking, us_news=None, kr_news=None, policy_news=None,
-    news_diagnostics=None, asof=None, etf_holdings=None,
+    news_diagnostics=None, asof=None,
 ):
     """Build a read-only, end-to-end data-quality report for the current scan.
 
@@ -4020,47 +3672,10 @@ def build_integrated_data_quality(
         "PASS" if len(US_SECTOR_CONFIG) == 19 else "FAIL",
         f"설정된 섹터: {len(US_SECTOR_CONFIG)}개",
         "US_SECTOR_CONFIG의 섹터 정의를 확인")
-    mapped_children = [child for children in MACRO_SECTOR_GROUPS.values() for child in children]
-    macro_mapping_ok = (
-        len(MACRO_SECTOR_GROUPS) == 12
-        and len(mapped_children) == len(set(mapped_children))
-        and set(mapped_children) == set(US_SECTOR_CONFIG)
-    )
-    add("유니버스·매핑", "12개 대분류·19개 세부섹터 연결",
-        f"{len(MACRO_SECTOR_GROUPS)}개 대분류 / {len(mapped_children)}개 세부",
-        "12개 대분류에 19개 세부섹터가 중복 없이 모두 연결",
-        "PASS" if macro_mapping_ok else "FAIL",
-        "대분류 매핑 완전" if macro_mapping_ok else "누락·중복·미분류 세부섹터가 있음",
-        "MACRO_SECTOR_GROUPS와 LEGACY_TO_MACRO를 확인")
     add("유니버스·매핑", "미국 감시 티커 중복", len(set(x[1] for x in US_WATCHLIST)), len(US_WATCHLIST),
         "PASS" if len(set(x[1] for x in US_WATCHLIST)) == len(US_WATCHLIST) else "FAIL",
         "티커 중복 없음" if len(set(x[1] for x in US_WATCHLIST)) == len(US_WATCHLIST) else "중복 티커가 존재함",
         "US_WATCHLIST에서 중복 티커 제거")
-
-    # 1-B) Dated ETF holdings coverage and provenance.
-    etf_holdings = etf_holdings or {}
-    holdings_ok = [v for v in etf_holdings.values() if v.get("상태") == "OK"]
-    holdings_scored = [v for v in holdings_ok if v.get("점수사용가능")]
-    holdings_errors = [f"{k}: {v.get('오류') or '수집 실패'}" for k, v in etf_holdings.items() if v.get("상태") != "OK"]
-    add(
-        "미국 ETF 구성종목", "ETF 구성정보 수집",
-        f"{len(holdings_ok)}/{len(US_SECTOR_CONFIG)}",
-        f"{len(US_SECTOR_CONFIG)}/{len(US_SECTOR_CONFIG)}",
-        "PASS" if len(holdings_ok) == len(US_SECTOR_CONFIG) else "WARN",
-        "; ".join(holdings_errors[:6]) if holdings_errors else "ETF별 구성종목 및 원본 기준일 확보",
-        "TickerInside 응답·ETF 티커·네트워크 상태 확인",
-    )
-    add(
-        "미국 ETF 구성종목", "구성정보 점수 사용 가능",
-        f"{len(holdings_scored)}/{len(US_SECTOR_CONFIG)}",
-        "구성 기준일 120일 이내 및 미국 상장 종목 3개 이상",
-        "PASS" if len(holdings_scored) == len(US_SECTOR_CONFIG) else "WARN",
-        " · ".join(
-            f"{k}: 기준일 {v.get('구성기준일')}, 경과 {v.get('자료경과일')}일, 미국상장 {v.get('미국상장보유수')}개"
-            for k, v in etf_holdings.items() if not v.get("점수사용가능")
-        )[:1200] or "모든 ETF 구성정보가 점수 사용 기준 충족",
-        "오래된 SEC 분기공시·구성종목 부족 ETF는 참고 표시만 하고 점수 산정에서 제외",
-    )
 
     # 2) Korean price and chart coverage.
     kr_rows = list(kr_rows or [])
@@ -4146,13 +3761,7 @@ def build_integrated_data_quality(
         add("미국 가격 데이터", f"현재가 누락 {symbol}", quote_row.get("상태", "응답 없음"), "상태 OK 및 양수 현재가", "WARN",
             f"티커 {symbol}의 현재가가 유효하지 않음", "해당 티커의 Yahoo 응답 상태·정규장 시각 확인")
     histories = histories or {}
-    dynamic_holdings_symbols = {
-        str(item.get("티커"))
-        for meta in etf_holdings.values()
-        for item in (meta.get("미국상장상위종목", []) or [])
-        if item.get("티커")
-    }
-    expected_history_symbols = ({str(row[1]) for row in US_WATCHLIST if row[0] != "매크로"} | {"SPY"} | dynamic_holdings_symbols)
+    expected_history_symbols = {str(row[1]) for row in US_WATCHLIST if row[0] != "매크로"} | {"SPY"}
     history_ok = {}
     history_short = []
     history_stale = []
@@ -4201,7 +3810,7 @@ def build_integrated_data_quality(
     leader_sectors = set(leader_map)
     missing_leader_sectors = sorted(expected_sectors - leader_sectors)
     score_ready = sum(finite(row.get("미국선행점수")) for row in leaders)
-    leader_data_ready = sum(int(row.get("미국대표기업확인수") or 0) >= int(row.get("미국대표기업필요수") or 3) and bool(row.get("SPY데이터확인")) for row in leaders)
+    leader_data_ready = sum(int(row.get("미국대표기업확인수") or 0) >= 2 and bool(row.get("SPY데이터확인")) for row in leaders)
     add("미국 섹터 선행", "19개 섹터 보드 생성", f"{len(leader_sectors & expected_sectors)}/19", "19/19",
         "PASS" if not missing_leader_sectors and len(leader_sectors) == 19 else ("WARN" if leader_sectors else "FAIL"),
         f"누락 섹터: {', '.join(missing_leader_sectors) if missing_leader_sectors else '없음'}",
@@ -4215,12 +3824,10 @@ def build_integrated_data_quality(
         available_n = int(leader.get("미국대표기업확인수") or 0)
         required_n = int(leader.get("미국대표기업필요수") or len(US_SECTOR_CONFIG[sector].get("leaders", [])))
         leader_status = "PASS" if finite(leader.get("미국선행점수")) else "WARN"
-        coverage_weight = leader.get("미국대표기업비중커버리지_%")
-        expected_text = "상위 미국상장 구성종목 중 최소 3개 가격 이력 + 해당 상위종목 비중의 60% 이상 커버 + SPY 1·3·5일 이력"
-        add("미국 섹터 선행", f"ETF 구성종목 가격 {sector}", f"{available_n}/{required_n} · 비중커버리지 {coverage_weight if coverage_weight is not None else '-'}%",
-            expected_text, leader_status,
-            leader.get("미국선행점수산정사유", "ETF 구성종목 데이터 없음"),
-            "ETF 보유기준일·미국 상장 구성종목 가격 이력·비중 커버리지를 확인")
+        add("미국 섹터 선행", f"대표기업 데이터 {sector}", f"{available_n}/{required_n}",
+            "최소 2개 기업 + SPY 1·3·5일 이력", leader_status,
+            leader.get("미국선행점수산정사유", "섹터 데이터 없음"),
+            "해당 섹터 미국 대표기업의 상장상태·티커·가격 이력 확인")
     links = list(us_links or [])
     link_map = {str(row.get("섹터")): row for row in links}
     link_sectors = set(link_map)
@@ -4478,27 +4085,21 @@ def run_cloud_scan(universe=None) -> dict:
     if not universe: raise ValueError('관심종목이 비어 있습니다')
     now_str = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST")
 
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    syms = list(dict.fromkeys([sym for sec, sym, _ in US_WATCHLIST if sec != "매크로"] + ["SPY"]))
+    with ThreadPoolExecutor(max_workers=10) as ex:
         fut_night = ex.submit(fetch_kospi_night_futures)
         fut_kr_main = ex.submit(fetch_kr_main_news)
-        holdings_requests = [(sector, cfg["etf"][0]) for sector, cfg in US_SECTOR_CONFIG.items()]
-        holdings_results = fetch_etf_holdings_batch(holdings_requests)
-        holdings_by_sector = {row.get("섹터"): row for row in holdings_results}
-        us_rows = list(ex.map(fetch_yahoo_quote, US_WATCHLIST))
-        us_news_lists = list(ex.map(fetch_us_news, US_NEWS_QUERIES + EXTRA_US_NEWS))
-        kr_policy_lists = list(ex.map(fetch_kr_policy_news, KR_POLICY_QUERIES + EXTRA_POLICY))
-        kr_results = list(ex.map(analyze_kr_item, universe))
-        holdings_symbols = [
-            item["티커"]
-            for meta in holdings_results
-            for item in (meta.get("미국상장상위종목", []) or [])
-            if item.get("티커")
-        ]
-        syms = list(dict.fromkeys(
-            [sym for sec, sym, _ in US_WATCHLIST if sec != "매크로"]
-            + holdings_symbols + ["SPY"]
-        ))
-        histories = dict(zip(syms, ex.map(fetch_us_history, syms)))
+        fut_us_quotes = [ex.submit(fetch_yahoo_quote, item) for item in US_WATCHLIST]
+        fut_us_news = [ex.submit(fetch_us_news, item) for item in (US_NEWS_QUERIES + EXTRA_US_NEWS)]
+        fut_kr_policy = [ex.submit(fetch_kr_policy_news, item) for item in (KR_POLICY_QUERIES + EXTRA_POLICY)]
+        fut_kr_items = [ex.submit(analyze_kr_item, item) for item in universe]
+        fut_us_hist = {sym: ex.submit(fetch_us_history, sym) for sym in syms}
+
+        us_rows = [f.result() for f in fut_us_quotes]
+        us_news_lists = [f.result() for f in fut_us_news]
+        kr_policy_lists = [f.result() for f in fut_kr_policy]
+        kr_results = [f.result() for f in fut_kr_items]
+        histories = {sym: f.result() for sym, f in fut_us_hist.items()}
         night_row = fut_night.result()
         kr_main_rows = fut_kr_main.result()
 
@@ -4525,7 +4126,6 @@ def run_cloud_scan(universe=None) -> dict:
     charts_map = {}
     for res, chart_30d in kr_results:
         sec = res["섹터"]
-        res["대분류"] = LEGACY_TO_MACRO.get(sec, "기타")
         if chart_30d:
             charts_map[res["종목코드"]] = chart_30d
         us_etf = SECTOR_TO_US_ETF.get(sec, "")
@@ -4598,9 +4198,8 @@ def run_cloud_scan(universe=None) -> dict:
     else:
         idx_sig = f"🟡 [지수 관망/섹터 선별] {nq_tag}{night_tag}{sox_tag}, 환율({krw_val:+.2f}%){vix_tag}"
 
-    links = build_us_links(kr_rows, charts_map, histories, holdings_by_sector=holdings_by_sector)
-    us_sector_leaders = build_us_sector_leaders(histories, links, holdings_by_sector=holdings_by_sector)
-    us_macro_sector_leaders = build_us_macro_sector_leaders(us_sector_leaders)
+    links = build_us_links(kr_rows, charts_map, histories)
+    us_sector_leaders = build_us_sector_leaders(histories, links)
     us_leader_map = {row.get('섹터'): row for row in us_sector_leaders}
     for link in links:
         leader = us_leader_map.get(link.get('섹터'), {})
@@ -4613,18 +4212,7 @@ def run_cloud_scan(universe=None) -> dict:
             and leader_score is not None and pd.notna(leader_score)
             else None
         )
-    session_reference_symbols = (
-        {cfg.get("etf", ("", ""))[0] for cfg in US_SECTOR_CONFIG.values()}
-        | {sym for sec, sym, _ in US_WATCHLIST if sec == "매크로"}
-    )
-    latest_us_close = max(
-        (
-            histories[symbol].index[-1]
-            for symbol in session_reference_symbols
-            if symbol in histories and histories[symbol] is not None and not histories[symbol].empty
-        ),
-        default=None,
-    )
+    latest_us_close = max((series.index[-1] for series in histories.values() if series is not None and not series.empty), default=None)
     us_session_status = us_market_session_status(datetime.now(KST), latest_us_close)
     supply_stocks, supply_sectors = build_supply_rankings(kr_rows, charts_map, sector_ranking, rotation_meta, links)
     attach_supply_to_targets(kr_rows, supply_stocks)
@@ -4649,15 +4237,13 @@ def run_cloud_scan(universe=None) -> dict:
         policy_news=df_kr_policy.to_dict(orient='records'),
         news_diagnostics=news_diagnostics,
         asof=datetime.now(KST),
-        etf_holdings=holdings_by_sector,
     )
     return {
-        "version": "V8.5.0 Cloud · 12개 대분류 · ETF 실시간 구성종목 기반 미국 섹터 분석",
+        "version": "V8.4.8 Cloud · 버그 수정·병렬 스캔 최적화·UI 안정화",
         "data_quality": data_quality,
         "us_market_status": us_session_status,
         "supply_stocks":supply_stocks,"supply_sectors":supply_sectors,
-        "us_links": links, "us_sector_leaders": us_sector_leaders, "us_macro_sector_leaders": us_macro_sector_leaders,
-        "etf_holdings": holdings_by_sector, "events": events, "event_scores":event_scores,
+        "us_links": links, "us_sector_leaders": us_sector_leaders, "events": events, "event_scores":event_scores,
         "market_risk":bool(market_risk), "market_known":bool(market_known),
         "universe":list(universe),
         "updated_at": now_str,
