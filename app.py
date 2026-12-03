@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.4.5 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
+Korea Quant V8.4.6 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
 """
 import html
 from urllib.parse import urlparse
@@ -12,7 +12,7 @@ import streamlit as st
 from v5_cloud_scanner import run_cloud_scan, KR_UNIVERSE, parse_universe_csv, run_backtest
 
 st.set_page_config(
-    page_title="Korea Quant V8.4.5",
+    page_title="Korea Quant V8.4.6",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -77,7 +77,7 @@ st.markdown(
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v845(universe) -> dict:
+def get_cached_scan_v846(universe) -> dict:
     return run_cloud_scan(universe)
 
 
@@ -275,7 +275,7 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     st.plotly_chart(fig, use_container_width=True, key=f"{key_prefix}_{code}")
 
 
-st.markdown("### 📡 Korea Quant V8.4.5 Cloud")
+st.markdown("### 📡 Korea Quant V8.4.6 Cloud")
 st.caption("단일 100점 체계 · 확인된 데이터만 반영 · 부분 데이터는 확인 범위와 함께 표시")
 
 universe = tuple(KR_UNIVERSE)
@@ -297,14 +297,14 @@ if st.session_state.get("custom_universe") is not None:
 col_btn, col_info = st.columns([1.15, 1.85])
 with col_btn:
     if st.button("🔄 지금 다시 스캔", use_container_width=True, type="primary"):
-        get_cached_scan_v845.clear()
+        get_cached_scan_v846.clear()
         st.rerun()
 
 with st.spinner(f"{len(universe)}종목 단일 100점 정밀 채점·수급·메인뉴스 스캔 중..."):
-    data = get_cached_scan_v845(universe)
+    data = get_cached_scan_v846(universe)
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.4.5 · 미국 섹터 바스켓 선행 → 한국 다음 거래일 후속 강세 검증 · 단일 100점 만점")
+    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.4.6 · 미국 섹터 바스켓 선행 → 한국 다음 거래일 후속 강세 검증 · 단일 100점 만점")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
