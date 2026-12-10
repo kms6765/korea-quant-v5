@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.4 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
+Korea Quant V8.6.5 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
 - 미국 시세+5년이력 단일 호출 통합 (Yahoo HTTP 요청 약 50% 절감)
 - HTTP Keep-Alive 연결 풀링 + 독립 뉴스 캐시(news_bundle) 연동
 - 시장 국면 브레드스(91종목 중 20일선 상회 비율) & VIX÷16 일일 기대변동폭 계산
 """
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from score_policy import apply_flow_policy
 from etf_engine import load_holdings, holdings_symbols, etf_observation
 from datetime import datetime
 
@@ -250,7 +252,16 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
     events, event_scores = build_event_signals(us_news_rows, list(kr_main_rows) + list(kr_policy_rows))
     market_risk = (pd.notna(vix_val) and float(vix_val) >= 25) or (pd.notna(us_chg_map.get("NQ=F")) and nq_val <= -1.5) or (pd.notna(us_chg_map.get("KRW=X")) and krw_val >= 1)
     market_known = all(pd.notna(x) for x in (vix_val, us_chg_map.get("NQ=F"), us_chg_map.get("KRW=X")))
+    legacy_rows = deepcopy(kr_rows)
+    apply_integrated_ranking(legacy_rows, links, event_scores, market_risk, market_known)
+    apply_flow_policy(kr_rows, links)
     apply_integrated_ranking(kr_rows, links, event_scores, market_risk, market_known)
+    old = {str(r['종목코드']):r for r in legacy_rows}
+    for r in kr_rows:
+        prev = old[str(r['종목코드'])]
+        r['기존통합점수'] = prev.get('통합점수')
+        r['기존최종우선순위'] = prev.get('최종우선순위')
+        r['신규기존점수차'] = round(r['통합점수']-prev['통합점수'],1) if pd.notna(r.get('통합점수')) and pd.notna(prev.get('통합점수')) else None
     df_kr = (
         pd.DataFrame(kr_rows)
         .sort_values(["_rank", "통합점수", "기술환산점수", "종목RS20_%p", "수급평가점수", "거래량배수"],
@@ -276,7 +287,7 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         asof=datetime.now(KST),
     )
     return {
-        "version": "V8.6.4 Cloud · 미국·국내 섹터 통합연계(미국 시차60%/국내40%) · 시총대비 매집 패턴",
+        "version": "V8.6.5 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
         "data_quality": data_quality,
         "market_regime": market_regime,
         "us_market_status": us_session_status,

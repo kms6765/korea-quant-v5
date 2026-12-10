@@ -2378,6 +2378,26 @@ def build_integrated_data_quality(
             "학습 선택·독립 검증 + 워크포워드 2구간 이상 + 확정 데이터", "FAIL" if not consistent else "PASS" if passed else "WARN",
             str(link.get("시차신호상태", "미확인")), "일별 시차 검증표와 거래소 달력·커버리지 확인")
 
+    # Actual new flow score is independent of the legacy lag gate.
+    flow_known = [r for r in us_links if finite(r.get('미국흐름배점12'))]
+    if any(r.get('미국흐름상태') is not None for r in us_links):
+        add('미국 산업 흐름 후보','최근 확정 미국 종가 배점 확보',f'{len(flow_known)}/{len(us_links)}',f'{len(us_links)}/{len(us_links)}','PASS' if len(flow_known)==len(us_links) else 'WARN','최근 확정 미국 종가의 추세 5·확산 3·시차 최대 2; 예약 2는 0점','확정 거래일·SPY·대표기업 커버리지 확인')
+        broken=[]
+        for r in flow_known:
+            vals=[r.get(k) for k in ('미국추세배점5','미국확산배점3','미국시차배점2','미국미반영예약2')]
+            if (not all(finite(v) and 0<=float(v)<=cap for v,cap in zip(vals,(5,3,2,0))) or abs(sum(float(v) for v in vals)-float(r['미국흐름배점12']))>.01 or not r.get('미국확정종가시각')):
+                broken.append(r.get('섹터','-'))
+        add('미국 산업 흐름 후보','신규 배점 구성 및 범위',len(broken),0,'FAIL' if broken else 'PASS',str(broken) if broken else '확인 가능한 배점 합산 일치','추세와 확산 중복·예약점·합산 확인')
+        aligned_bad=[]
+        flow_map={r['섹터']:r for r in us_links}
+        for r in kr_rows:
+            if r.get('점수체계버전')!='V8.6.5_FLOW_100_EXPERIMENTAL' or not finite(r.get('기술점수60')): continue
+            lk=flow_map.get(r['섹터'],{})
+            expected=lk.get('미국흐름배점12') if str(r.get('기준일'))==str(lk.get('미국흐름기준일')) else None
+            actual=r.get('미국섹터배점12')
+            if finite(expected)!=finite(actual) or (finite(expected) and abs(round(float(expected),1)-float(actual))>.01): aligned_bad.append(str(r.get('종목코드')))
+        add('미국 산업 흐름 후보','섹터→종목 신규 배점 전달',len(aligned_bad),0,'FAIL' if aligned_bad else 'PASS',str(aligned_bad) if aligned_bad else '동일 기준일 종목의 미국 배점 정합','미국 흐름 점수와 국내 종목 기준일 확인')
+
     # 5) Korean investor supply and sector rotation coverage.
     supply_stocks = list(supply_stocks or [])
     supply_sectors = list(supply_sectors or [])
@@ -2493,7 +2513,7 @@ def build_integrated_data_quality(
     add("타깃 점수", "확인 배점 커버리지", len(coverage_bad), 0,
         "FAIL" if coverage_bad else "PASS",
         f"커버리지 오류 종목: {', '.join(coverage_bad[:10]) if coverage_bad else '없음'}",
-        "확인 배점은 60~100 범위, 미확인 항목(비활성 시차 신호 12점 등)은 분모에서 제외")
+        "확인 배점은 60~100 범위, 실제 미확인 항목은 분모에서 제외; 신규 미국 배점의 비활성 시차 및 예약점은 0점 유지")
     add("타깃 점수", "확인 배점 합산식", len(coverage_formula_bad), 0,
         "FAIL" if coverage_formula_bad else "PASS",
         f"배점 합산 오류 종목: {', '.join(coverage_formula_bad[:10]) if coverage_formula_bad else '없음'}",

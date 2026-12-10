@@ -1,13 +1,14 @@
 """US -> KR exact trading-session delay. No network calls; all decisions use prior closes.
 Fixed exploratory thresholds, not a calibrated probability or a profit backtest.
 """
+from score_policy import FIELDS as POLICY_FIELDS, components, policy_state
 import numpy as np
 import pandas as pd
 import exchange_calendars as xc
 from flow_research import FIELDS as FLOW_FIELDS, trend_series, gap_history, validate_windows
 
 LAGS = range(1, 6)
-FIELDS = ('시차선행점수','시차검증통과','시차점수반영','시차유효일','시차경과일','시차신호상태','시차신호시각','시차관찰기준일','시차검증개선_pp','시차미국강도','시차국내누적초과_%p','시차직전국내기준일','시차잠정점수','시차관찰점수','시차추세지속일','시차갱신유형','시차워크포워드통과','시차워크포워드유효구간','시차워크포워드통과구간','시차장기표본수','시차미국20일상대_%p','시차기본검증통과') + FLOW_FIELDS
+FIELDS = ('시차선행점수','시차검증통과','시차점수반영','시차유효일','시차경과일','시차신호상태','시차신호시각','시차관찰기준일','시차검증개선_pp','시차미국강도','시차국내누적초과_%p','시차직전국내기준일','시차잠정점수','시차관찰점수','시차추세지속일','시차갱신유형','시차워크포워드통과','시차워크포워드유효구간','시차워크포워드통과구간','시차장기표본수','시차미국20일상대_%p','시차기본검증통과') + FLOW_FIELDS + POLICY_FIELDS
 
 
 def _utc(t):
@@ -194,6 +195,10 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
         if j < 0 or expected_j < 0 or u.index[j] != closes_us[expected_j] or not known.iloc[j]:
             continue
         us5[i] = rel[5].iloc[j]
+        a_pts,b_pts=components({h:rel[h].iloc[j] for h in (1,3,5,10,20)}, (b1.iloc[j],b3.iloc[j],b5.iloc[j]))
+        state.update({f'미국흐름{h}일상대_%p':round(float(rel[h].iloc[j]),4) if pd.notna(rel[h].iloc[j]) else None for h in (1,3,5,10,20)})
+        state.update({f'미국흐름{h}일확산_%':round(float(v),4) if pd.notna(v) else None for h,v in zip((1,3,5),(b1.iloc[j],b3.iloc[j],b5.iloc[j]))})
+        state.update({'미국확정종가시각':str(u.index[j].tz_convert('Asia/Seoul')), '미국추세배점5':a_pts,'미국확산배점3':b_pts,'미국흐름기준일':state['시차직전국내기준일']})
         state['흐름미국추세점수'] = round(float(trend.iloc[j]),1) if pd.notna(trend.iloc[j]) else None
         state['흐름추세상태'] = trend_state.iloc[j] if pd.notna(trend_state.iloc[j]) else None
         state['시차미국강도'] = round(float(strength.iloc[j]/45*100),1)
@@ -262,6 +267,8 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
                     '시차기본검증통과':base_pass,'시차워크포워드통과':wf_pass,'시차워크포워드유효구간':evaluable,'시차워크포워드통과구간':successful,
                     '시차장기표본수':int(np.isfinite(ret[:i]).sum()),'시차선행점수':score,'시차검증통과':passed,'시차점수반영':active,'시차유효일':lag,
                     '시차신호상태':status,'시차검증개선_pp':round(selected['검증']['개선_pp'],3) if selected and selected['검증']['개선_pp'] is not None else None})
+        provisional=bool(i==live and opens[i]>now and ((closes_us>now)&(closes_us<opens[i])).any())
+        row.update(policy_state(state, score if i>0 and valid_kr[i-1] else None, provisional))
         if i == live:
             # Require the latest completed KRX session, even for age 1.
             if i==0 or not valid_kr[i-1]:

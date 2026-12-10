@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.4 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
+Korea Quant V8.6.5 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
 """
 import html
 from urllib.parse import urlparse
@@ -11,9 +11,11 @@ from plotly.subplots import make_subplots
 import streamlit as st
 from v5_cloud_scanner import run_cloud_scan, fetch_all_news_bundle, KR_UNIVERSE, parse_universe_csv, run_backtest, calculate_position_size, summarize_backtest
 from delay_engine import compare_technical_trades
+from score_policy import compare_flow_trades, FIELDS as POLICY_FIELDS
+from export_bundle import build_zip, lead_rows
 
 st.set_page_config(
-    page_title="Korea Quant V8.6.4",
+    page_title="Korea Quant V8.6.5",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -79,12 +81,12 @@ st.markdown(
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def get_cached_news_v864() -> dict:
+def get_cached_news_v865() -> dict:
     return fetch_all_news_bundle()
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v864(universe, news_bundle: dict) -> dict:
+def get_cached_scan_v865(universe, news_bundle: dict) -> dict:
     return run_cloud_scan(universe, news_bundle=news_bundle)
 
 
@@ -220,13 +222,17 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     st.caption("미국→한국 섹터 선행 · 국내 거래일 기준 / 장중에는 개장 전 확정값")
     d1, d2, d3 = st.columns(3)
     ds = _safe_float(delay.get("시차선행점수"))
-    d1.metric("시차 선행점수", f"{ds:.1f}/100" if ds is not None else "미반영")
+    def chart_part(value, maximum):
+        v=_safe_float(value)
+        return f"{v:.1f}/{maximum}" if v is not None else "미확인"
+    d1.metric("미국 실제 배점 (후보)", chart_part(row.get("미국섹터배점12"),12))
     lag, age = delay.get("시차유효일"), delay.get("시차경과일")
     d2.metric("선택 시차 / 경과", f"{lag or '-'}일 / {age or '-'}일")
     d3.metric("상태", delay.get("시차신호상태") or "미확인")
     st.caption(f"잠정점수: {delay.get('시차잠정점수') if delay.get('시차잠정점수') is not None else '-'} · 미반영 관찰 강도: {delay.get('시차관찰점수') if delay.get('시차관찰점수') is not None else '-'} · 워크포워드: {delay.get('시차워크포워드통과구간', 0)}/{delay.get('시차워크포워드유효구간', 0)} (잠정·관찰은 종목 배점 제외)")
-    st.caption(f"관찰 기준일: {delay.get('시차관찰기준일') or '-'} · 신호: {delay.get('시차신호시각') or '-'} · 미국 배점 12점 이내 적용. 100점은 상승 확률이 아닙니다.")
-    st.caption(f"연구용 추세: {delay.get('흐름추세상태') or '-'} · 미국 추세점수 {delay.get('흐름미국추세점수')} · 미반영 점수 {delay.get('흐름미반영점수')} (배점 제외)")
+    st.caption(f"최근 확정 미국 종가: {delay.get('미국확정종가시각') or '-'} · {row.get('미국흐름상태') or '-'} · 추세 {chart_part(row.get('미국추세배점5'),5)} · 확산 {chart_part(row.get('미국확산배점3'),3)} · 시차 {chart_part(row.get('미국시차배점2'),2)} · 예약 0/2")
+    st.caption(f"관찰 기준일: {delay.get('시차관찰기준일') or '-'} · 신호: {delay.get('시차신호시각') or '-'} · 기존 검증 시차점수는 신규 배점에서 최대 2점. 100점은 상승 확률이 아닙니다.")
+    st.caption(f"연구용 추세: {delay.get('흐름추세상태') or '-'} · 미국 추세 원점수 {delay.get('흐름미국추세점수')} · 미반영 연구점수 {delay.get('흐름미반영점수')} (미반영 점수는 배점 제외)")
     fig = make_subplots(
         rows=4, cols=1, shared_xaxes=True,
         vertical_spacing=0.035, row_heights=[0.50, 0.15, 0.17, 0.18],
@@ -298,6 +304,8 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
             if field in dh:
                 fig.add_trace(go.Scatter(x=cdf["date"], y=pd.to_numeric(dh[field], errors="coerce").tolist(),
                     name=label, mode="lines+markers", connectgaps=False, line=dict(color=color, width=2), marker=dict(size=4)), row=3, col=1)
+        if "미국흐름배점12" in dh:
+            fig.add_trace(go.Scatter(x=cdf["date"],y=(pd.to_numeric(dh["미국흐름배점12"],errors="coerce")/12*100).tolist(),name="신규 미국 배점(100 환산)",line=dict(color="#2563eb",width=2.5),connectgaps=False),row=3,col=1)
         for field, label, color in (("흐름미국5일상대_%p", "미국 5일 상대강도", "#d97706"), ("흐름한국5일상대_%p", "한국 직전 5일 상대강도", "#3979c6")):
             if field in dh:
                 fig.add_trace(go.Scatter(x=cdf["date"], y=pd.to_numeric(dh[field], errors="coerce").tolist(), name=label, mode="lines", connectgaps=False, line=dict(color=color,width=2)), row=4,col=1)
@@ -320,10 +328,10 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     fig.update_xaxes(type="category", nticks=9, showgrid=False, row=4, col=1)
     fig.update_yaxes(title_text="5일 상대 %p", zeroline=True, gridcolor="#eeeeee", row=4, col=1)
     st.plotly_chart(fig, use_container_width=True, key=f"{key_prefix}_{code}")
-    st.caption("하단선은 각 과거 거래일 개장 전에 산출 가능한 값만 표시합니다. 검증 부족·반영 완료·신호 만료 시 점수선은 공백입니다. 현재 관심종목 구성 기준의 탐색 결과입니다.")
+    st.caption("하단선은 각 과거 거래일 개장 전에 산출 가능한 값만 표시합니다. 기존 시차점수는 비활성 시 공백이며 신규 미국 흐름은 확정 데이터가 있으면 유지합니다. 현재 관심종목 구성 기준의 탐색 결과입니다.")
 
 
-st.markdown("### 📡 Korea Quant V8.6.4 Cloud")
+st.markdown("### 📡 Korea Quant V8.6.5 Cloud")
 st.caption("단일 100점 체계 · 확인된 데이터만 반영 · 부분 데이터는 확인 범위와 함께 표시")
 
 universe = tuple(KR_UNIVERSE)
@@ -350,23 +358,23 @@ with st.sidebar:
 col_btn1, col_btn2, col_info = st.columns([1.05, 0.75, 1.7])
 with col_btn1:
     if st.button("🔄 시세·점수 재스캔", use_container_width=True, type="primary"):
-        get_cached_scan_v864.clear()
+        get_cached_scan_v865.clear()
         st.rerun()
 with col_btn2:
     if st.button("📰 뉴스 갱신", use_container_width=True):
-        get_cached_news_v864.clear()
-        get_cached_scan_v864.clear()
+        get_cached_news_v865.clear()
+        get_cached_scan_v865.clear()
         st.rerun()
 
 with st.spinner("뉴스 번들 확인 중 (15분 독립 캐시)..."):
-    news_bundle = get_cached_news_v864()
+    news_bundle = get_cached_news_v865()
 with st.spinner(f"{len(universe)}종목 단일 100점 정밀 채점·수급·연계 스캔 중..."):
-    data = get_cached_scan_v864(universe, news_bundle)
+    data = get_cached_scan_v865(universe, news_bundle)
 
 with col_info:
     st.caption(
         f"시세: {data.get('updated_at', '-')} · 뉴스: {data.get('news_updated_at', '-')}\n\n"
-        "☁️ V8.6.4 · 미국·국내 섹터 통합연계(미국12[유효시차]+국내8) · 시총대비 매집 패턴 · 10모듈 분리"
+        "☁️ V8.6.5 · 미국·국내 섹터 통합연계(미국12[흐름 후보]+국내8) · 시총대비 매집 패턴 · 기존 점수 비교"
     )
 
 sig = data.get("index_signal", "")
@@ -468,7 +476,7 @@ elif not data.get("market_known"):
 
 coverage = data.get("coverage", {})
 with st.expander(f"ℹ️ 분석 상태 ({coverage.get('valid',len(df_kr))}/{coverage.get('total',len(df_all))}종목 · 수급 {coverage.get('investor',0)}종목)"):
-    st.caption("단일 100점 체계: 기술·자금 60 (추세20·볼린저10·거래량15·시총대비매집15) + 개별RS 5 + 개별수급 15 + 미국·국내 섹터 통합연계 20 (미국12[유효시차]+국내8). 확인된 항목의 배점 합계를 분모로 100점 환산하며, 과열 감점은 별도 반영합니다. 미확인 항목은 0점으로 채우지 않습니다.")
+    st.caption("신규 흐름 후보 100점 체계: 기술·자금 60 (추세20·볼린저10·거래량15·시총대비매집15) + 개별RS 5 + 개별수급 15 + 미국·국내 섹터 통합연계 20 (미국12[흐름 후보]+국내8). 확인된 항목의 배점 합계를 분모로 100점 환산하며, 과열 감점은 별도 반영합니다. 미국 데이터가 정상이라면 약세도 실제 낮은 점수로 반영합니다. 미국 12점 중 추세5·확산3·기존 유효시차2·미검증 예약2(0점). 실제 미확인 데이터만 제외합니다.")
     if not failed.empty:
         st.dataframe(failed[["섹터", "종목명", "데이터상태"]], hide_index=True, use_container_width=True)
 
@@ -489,9 +497,32 @@ elif dq_state == "PASS":
 if df_kr.empty:
     st.warning("분석 가능한 확정 일봉이 없습니다. [지금 다시 스캔]을 눌러주세요.")
 
-tab_target, tab_chart, tab_news, tab_supply, tab_lab = st.tabs(
-    ["🔥 타깃", "📈 차트", "📰 메인뉴스", "💰 수급·미장", "🧪 검증·설정"]
+st.markdown("#### 미국 산업 → 국내 후보 · 스캔 요약")
+st.caption("신규 흐름 후보 전략은 실험적 배점입니다. 최근 확정 미국 종가를 사용하며, 다음 미국 종가가 예정되어도 삭제하지 않습니다. 과거 수익성은 별도 검증이 필요합니다.")
+sector_flow = pd.DataFrame([{"섹터":k, **{f:v.get(f) for f in (*POLICY_FIELDS,"흐름추세상태","흐름누적선택기간","흐름누적검증통과","시차신호상태")}} for k,v in delay_map.items()])
+cols=st.columns(4)
+actual=df_all.get("미국섹터배점12",pd.Series(dtype=float)).notna().sum()
+cols[0].metric("미국 배점 적용",f"{actual}/{len(df_all)}종목")
+cols[1].metric("확정 미국 데이터",f"{sector_flow['미국흐름배점12'].notna().sum() if not sector_flow.empty else 0}/{len(sector_flow)}섹터")
+cols[2].metric("누적 연구 통과",f"{sum(bool(v.get('흐름누적검증통과')) for v in delay_map.values())}/{len(delay_map)}")
+cols[3].metric("기존 시차 활성",sum(bool(v.get('시차점수반영')) for v in delay_map.values()))
+st.download_button("전체 검증 ZIP 다운로드",build_zip(data),"Korea_Quant_V865_Review.zip","application/zip",use_container_width=True)
+
+tab_target, tab_chart, tab_news, tab_supply, tab_lab, tab_flow = st.tabs(
+    ["🔥 타깃", "📈 차트", "📰 메인뉴스", "💰 수급·미장", "🧪 검증·설정", "🌐 섹터 흐름·비교"]
 )
+with tab_flow:
+    st.subheader("미국 산업 흐름과 국내 연계")
+    st.caption("추세 5 + 확산 3 + 기존 검증 시차 최대 2 + 예약 2(0점). 신규 누적/미반영 연구는 실제 배점 제외. 섹터 점수와 종목 반영은 국내 기준일에 따라 다를 수 있습니다.")
+    if not sector_flow.empty:
+        sf=sector_flow.sort_values("미국흐름배점12",ascending=False,na_position="last")
+        visible=["섹터","미국흐름배점12","미국추세배점5","미국확산배점3","미국시차배점2","흐름추세상태","미국확정종가시각","미국흐름상태","흐름누적선택기간","흐름누적검증통과","시차신호상태"]
+        st.dataframe(sf[visible],hide_index=True,use_container_width=True,column_config={"미국흐름배점12":st.column_config.ProgressColumn("미국 배점 /12",min_value=0,max_value=12,format="%.2f")})
+    st.subheader("동일 스캔 · 기존 vs 신규")
+    compare_cols=["섹터","종목명","기존미국배점12","미국섹터배점12","기존통합점수","통합점수","신규기존점수차","기존최종우선순위","최종우선순위","위험주의"]
+    if not df_kr.empty:
+        st.dataframe(df_kr.reindex(columns=compare_cols).sort_values("신규기존점수차",ascending=False,na_position="last"),hide_index=True,use_container_width=True)
+    st.caption("같은 스캔의 점수 비교이지 실제 수익률 비교는 아닙니다. 수급·미장 탭의 종전 연계표는 기존 시차 방식 비교용입니다.")
 
 with tab_target:
     c1, c2, c3 = st.columns([1.2, 1.3, 0.9])
@@ -505,6 +536,9 @@ with tab_target:
         limit_opt = st.selectbox("표시 개수", ["상위 15종목", "상위 30종목", "전체 보기"], index=0)
 
     view = df_kr.copy()
+    sort_target=st.selectbox("타깃 정렬",["기존 위험·상태 우선 + 신규점수","신규 종합점수","미국 산업 배점","기존 전략 점수"],key="v865_target_sort")
+    sort_col={"신규 종합점수":"통합점수","미국 산업 배점":"미국섹터배점12","기존 전략 점수":"기존통합점수"}.get(sort_target)
+    if sort_col in view.columns: view=view.sort_values(sort_col,ascending=False,na_position="last")
     if sel_sec != "전체":
         view = view[view["섹터"] == sel_sec]
     if sel_stat == "🧲 시총대비 매집 포착":
@@ -618,10 +652,10 @@ with tab_target:
                 </div>
                 <div class="card-main">
                     <b>{price_text}</b> (<span style="color:{d1_color};font-weight:700;">{d1:+.2f}%</span> · 5일 {d5:+.1f}%) &nbsp;|&nbsp;
-                    <b>총점 {total_text}</b>
+                    <b>신규 {total_text}</b> · 기존 {_esc(r.get('기존통합점수'))}점 · 미국 {_esc(r.get('미국섹터배점12'))}/12
                 </div>
                 <div class="card-meta">
-                    배점: {breakdown}<br>
+                    미국 기준: {_esc(r.get('미국확정종가시각'))} · {_esc(r.get('미국흐름상태'))}<br>배점: {breakdown}<br>
                     점수 범위: {_esc(coverage_text)}<br>
                     20일선 <b>{_esc(r.get('20일선위'))}</b>({ma_text}) · 60선정배열 <b>{_esc(r.get('60일선정배열'))}</b> ·
                     %B <b>{pct_text}</b> · 거래량 <b>{vol_text}</b> · 20일RS <b>{_esc(rs_txt)}</b><br>
@@ -860,7 +894,7 @@ with tab_supply:
             fresh_count = int(sc.get('시차점수반영', pd.Series(False, index=sc.index)).fillna(False).sum())
             m3.metric("미국 유효 시차 반영", f"{fresh_count}/{len(sc)}")
 
-            st.caption("통합 섹터연계(100점) = **검증된 미국 지연 신호 60점** + **국내 섹터 수급·순환 40점**. 미검증·만료·반영 완료 신호는 미국 배점을 제외합니다.")
+            st.caption("기존 전략 비교용 통합 섹터연계(100점) = **검증된 미국 지연 신호 60점** + **국내 섹터 수급·순환 40점**. 미검증·만료·반영 완료 신호는 미국 배점을 제외합니다.")
             sector_order = st.selectbox("섹터 정렬", ["미국·국내 통합연계(100점)", "미국→한국 연계신뢰도 순위", "국내 섹터(40점)", "외인 수급", "기관 수급", "거래대금 비중", "기존 순환매"], key="supply_sector_sort")
             sortcols = {"국내 섹터(40점)": "국내섹터점수40", "외인 수급": "섹터외인강도_%", "기관 수급": "섹터기관강도_%", "거래대금 비중": "거래대금점유율변화배수", "기존 순환매": "순환점수"}
             if sector_order == "미국·국내 통합연계(100점)":
@@ -956,7 +990,7 @@ with tab_supply:
             "이 기준선은 KOSPI/KOSDAQ 공식 지수가 아닌 관심 종목 유니버스의 동일가중 평균입니다. "
             "신호일의 후속 강세율은 비신호일의 후속 강세율과 비교합니다. "
             "학습·검증 구간 모두에서 개선되고 국내 초과수익도 확인된 경우에만 미국 연계 점수를 반영합니다. "
-            "위 설명은 기존 1일 검증과 3·5일 누적 진단입니다. 신규 정확 시차 1~5일 검증은 별도 표에서 확인하며 실제 미국 배점에 사용합니다."
+            "위 설명은 기존 1일 검증과 3·5일 누적 진단입니다. 정확 시차 1~5일 검증은 신규 미국 배점에서 최대 2점으로 사용합니다."
         )
         if delay_map:
             st.markdown("**신규: 미국→한국 시차별 선행 신호**")
@@ -967,19 +1001,10 @@ with tab_supply:
             st.markdown("**신규 연구: 중기 추세 · 누적/지연 후속 반응**")
             st.caption("첫날 미반영 이후는 첫날 강세 기준 미충족 시 2일차부터의 종가 수익률입니다. 0.2%p 비용 가정·워크포워드 검증. 기존에 검토한 기간을 재사용하므로 신규 점수는 실제 배점 제외.")
             st.dataframe(pd.DataFrame([{"섹터":k, **{f:v.get(f) for f in flow_cols}} for k,v in delay_map.items()]),hide_index=True,use_container_width=True)
-            all_rows = []
-            for sector, info in delay_map.items():
-                base = {"섹터":sector, **{k:info.get(k) for k in ("시차검증통과","시차유효일","시차신호상태","시차장기표본수","시차선행점수","시차잠정점수","시차관찰점수","ETF구성상태","ETF가중표본수")}}
-                base.update({f:info.get(f) for f in flow_cols})
-                all_rows.append({**base,"유형":"요약"})
-                for item in info.get("시차일별검증", []):
-                    for part in ("학습","검증"):
-                        all_rows.append({**base,"유형":"정확시차","시차":item["시차"],"구간":part,**item[part]})
-                for key, label in (("시차누적검증","누적반응"),("시차워크포워드","워크포워드"),("흐름검증상세","흐름연구")):
-                    all_rows.extend({**base,"유형":label,**r} for r in info.get(key,[]))
-            st.download_button("전체 섹터 통합 시차 검증 CSV", pd.DataFrame(all_rows).to_csv(index=False).encode("utf-8-sig"), "lead_lag_all_v864.csv", "text/csv")
+            all_rows = lead_rows(list(delay_map.values()))
+            st.download_button("전체 섹터 통합 시차 검증 CSV", pd.DataFrame(all_rows).to_csv(index=False).encode("utf-8-sig"), "lead_lag_all_v865.csv", "text/csv")
             st.caption("ETF 구성 이력 CSV가 있으면 미국 소재 기업의 비중가중 강도를 별도 관찰합니다. ETF 관찰값은 종목 배점에 미반영합니다.")
-            delay_sector = st.selectbox("정확 시차 검증 상세 섹터", list(delay_map), key="delay_sector_v864")
+            delay_sector = st.selectbox("정확 시차 검증 상세 섹터", list(delay_map), key="delay_sector_v865")
             selected_delay = delay_map[delay_sector]
             rows_delay = []
             for item in selected_delay.get("시차일별검증", []):
@@ -1083,7 +1108,7 @@ with tab_supply:
                 with jc2:
                     st.caption(f"미국 선행 순위: {detail_row.get('미국선행순위', '-')}위 · 총 {detail_row.get('미국선행점수', '-')}점")
                     st.json(detail_row.get("점수구성", {}))
-            st.info("주의: 미국 대표기업 바스켓의 후속 관계가 검증되지 않은 섹터는 미국 가격이 상승해도 타깃 점수에 자동 가산하지 않습니다. 일부 섹터는 미국 상장 비교기업이 국내 산업과 완전히 일치하지 않는 간접 프록시일 수 있으므로 프록시 등급도 함께 확인하세요.")
+            st.info("주의: 미국 대표기업 바스켓의 추세·확산은 신규 후보 배점에 사용하지만, 미검증 후속 관계는 추가 가산하지 않습니다. 일부 섹터는 미국 상장 비교기업이 국내 산업과 완전히 일치하지 않는 간접 프록시일 수 있으므로 프록시 등급도 함께 확인하세요.")
 
     else:
         if not df_us.empty:
@@ -1169,7 +1194,7 @@ with tab_lab:
             st.download_button(
                 "진단 문제 목록 CSV",
                 issues.to_csv(index=False).encode("utf-8-sig"),
-                "korea_quant_v864_issues.csv",
+                "korea_quant_v865_issues.csv",
                 "text/csv",
                 use_container_width=True,
             )
@@ -1177,7 +1202,7 @@ with tab_lab:
             st.download_button(
                 "영역별 진단 CSV",
                 categories.to_csv(index=False).encode("utf-8-sig"),
-                "korea_quant_v864_data_health.csv",
+                "korea_quant_v865_data_health.csv",
                 "text/csv",
                 use_container_width=True,
             )
@@ -1214,6 +1239,10 @@ with tab_lab:
                 st.caption(f"전체 기술 거래 {len(bt['trades'])}건 · 시차 검증 및 날짜 매칭 {len(base)}건 · 유효 시차 동반 {len(active)}건. 같은 체결·비용을 사용하며, 새 전략의 독립 포트폴리오 백테스트는 아닙니다.")
                 comparison = [{"조건": label, **r} for label, sample in (("시차 확인 가능한 기존 기술신호", base), ("유효 시차 동반 기술신호", active)) for r in summarize_backtest(sample)]
                 st.dataframe(pd.DataFrame(comparison), hide_index=True, use_container_width=True)
+                st.markdown("**신규 미국 흐름: 동일 시가 체결 비교 (연구)**")
+                fb,fs,fw=compare_flow_trades(bt["trades"],universe,delay_map)
+                st.caption("진입일 개장 전 미국 추세·확산 8점 중 5점 이상 vs 미만. 같은 기술 신호·시가 진입·거래비용. 사전에 고정한 후보 기준으로 완전한 신규 전략 백테스트는 아닙니다.")
+                st.dataframe(pd.DataFrame([{"조건":label,"거래표본":len(sample),**r} for label,sample in (("전체 확인",fb),("강도 5/8 이상",fs),("5/8 미만",fw)) for r in summarize_backtest(sample)]),hide_index=True,use_container_width=True)
                 st.caption("현재 유니버스와 최대 800일 요청 이력 기준. 표본 부족·과거 구성종목 변경·거래비용을 고려해야 하며 결과는 탐색용입니다.")
 
     elif lab_mode == "🔗 시차·이벤트 분석":

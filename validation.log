@@ -1,7 +1,6 @@
-V8.6.4 offline validation
-...............................                                          [100%]
-31 passed in 12.16s
-
-Python compileall: PASS (13 .py files)
-Streamlit runtime: NOT TESTED (not installed)
-Live APIs / actual market returns: NOT TESTED
+V8.6.5 offline validation
+Source: V8.6.4 package; no live requests.
+Python compile PASS 16/16
+......................................                                   [100%]
+38 passed in 13.26s
+Streamlit browser runtime / live data / investment performance: not verified.
