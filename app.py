@@ -16,7 +16,7 @@ from export_bundle import build_zip, lead_rows
 from missing_reasons import display_dataframe
 
 st.set_page_config(
-    page_title="Korea Quant V8.6.7",
+    page_title="Korea Quant V8.6.7 UI Hotfix",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -338,7 +338,7 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     st.caption("하단선은 각 과거 거래일 개장 전에 산출 가능한 값만 표시합니다. 기존 시차점수는 비활성 시 공백이며 신규 미국 흐름은 확정 데이터가 있으면 유지합니다. 현재 관심종목 구성 기준의 탐색 결과입니다.")
 
 
-st.markdown("### 📡 Korea Quant V8.6.7 Cloud")
+st.markdown("### 📡 Korea Quant V8.6.7 Cloud · UI Hotfix")
 st.caption("단일 100점 체계 · 확인된 데이터만 반영 · 부분 데이터는 확인 범위와 함께 표시")
 
 universe = tuple(KR_UNIVERSE)
@@ -507,7 +507,7 @@ if df_kr.empty:
 st.markdown("#### 미국 산업 → 국내 후보 · 스캔 요약")
 st.caption("신규 흐름 후보 전략은 실험적 배점입니다. 최근 확정 미국 종가를 사용하며, 다음 미국 종가가 예정되어도 삭제하지 않습니다. 과거 수익성은 별도 검증이 필요합니다.")
 sector_flow = pd.DataFrame([{"섹터":k, **{f:v.get(f) for f in (*POLICY_FIELDS,
-    "흐름추세상태","흐름격차회귀계수","흐름미반영점수상태","흐름미반영점수사유",
+    "흐름추세상태","흐름격차회귀계수","흐름미반영점수","흐름미반영점수상태","흐름미반영점수사유",
     "흐름누적선택기간","흐름누적검증통과","흐름누적선택사유","흐름누적검증사유",
     "흐름지연선택기간","흐름지연검증통과","흐름지연선택사유","흐름지연검증사유",
     "시차신호상태","시차선행점수사유","시차점수반영","시차유효일","시차경과일",
@@ -532,7 +532,14 @@ with tab_flow:
         sf=sector_flow.sort_values("미국흐름배점12",ascending=False,na_position="last")
         sf["다음한국장적용"] = sf.get("미국종가잠정", pd.Series(False, index=sf.index)).map(lambda v: "잠정(다음 미국장 종가 갱신 가능)" if str(v).strip().lower() in {"true", "1", "yes"} else "최근 확정 종가")
         visible=["섹터","미국흐름배점12","미국추세배점5","미국확산배점3","미국시차배점2","흐름추세상태","미국확정종가시각","다음한국장적용","미국흐름상태","흐름누적선택기간","흐름누적검증통과","흐름누적선택사유","흐름누적검증사유","흐름지연선택기간","흐름지연검증통과","흐름지연선택사유","흐름지연검증사유","흐름미반영점수","흐름미반영점수상태","흐름미반영점수사유","시차신호상태","시차선행점수사유","ETF구성상태","ETF가중분석사유"]
-        st.dataframe(display_dataframe(sf[visible]),hide_index=True,use_container_width=True,column_config={"미국흐름배점12":st.column_config.ProgressColumn("미국 배점 /12",min_value=0,max_value=12,format="%.2f")})
+        # V8.6.7 UI hotfix: keep optional fields visible even with older cached data.
+        absent = [c for c in visible if c not in sf.columns]
+        if absent:
+            st.warning("표시 데이터 열 미제공: " + ", ".join(absent) + " · 다시 스캔해 주세요.")
+        shown = display_dataframe(sf.reindex(columns=visible).astype(object))
+        # ProgressColumn requires numbers/nulls, not the display-only '미산정' text.
+        shown["미국흐름배점12"] = pd.to_numeric(sf.reindex(columns=["미국흐름배점12"])["미국흐름배점12"], errors="coerce")
+        st.dataframe(shown,hide_index=True,use_container_width=True,column_config={"미국흐름배점12":st.column_config.ProgressColumn("미국 배점 /12",min_value=0,max_value=12,format="%.2f")})
     st.subheader("동일 스캔 · 기존 vs 신규")
     compare_cols=["섹터","종목명","기존미국배점12","기존미국배점미반영사유","미국섹터배점12","미국배점미반영사유","기존통합점수","통합점수","신규기존점수차","기존최종우선순위","최종우선순위","위험주의"]
     if not df_kr.empty:
