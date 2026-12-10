@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.1 Cloud Orchestrator — 7모듈 분리 & 고속 병렬 스캔 지휘자
+Korea Quant V8.6.2 Cloud Orchestrator — 7모듈 분리 & 고속 병렬 스캔 지휘자
 - 미국 시세+1년이력 단일 호출 통합 (Yahoo HTTP 요청 약 50% 절감)
 - HTTP Keep-Alive 연결 풀링 + 독립 뉴스 캐시(news_bundle) 연동
 - 시장 국면 브레드스(91종목 중 20일선 상회 비율) & VIX÷16 일일 기대변동폭 계산
@@ -232,18 +232,9 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         leader_score = leader.get("미국선행점수")
         link["미국선행점수"] = leader_score
         link["미국선행상태"] = leader.get("미국선행상태")
-        link["미국연계점수25"] = (
-            round(float(leader_score) * 0.25, 1)
-            if link.get("미국연계검증") and link.get("미국신규세션점수반영")
-            and leader_score is not None and pd.notna(leader_score)
-            else None
-        )
-        link["미국연계점수60"] = (
-            round(float(leader_score) * 0.60, 1)
-            if link.get("미국연계검증") and link.get("미국신규세션점수반영")
-            and leader_score is not None and pd.notna(leader_score)
-            else None
-        )
+        delay_score = link.get("시차선행점수") if link.get("시차점수반영") else None
+        link["미국연계점수25"] = round(float(delay_score) * .25, 1) if delay_score is not None else None
+        link["미국연계점수60"] = round(float(delay_score) * .60, 1) if delay_score is not None else None
     latest_us_close = max((series.index[-1] for series in histories.values() if series is not None and not series.empty), default=None)
     us_session_status = us_market_session_status(datetime.now(KST), latest_us_close)
     supply_stocks, supply_sectors = build_supply_rankings(kr_rows, charts_map, sector_ranking, rotation_meta, links)
@@ -277,7 +268,7 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         asof=datetime.now(KST),
     )
     return {
-        "version": "V8.6.1 Cloud · 미국·국내 섹터 통합연계(미국60%/국내40%, 미장마감후 반영) · 시총대비 매집 패턴",
+        "version": "V8.6.2 Cloud · 미국·국내 섹터 통합연계(미국 시차60%/국내40%) · 시총대비 매집 패턴",
         "data_quality": data_quality,
         "market_regime": market_regime,
         "us_market_status": us_session_status,

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.1 — Unified US·KR Sector Linkage (US 60% / KR 40%) & Data Quality Module
+Korea Quant V8.6.2 — Unified US·KR Sector Linkage (US 60% / KR 40%) & Data Quality Module
 섹터 순환매, 개별종목 상대강도(RS 5점), 미국→한국 연계 100점·순위,
 종목/섹터 수급 랭킹, 단일 100점 최종 합산, 통합 데이터 품질 진단.
 """
@@ -12,6 +12,8 @@ import pandas as pd
 
 from data_fetcher import _as_ns_datetime_index, us_market_session_status
 from universe import KST, PRIORITY_RANK, SECTOR_TO_US_ETF, US_SECTOR_CONFIG, US_WATCHLIST
+from delay_engine import build_delayed_linkage, FIELDS as DELAY_FIELDS
+import exchange_calendars as xc
 
 
 def build_rotation_ranking(df_kr, charts_map, us_chg_map):
@@ -358,6 +360,8 @@ def build_us_sector_leaders(histories, links):
             "미국기준시각": str(latest_stamp.tz_convert(KST)) if latest_stamp is not None else None,
             "미국대표기업상세": leader_data,
             "점수구성": components,
+            **{key: link.get(key) for key in DELAY_FIELDS},
+            "시차일별검증": link.get("시차일별검증", []),
         })
 
     rows.sort(key=lambda x: (x["미국선행점수"] is not None, x["미국선행점수"] if x["미국선행점수"] is not None else -1), reverse=True)
@@ -504,7 +508,8 @@ def _build_sector_kr_return_series(group, charts, latest_global_kr_date=None, in
                     rejected.append((code, f"최신일 지연({lag_days}일)"))
                     continue
 
-            returns = local.pct_change(fill_method=None) * 100.0
+            expected = xc.get_calendar("XKRX").sessions_in_range(local.index[0], local.index[-1]).tz_localize(None)
+            returns = local.reindex(expected).pct_change(fill_method=None) * 100.0
             returns = returns.replace([np.inf, -np.inf], np.nan).dropna()
             if len(returns) < 30:
                 rejected.append((code, f"수익률 이력 부족({len(returns)}/30)"))
@@ -671,7 +676,8 @@ def _build_kr_universe_benchmark(charts_map):
             prices = prices[~prices.index.duplicated(keep="last")]
             if len(prices) < 31:
                 continue
-            returns = (prices.pct_change(fill_method=None) * 100.0).replace([np.inf, -np.inf], np.nan).dropna()
+            expected = xc.get_calendar("XKRX").sessions_in_range(prices.index[0], prices.index[-1]).tz_localize(None)
+            returns = (prices.reindex(expected).pct_change(fill_method=None) * 100.0).replace([np.inf, -np.inf], np.nan).dropna()
             if len(returns) >= 30:
                 series_by_code[str(code)] = returns
         except Exception:
@@ -1241,6 +1247,8 @@ def build_us_links(kr_rows, charts, histories, asof=None):
             for horizon in (3, 5)
         }
         linkage_eval = _score_us_kr_linkage(summary, horizon_diagnostics, kr_meta)
+        delay = build_delayed_linkage(us_basket, kr, kr_breadth, kr_market_returns, asof_utc,
+                                      coverage_ok=bool(kr_meta.get("커버리지통과", False)))
 
         sector_cfg = US_SECTOR_CONFIG.get(sector, {})
         symbols = [symbol for symbol, _ in sector_cfg.get("leaders", [])]
@@ -1518,6 +1526,7 @@ def build_us_links(kr_rows, charts, histories, asof=None):
             "섹터선행검증상세": summary,
             "국내섹터진단": kr_meta,
             "미국바스켓진단": us_meta,
+            **delay,
         })
     scored_links = [r for r in result if r.get("연계강도점수") is not None]
     scored_links.sort(
@@ -1546,7 +1555,7 @@ def _rank_supply(rows, field, target):
 
 
 def build_supply_rankings(kr_rows, charts, rotation, meta, links):
-    """Build stock/sector supply scores; US points require validated fresh post-KR closes."""
+    """Build stock/sector supply scores; US points require an active validated delay signal."""
     latest = meta.get('기준일')
     cohort = set(meta.get('비교종목코드', []))
     sectors = {r['섹터']: r for r in rotation}
@@ -1660,10 +1669,10 @@ def build_supply_rankings(kr_rows, charts, rotation, meta, links):
             else None
         )
 
-        historical_valid = bool(link.get("미국연계검증", False))
-        fresh_valid = bool(link.get("미국신규세션점수반영", False))
-        leader_score = link.get("미국선행점수")
-        # V8.6.1 통합 섹터연계 100점 = 미국 선행 60점(미장 마감 후 & 시차검증 통과 시) + 국내 섹터 40점
+        historical_valid = bool(link.get("시차검증통과", False))
+        fresh_valid = bool(link.get("시차점수반영", False))
+        leader_score = link.get("시차선행점수")
+        # V8.6.2 통합 섹터연계 100점 = 미국 선행 60점(미장 마감 후 & 시차검증 통과 시) + 국내 섹터 40점
         local_score_40 = round(float(local_score) / 35.0 * 40.0, 1) if local_score is not None else None
         us_score_60 = (
             round(float(leader_score) * 0.60, 1)
@@ -1706,11 +1715,12 @@ def build_supply_rankings(kr_rows, charts, rotation, meta, links):
             '미국연계상태': us_state,
             '미국시장상태': link.get('미국시장상태'),
             '미국시장설명': link.get('미국시장설명'),
-            '미국연계검증': historical_valid,
-            '미국신규세션점수반영': fresh_valid,
+            '미국연계검증': bool(link.get('미국연계검증')),
+            '미국신규세션점수반영': bool(link.get('미국신규세션점수반영')),
+            **{key: link.get(key) for key in DELAY_FIELDS},
             '미국티커': ', '.join(score_symbols or reference_symbols),
             '미국기준시각': link.get('미국종가시각'),
-            '미국선행점수': leader_score,
+            '미국선행점수': link.get('미국선행점수'),
             '미국바스켓최근수익률_%': link.get('미국바스켓최근수익률_%'),
             '미국바스켓상대강도_%p': link.get('미국바스켓상대강도_%p'),
             '미국바스켓상승비율_%': link.get('미국바스켓상승비율_%'),
@@ -1758,13 +1768,13 @@ def build_supply_rankings(kr_rows, charts, rotation, meta, links):
             '미국검증후속강세율_%', '미국검증기본강세율_%', '미국검증강세개선_pp', '국내섹터최신성지연거래일',
             '국내섹터최신성확인', '최근한국후속반응', '최근매칭한국유니버스대비_%p',
             '국내유니버스벤치마크사용종목수', '연계순위', '연계강도점수', '연계등급',
-            '미국선행검증사유', '순환매순위', '순환단계', '섹터연계순위'
+            '미국선행검증사유', '순환매순위', '순환단계', '섹터연계순위', *DELAY_FIELDS
         )})
         row['국내수급점수'] = stock_score + domestic_score if stock_score is not None and domestic_score is not None else None
         row['수급연계점수'] = stock_score + domestic_score + us_score if all(
             value is not None for value in (stock_score, domestic_score, us_score)
         ) else None
-        available = [(stock_score, 40, '종목 수급'), (domestic_score, 35, '국내 섹터'), (us_score, 25, '검증된 신규 미국 세션')]
+        available = [(stock_score, 40, '종목 수급'), (domestic_score, 35, '국내 섹터'), (us_score, 25, '검증된 미국 시차 신호')]
         available = [item for item in available if item[0] is not None and pd.notna(item[0])]
         if stock_score is not None and available:
             points = sum(item[0] for item in available)
@@ -1777,7 +1787,7 @@ def build_supply_rankings(kr_rows, charts, rotation, meta, links):
             row['수급평가범위'] = '종목 수급 미확인'
             row['수급평가커버리지'] = '0/100'
         row['수급연계구분'] = (
-            '시차 기준 충족' if sector_row['미국신규세션점수반영'] else '잠정'
+            '시차 기준 충족' if sector_row['시차점수반영'] else '잠정'
         ) if row['수급연계점수'] is not None else '미산정'
 
     for rows_to_rank, field, rank in (
@@ -1850,8 +1860,8 @@ def attach_individual_rs(kr_rows, charts_map):
 
 
 def attach_supply_to_targets(kr_rows, supply_stocks):
-    """V8.6.1 단일 100점 통합:
-    기술·자금(60) + 개별RS(5) + 개별수급(15) + 미국·국내 섹터 통합연계(20: 미국12[미장마감후]+국내8) + 과열감점(0~-15).
+    """V8.6.2 단일 100점 통합:
+    기술·자금(60) + 개별RS(5) + 개별수급(15) + 미국·국내 섹터 통합연계(20: 미국12[시차검증후]+국내8) + 과열감점(0~-15).
     미장 마감 전(또는 미검증 섹터)에는 미국 12점을 0점으로 채우지 않고 분모에서 제외해 공정 환산.
     """
     supply_map = {str(row["종목코드"]): row for row in supply_stocks}
@@ -1871,7 +1881,7 @@ def attach_supply_to_targets(kr_rows, supply_stocks):
         "미국강세신호표본", "미국검증강세신호표본", "미국검증후속강세율_%",
         "미국검증기본강세율_%", "미국검증강세개선_pp", "국내섹터최신성지연거래일",
         "국내섹터최신성확인", "최근한국후속반응", "최근매칭한국유니버스대비_%p",
-        "국내유니버스벤치마크사용종목수", "연계순위", "연계강도점수", "연계등급", "미국선행검증사유",
+        "국내유니버스벤치마크사용종목수", "연계순위", "연계강도점수", "연계등급", "미국선행검증사유", *DELAY_FIELDS,
     )
 
     def finite(value):
@@ -1903,7 +1913,7 @@ def attach_supply_to_targets(kr_rows, supply_stocks):
         stock_flow_40 = supply.get("종목수급점수") if stock_flow_valid else None
         stock_score_15 = round(float(stock_flow_40) / 40.0 * 15.0, 1) if stock_flow_valid else None
 
-        # ⑦ 미국·국내 섹터 통합 연계 (총 20점 = 미국 선행 12점[미장마감후] + 국내 섹터 8점)
+        # ⑦ 미국·국내 섹터 통합 연계 (총 20점 = 미국 선행 12점[시차검증후] + 국내 섹터 8점)
         domestic_sector_35 = supply.get("국내섹터수급점수")
         rotation_val = row.get("섹터순환점수")
         rotation_src = str(row.get("섹터순환점수출처") or "")
@@ -1919,7 +1929,9 @@ def attach_supply_to_targets(kr_rows, supply_stocks):
             sector_source = "국내 섹터 미확인"
 
         us_60 = supply.get("미국선행연계점수60")
-        us_fresh_valid = bool(supply.get("미국신규세션점수반영") is True and finite(us_60))
+        us_fresh_valid = bool(supply.get("시차점수반영") is True and finite(us_60)
+                              and row.get("기준일") is not None
+                              and str(row.get("기준일")) == str(supply.get("시차직전국내기준일")))
         sector_us_score = float(us_60) / 60.0 * 12.0 if us_fresh_valid else None
 
         sector_parts = [value for value in (sector_domestic_score, sector_us_score) if value is not None]
@@ -1935,13 +1947,13 @@ def attach_supply_to_targets(kr_rows, supply_stocks):
         coverage_parts.append("개별수급 15/15" if stock_score_15 is not None else "개별수급 미확인")
         coverage_parts.append(f"{sector_source} 8/8" if sector_domestic_score is not None else "국내 섹터 미확인")
         if sector_us_score is not None:
-            coverage_parts.append("미국 선행연계 12/12 (미장마감 반영)")
+            coverage_parts.append("미국 선행연계 12/12 (시차 신호 반영)")
         else:
-            coverage_parts.append("미국 선행 12점 (미장마감 후 반영)")
+            coverage_parts.append("미국 선행 12점 (유효 시차 내 반영)")
         coverage_text = " · ".join(coverage_parts)
         scope_text = f"{int(coverage_points)}/100점 확인 기준으로 100점 환산"
         sector_text = (
-            f"미국 {sector_us_score:.1f}/12 (미장마감 반영)" if sector_us_score is not None else "미국 미장마감 대기(12점 제외)"
+            f"미국 {sector_us_score:.1f}/12 (시차 신호 반영)" if sector_us_score is not None else "미국 시차 신호 비활성·미검증(12점 제외)"
         ) + " + " + (
             f"{sector_source} {sector_domestic_score:.1f}/8" if sector_domestic_score is not None else "국내 섹터 미확인"
         )
@@ -1962,9 +1974,9 @@ def attach_supply_to_targets(kr_rows, supply_stocks):
             "타깃종합점수": final_score,
             "패턴점수": final_score,
             "점수산출식": f"({technical:.1f}+{rs_5 if rs_5 is not None else 0:.1f}+{stock_score_15 if stock_score_15 is not None else 0:.1f}+{sector_score_20 if sector_score_20 is not None else 0:.1f})/{coverage_points:.0f}×100{penalty:+d}",
-            "타깃점수상태": "전 항목 확인 (미장마감 반영)" if coverage_points >= 99.9 else f"부분 환산 · 확인 {int(coverage_points)}/100점 (미장마감 대기)",
+            "타깃점수상태": "전 항목 확인 (시차 신호 반영)" if coverage_points >= 99.9 else f"부분 환산 · 확인 {int(coverage_points)}/100점 (시차 신호 미반영)",
             "개별수급점수상태": "검증 완료" if stock_score_15 is not None else "미확인·환산 제외",
-            "미국신규세션점수상태": "미장 마감 후 신규 세션 12점 반영" if sector_us_score is not None else "미장 마감 전 대기 또는 시차 검증 미통과",
+            "미국신규세션점수상태": "검증된 시차 신호 12점 배점 적용" if sector_us_score is not None else "시차 신호 비활성 또는 미검증",
         })
 
         details = row.get("점수상세")
@@ -2347,6 +2359,18 @@ def build_integrated_data_quality(
             f"{reason} · 프록시={link.get('미국프록시등급', '미분류')} · 국내 구성종목 {link.get('국내섹터사용종목수', 0)}/{link.get('국내섹터구성종목수', 0)} · {latest_detail} · 최근 반응: {link.get('최근한국후속반응', '미확인')} · 관찰등급={link.get('미국연계관찰등급', '미확인')} · 3일진단={link.get('미국3일후속진단', {})} · 5일진단={link.get('미국5일후속진단', {})}",
             "1일 주검증: 미국 바스켓 +0.5% 이상·SPY 대비 +0.3%p 이상·미국 상승비율 60% 이상; 한국 후속 기준: 섹터 수익률 0% 초과·상승비율 50% 이상·국내 추적 유니버스 대비 +0.2%p 이상. 개선폭은 미국 강세일과 비신호일을 비교. 3·5일은 진단용이며 점수 반영에 사용하지 않음")
 
+    # New delay engine: independent from legacy one-day diagnostics.
+    for sector in sorted(expected_sectors):
+        link = link_map.get(sector, {})
+        passed = bool(link.get("시차검증통과"))
+        active = bool(link.get("시차점수반영"))
+        score = link.get("시차선행점수")
+        consistent = (not active and score is None) or (active and passed and finite(score) and 0 <= float(score) <= 100 and 1 <= link.get("시차경과일", 0) <= link.get("시차유효일", 0) <= 5)
+        add("미국→한국 지연신호", f"정확 시차 1~5일 {sector}",
+            f"검증={passed} · 반영={active} · 점수={score} · 경과={link.get('시차경과일')} · 선택={link.get('시차유효일')}",
+            "학습 선택·독립 검증 + 유효 기간·확정 데이터", "FAIL" if not consistent else "PASS" if passed else "WARN",
+            str(link.get("시차신호상태", "미확인")), "일별 시차 검증표와 거래소 달력·커버리지 확인")
+
     # 5) Korean investor supply and sector rotation coverage.
     supply_stocks = list(supply_stocks or [])
     supply_sectors = list(supply_sectors or [])
@@ -2462,7 +2486,7 @@ def build_integrated_data_quality(
     add("타깃 점수", "확인 배점 커버리지", len(coverage_bad), 0,
         "FAIL" if coverage_bad else "PASS",
         f"커버리지 오류 종목: {', '.join(coverage_bad[:10]) if coverage_bad else '없음'}",
-        "확인 배점은 60~100 범위, 미확인 항목(미장마감전 12점 등)은 분모에서 제외")
+        "확인 배점은 60~100 범위, 미확인 항목(비활성 시차 신호 12점 등)은 분모에서 제외")
     add("타깃 점수", "확인 배점 합산식", len(coverage_formula_bad), 0,
         "FAIL" if coverage_formula_bad else "PASS",
         f"배점 합산 오류 종목: {', '.join(coverage_formula_bad[:10]) if coverage_formula_bad else '없음'}",

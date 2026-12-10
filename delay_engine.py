@@ -1,0 +1,245 @@
+"""US -> KR exact trading-session delay. No network calls; all decisions use prior closes.
+Fixed exploratory thresholds, not a calibrated probability or a profit backtest.
+"""
+import numpy as np
+import pandas as pd
+import exchange_calendars as xc
+
+LAGS = range(1, 6)
+FIELDS = ('시차선행점수','시차검증통과','시차점수반영','시차유효일','시차경과일','시차신호상태','시차신호시각','시차관찰기준일','시차검증개선_pp','시차미국강도','시차국내누적초과_%p','시차직전국내기준일')
+
+
+def _utc(t):
+    t = pd.Timestamp(t)
+    return t.tz_localize('UTC') if t.tzinfo is None else t.tz_convert('UTC')
+
+
+def _daily(s):
+    s = pd.Series(s, dtype=float).copy()
+    idx = pd.DatetimeIndex(s.index)
+    if idx.tz is not None:
+        idx = idx.tz_convert('Asia/Seoul').tz_localize(None)
+    s.index = idx.normalize()
+    return s[~s.index.duplicated(keep='last')].sort_index()
+
+
+def _comp(s, n):
+    return ((1 + s / 100).rolling(n, min_periods=n).apply(np.prod, raw=True)-1)*100
+
+
+def _metrics(mask, neutral, hit, ret, excess):
+    n, b = int(mask.sum()), int(neutral.sum())
+    out = {'신호표본': n, '비신호표본': b, '후속강세율_%': None, '기본강세율_%': None,
+           '개선_pp': None, '평균수익률_%': None, '평균초과수익률_%p': None, '초과수익개선_pp': None}
+    if n and b:
+        a, z = hit[mask].mean()*100, hit[neutral].mean()*100
+        out.update({'후속강세율_%': float(a), '기본강세율_%': float(z), '개선_pp': float(a-z),
+                    '평균수익률_%': float(ret[mask].mean()), '평균초과수익률_%p': float(excess[mask].mean()),
+                    '초과수익개선_pp': float(excess[mask].mean()-excess[neutral].mean())})
+    return out
+
+
+def _pass(m, n, lift):
+    return (m['신호표본'] >= n and m['비신호표본'] >= 10 and m['개선_pp'] is not None
+            and m['개선_pp'] >= lift and m['평균수익률_%'] > 0
+            and m['평균초과수익률_%p'] > 0 and m['초과수익개선_pp'] > 0)
+
+
+def _fit(age, eligible, neutral, hit, ret, excess, end):
+    """At decision row end, only rows strictly before end may be outcomes.
+    Select a single lag on the earlier 70%; verify only that lag on the later 30%.
+    Purge five KRX sessions before holdout to prevent a signal spanning both sets.
+    """
+    ix = np.arange(len(age))
+    valid = np.isfinite(ret) & np.isfinite(excess) & (ix < end)
+    split = int(end * .7)
+    train = valid & (ix < split-5)
+    hold = valid & (ix >= split)
+    details = []
+    for lag in LAGS:
+        m = _metrics(train & eligible & (age == lag), train & neutral, hit, ret, excess)
+        v = _metrics(hold & eligible & (age == lag), hold & neutral, hit, ret, excess)
+        details.append({'시차': lag, '학습': m, '검증': v})
+    candidates = [d for d in details if _pass(d['학습'], 10, 0.000001)] if valid.sum() >= 60 else []
+    selected = max(candidates, key=lambda d: (d['학습']['개선_pp'], d['학습']['초과수익개선_pp'], -d['시차']), default=None)
+    passed = bool(selected and _pass(selected['검증'], 5, 5))
+    return selected, passed, details
+
+
+def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
+    """US event starts at first strong close, ages on actual XKRX sessions.
+    Day 1 = first KRX open strictly after the US close. At each day use only
+    known US closes and earlier KR responses; a missing bar never shortens lag.
+    """
+    empty = dict.fromkeys(FIELDS)
+    empty.update({'시차검증통과': False, '시차점수반영': False, '시차신호상태': '데이터 부족', '시차이력': [], '시차일별검증': []})
+    if us.empty or len(kr) < 2 or len(market) < 2:
+        return empty
+    now = _utc(asof)
+    kr, breadth, market = map(_daily, (kr, breadth, market))
+    u = us.copy().sort_index()
+    u.index = pd.to_datetime(u.index, utc=True)
+    u = u[~u.index.duplicated(keep='last')]
+    u = u.loc[u.index <= now]
+    if u.empty:
+        return empty
+    # Use exchange schedules, including holidays / DST / scheduled special sessions.
+    kst_day = now.tz_convert('Asia/Seoul').tz_localize(None).normalize()
+    start = max(kr.index.min(), market.index.min())
+    try:
+        kc = xc.get_calendar('XKRX')
+        uc = xc.get_calendar('XNYS')
+        ks = kc.schedule.loc[start:kst_day+pd.Timedelta(days=15)]
+        usched = uc.schedule.loc[(u.index[0]-pd.Timedelta(days=14)).date(): (kst_day+pd.Timedelta(days=16)).date()]
+        closes_us = pd.DatetimeIndex(usched['close'])
+        if ks.empty or closes_us.empty:
+            raise ValueError('calendar empty')
+    except Exception as exc:
+        empty['시차신호상태'] = f'거래소 달력 확인 실패: {type(exc).__name__}'
+        return empty
+    days = pd.DatetimeIndex(ks.index).tz_localize(None)
+    opens = pd.DatetimeIndex(ks['open'])
+    closes = pd.DatetimeIndex(ks['close'])
+    pending = np.flatnonzero(closes > now)
+    if not len(pending):
+        return empty
+    live = int(pending[0])
+    days, opens, closes = days[:live+1], opens[:live+1], closes[:live+1]
+    # Reindex to expected US sessions. Missing source data stays NaN and breaks rolling windows.
+    u = u.reindex(closes_us[closes_us <= now])
+    ret_us, spy = u['US'], u['SPY']
+    rel = {}
+    absolute = {}
+    for h in (1,3,5,10):
+        absolute[h] = _comp(ret_us,h)
+        rel[h] = absolute[h] - _comp(spy,h)
+    b1 = u['US상승비율']
+    b3 = u.get('US상승비율_3일', b1.rolling(3).mean())
+    b5 = u.get('US상승비율_5일', b1.rolling(5).mean())
+    known = u[['US','SPY','US상승비율']].notna().all(axis=1) & rel[10].notna() & b3.notna() & b5.notna()
+    strong = known & (((absolute[1]>=.5)&(rel[1]>=.3)&(b1>=60)) |
+                      ((absolute[3]>=1.5)&(rel[3]>=1)&(b3>=60)) |
+                      ((absolute[5]>=2)&(rel[5]>=1.5)&(b5>=60)&(rel[10]>0)))
+    start_event = strong & ~strong.shift(1, fill_value=False)
+    broken = (absolute[3] <= -1) & (rel[3] < 0)
+    # 45 points momentum incl 10 sessions, breadth; no domestic supply double count.
+    strength = sum((rel[h]/t).clip(0,1)*w for h,t,w in ((1,1.5,8),(3,2.5,12),(5,3,12),(10,5,8))) + (b1.clip(0,100)+b3.clip(0,100))/200*5
+    # Keep the first event of a five-KRX-session observation window. A
+    # repeated US flare-up inside that window must not reset the age.
+    evs = []
+    last_first = -100
+    for event in np.flatnonzero(start_event.to_numpy()):
+        first = int(opens.searchsorted(u.index[event], side='right'))
+        if first == 0 and u.index[event] < opens[0]-pd.Timedelta(days=1):
+            continue
+        if first >= last_first + 5:
+            evs.append(int(event)); last_first = first
+    evs = np.asarray(evs, dtype=int)
+    ret = kr.reindex(days).to_numpy(); bm = market.reindex(days).to_numpy(); br = breadth.reindex(days).to_numpy()
+    ret[live:] = np.nan; bm[live:] = np.nan; br[live:] = np.nan
+    ex = ret-bm
+    valid_kr = np.isfinite(ret)&np.isfinite(bm)&np.isfinite(br)
+    hit = valid_kr & (ret>0)&(ex>=.2)&(br>=50)
+    # Missing breadth is also an unknown outcome.
+    ret[~valid_kr] = np.nan; ex[~valid_kr] = np.nan
+    age = np.zeros(len(days), dtype=int); eligible = np.zeros(len(days), dtype=bool); neutral = eligible.copy()
+    states = []
+    for i, op in enumerate(opens):
+        cutoff = min(op, now)
+        j = u.index.searchsorted(cutoff, side='left')-1
+        expected_j = closes_us.searchsorted(cutoff, side='left')-1
+        state = {'시차경과일': None, '시차신호상태': '미국 데이터 미확인', '시차신호시각': None,
+                 '시차미국강도': None, '시차국내누적초과_%p': None, '시차관찰기준일': str(days[i].date()),
+                 '시차직전국내기준일': str(days[i-1].date()) if i else None}
+        states.append(state)
+        if j < 0 or expected_j < 0 or u.index[j] != closes_us[expected_j] or not known.iloc[j]:
+            continue
+        state['시차미국강도'] = round(float(strength.iloc[j]/45*100),1)
+        p = np.searchsorted(evs,j,side='right')-1
+        if p < 0:
+            neutral[i] = not strong.iloc[j]
+            state['시차신호상태'] = '신호 없음'
+            continue
+        event = int(evs[p]); stamp = u.index[event]
+        first = int(opens.searchsorted(stamp, side='right'))
+        # The left edge may omit earlier KRX sessions; do not fabricate age.
+        if first == 0 and stamp < opens[0]-pd.Timedelta(days=1):
+            state['시차신호상태'] = '초기 이력 경계'; continue
+        a = i-first+1
+        if a < 1: continue
+        age[i] = a
+        state.update({'시차경과일': int(a), '시차신호시각': str(stamp.tz_convert('Asia/Seoul'))})
+        if a > 5:
+            neutral[i] = not strong.iloc[j]
+            state['시차신호상태'] = '관찰 만료'; continue
+        if not known.iloc[event:j+1].all():
+            state['시차신호상태'] = '미국 중간 데이터 누락'; continue
+        if broken.iloc[event:j+1].any():
+            state['시차신호상태'] = '미국 추세 약화'; continue
+        if first < i and not valid_kr[first:i].all():
+            state['시차신호상태'] = '국내 중간 데이터 누락'; continue
+        cumul = (np.prod(1+ret[first:i]/100)-np.prod(1+bm[first:i]/100))*100
+        cumret = (np.prod(1+ret[first:i]/100)-1)*100
+        state['시차국내누적초과_%p'] = round(float(cumul),3)
+        if hit[first:i].any() or (cumul>=.8 and cumret>0):
+            state['시차신호상태'] = '국내 반영 확인'; continue
+        eligible[i] = True
+        state['시차신호상태'] = '미반영 관찰'
+        state['_momentum'] = float(strength.iloc[event])
+    history = []
+    for i, state in enumerate(states):
+        # A historical decision is computed as it was before that day's KRX open.
+        selected, passed, details = _fit(age, eligible, neutral, hit, ret, ex, i)
+        lag = selected['시차'] if selected else None
+        passed = bool(passed and coverage_ok)
+        active = bool(passed and eligible[i] and age[i] <= lag)
+        score = None
+        if active:
+            # Fixed weights 45 / 35 / 20. Holdout lift and excess are evidence, not a probability.
+            v = selected['검증']
+            confidence = 25*min(1,v['개선_pp']/25)+10*min(1,v['초과수익개선_pp']/1.5)
+            unreflected = 20*(1-min(1,max(0,state['시차국내누적초과_%p'])/.8))
+            score = round(float(np.clip(state['_momentum']+confidence+unreflected,0,100)),1)
+        status = state['시차신호상태']
+        if eligible[i]:
+            status = ('유효 시차 도달' if age[i]==lag else '후속 시차 대기') if active else ('유효 시차 경과' if passed else '미검증 관찰')
+        row = {k:v for k,v in state.items() if not k.startswith('_')}
+        row.update({'시차선행점수':score,'시차검증통과':passed,'시차점수반영':active,'시차유효일':lag,
+                    '시차신호상태':status,'시차검증개선_pp':round(selected['검증']['개선_pp'],3) if selected and selected['검증']['개선_pp'] is not None else None})
+        if i == live:
+            # Require the latest completed KRX session, even for age 1.
+            if i==0 or not valid_kr[i-1]:
+                row.update({'시차점수반영':False,'시차선행점수':None,'시차신호상태':'국내 확정 일봉 지연'})
+            if opens[i] > now and ((closes_us > now) & (closes_us < opens[i])).any():
+                # A still-future US close may change the signal before the next KRX open.
+                if row['시차점수반영']:
+                    row['시차신호상태'] = '다음 미국 종가 대기 (신호 유지)'
+                row['시차점수반영'] = False
+                row['시차선행점수'] = None
+            row['시차이력'] = history
+            row['시차일별검증'] = details
+            return row
+        # For charts, show historical scores only if the preceding completed bar existed.
+        if i==0 or not valid_kr[i-1]:
+            row.update({'시차점수반영':False,'시차선행점수':None,'시차신호상태':'국내 확정 일봉 지연'})
+        history.append(row)
+    return empty
+
+
+def compare_technical_trades(trades, universe, delay_map):
+    """Same executed technical trades, restricted to dates with known lead-lag status.
+    This is a conditional comparison, not a new portfolio simulation.
+    """
+    sectors = {str(item[1]): item[0] for item in universe}
+    dates = {sector: {row['시차관찰기준일']: row for row in info.get('시차이력', [])}
+             for sector, info in delay_map.items()}
+    known = {'신호 없음','관찰 만료','국내 반영 확인','미국 추세 약화','유효 시차 경과','후속 시차 대기','유효 시차 도달'}
+    base, active = [], []
+    for trade in trades:
+        state = dates.get(sectors.get(str(trade.get('종목코드'))), {}).get(str(trade.get('진입일')), {})
+        if not state.get('시차검증통과') or state.get('시차신호상태') not in known:
+            continue
+        base.append(trade)
+        if state.get('시차점수반영'):
+            active.append(trade)
+    return base, active
