@@ -65,10 +65,12 @@ def etf_observation(etf, f, histories, status):
     etf_prices=histories.get(etf,pd.Series(dtype=float))
     def comp(s,n):
         return round(float(((1+s.tail(n)/100).prod()-1)*100),3) if len(s)>=n and s.tail(n).notna().all() else None
-    out={'ETF구성상태':status,'ETF가중표본수':len(h),'ETF가중최근일':None,'ETF가중1일_%':None,'ETF가중5일_%':None,'ETF미국비중_%':None,'ETF가격비중커버리지_%':None,'ETF구성기준일':None,'ETF가격20일_%':comp(etf_prices,20)}
+    out={'ETF구성상태':status,'ETF가중분석사유':('ETF 구성 이력 파일이 비어 있거나 제공되지 않아 과거 편입종목·비중을 확인할 수 없음' if f.empty else 'ETF 구성 이력은 있으나 최소 미국 구성종목 3개·미국 비중 60%·가격 커버리지 80% 조건을 충족하는 시점이 없음'),'ETF가중표본수':len(h),'ETF가중최근일':None,'ETF가중1일_%':None,'ETF가중5일_%':None,'ETF미국비중_%':None,'ETF가격비중커버리지_%':None,'ETF구성기준일':None,'ETF가격20일_%':comp(etf_prices,20)}
     if not h.empty:
-        last=h.iloc[-1]; out.update({'ETF구성상태':'가중 바스켓 관찰용','ETF가중최근일':str(h.index[-1]),'ETF가중1일_%':round(float(last.US),3),'ETF가중5일_%':comp(h.US.reindex(etf_prices.index),5),**{k:last[k] for k in ('ETF미국비중_%','ETF가격비중커버리지_%','ETF구성기준일')}})
+        last=h.iloc[-1]; out.update({'ETF구성상태':'가중 바스켓 관찰용','ETF가중분석사유':'공개시점 기준 ETF 미국 구성종목·비중·가격 커버리지 조건 충족','ETF가중최근일':str(h.index[-1]),'ETF가중1일_%':round(float(last.US),3),'ETF가중5일_%':comp(h.US.reindex(etf_prices.index),5),**{k:last[k] for k in ('ETF미국비중_%','ETF가격비중커버리지_%','ETF구성기준일')}})
         spy=histories.get('SPY',pd.Series(dtype=float))
         if len(spy) and h.index[-1]!=spy.index[-1]: out.update({'ETF구성상태':'최신 가중 데이터 부족','ETF가중1일_%':None,'ETF가중5일_%':None})
-    elif not f.empty: out['ETF구성상태']='유효 구성/가격 비중 부족 또는 이력 만료'
+    elif not f.empty:
+        out['ETF구성상태']='유효 구성/가격 비중 부족 또는 이력 만료'
+        out['ETF가중분석사유']='구성 이력은 있으나 공개시점·120일 유효기간·미국 비중·가격 커버리지 조건 중 하나 이상 미충족'
     return out

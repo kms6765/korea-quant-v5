@@ -1,4 +1,4 @@
-"""V8.6.4 exploratory sector trend and delayed cumulative outcomes.
+"""V8.6.6 exploratory sector trend and delayed cumulative outcomes.
 Not connected to production scoring; previously inspected history is exploratory.
 All signals are pre-open, outcomes use completed KR close-to-close bars.
 """
@@ -7,7 +7,7 @@ import pandas as pd
 
 FIELDS = ('흐름미국추세점수','흐름추세상태','흐름미국5일상대_%p','흐름한국5일상대_%p',
           '흐름격차잔차_%p','흐름격차Z','흐름미반영점수','흐름누적선택기간','흐름누적검증통과',
-          '흐름지연선택기간','흐름지연검증통과','흐름누적통과구간','흐름지연통과구간','흐름배점반영')
+          '흐름지연선택기간','흐름지연검증통과','흐름누적통과구간','흐름지연통과구간','흐름누적선택사유','흐름누적검증사유','흐름지연선택사유','흐름지연검증사유','흐름배점반영')
 
 
 def trend_series(rel, absolute, b1, b3, b5):
@@ -89,20 +89,52 @@ def validate_windows(age, eligible, neutral, hit, ret, bm, end, coverage_ok, met
             return ' · '.join(out) or '기준 충족'
         def ok(m,n,lift):
             return passes(m,n,lift) and m['비용차감평균_%']>0
-        def select(right):
-            cand=[(h,evaluate(h,0,right)) for h in horizons]
-            cand=[(h,m) for h,m in cand if ok(m,10,.000001)]
-            return max(cand,key=lambda p:(p[1]['개선_pp'],p[1]['초과수익개선_pp'],-p[0]),default=(None,None))[0]
-        split=int(end*.7); selected=select(split-5)
+        def select_with_reason(right):
+            evaluated=[(h,evaluate(h,0,right)) for h in horizons]
+            candidates=[(h,m) for h,m in evaluated if ok(m,10,.000001)]
+            if candidates:
+                chosen=max(candidates,key=lambda p:(p[1]['개선_pp'],p[1]['초과수익개선_pp'],-p[0]))[0]
+                return chosen, f"학습 구간에서 {chosen}일 관찰기간 선정: 최소 표본·강세율 개선·평균 초과수익·비용 차감 기준 충족"
+            best=max(evaluated,key=lambda p:(p[1].get('신호표본',0),p[1].get('개선_pp') if p[1].get('개선_pp') is not None else -999,-p[0]))
+            why="학습 가능한 과거 구간이 60행 미만" if right < 60 else reasons(best[1],10,.000001)
+            return None, f"학습 구간에서 1~{max(horizons)}일 후보가 기준을 충족하지 못함. 최선 후보 {best[0]}일: {why}"
+
+        split=int(end*.7)
+        selected, selection_reason=select_with_reason(split-5)
         for h in horizons:
             for part,left,right in [('학습',0,split-5),('검증',split,end)]:
-                m=evaluate(h,left,right); rows.append({'방식':mode,'구간':part,'기간':h,'선택':h==selected,'통과':bool(ok(m,10 if part=='학습' else 5,.000001 if part=='학습' else 5)),'판정사유':reasons(m,10 if part=='학습' else 5,.000001 if part=='학습' else 5),**m})
+                m=evaluate(h,left,right)
+                rows.append({'방식':mode,'구간':part,'기간':h,'선택':h==selected,'통과':bool(ok(m,10 if part=='학습' else 5,.000001 if part=='학습' else 5)),'판정사유':reasons(m,10 if part=='학습' else 5,.000001 if part=='학습' else 5),**m})
         successes=0
-        for a,b in zip((.5,.65,.8),(.65,.8,1.)):
-            left,right=int(end*a),int(end*b); h=select(left-5)
-            m=evaluate(h,left,right) if h else {}; passed=bool(h and ok(m,5,5)); successes+=int(passed and h==selected)
-            rows.append({'방식':mode,'구간':'워크포워드','기간':h,'시작행':left,'종료행':right,'선택':h is not None and h==selected,'통과':passed,'판정사유':reasons(m,5,5),**m})
+        evaluable_folds=0
+        for a,b in zip((.5,.65,.8),(.65,.80,1.)):
+            left,right=int(end*a),int(end*b)
+            h,fold_selection_reason=select_with_reason(left-5)
+            m=evaluate(h,left,right) if h else {}
+            fold_pass=bool(h and ok(m,5,5))
+            if h and m and m.get('신호표본',0)>=5 and m.get('비신호표본',0)>=10:
+                evaluable_folds += 1
+            successes+=int(fold_pass and h==selected)
+            rows.append({'방식':mode,'구간':'워크포워드','기간':h,'시작행':left,'종료행':right,'선택':h is not None and h==selected,'통과':fold_pass,'판정사유':reasons(m,5,5) if m else fold_selection_reason,**m})
         key='누적' if offset==0 else '지연'
+        validation_pass=bool(coverage_ok and end>=300 and selected and ok(evaluate(selected,split,end),5,5) and successes>=2)
+        validation_reasons=[]
+        if selected is None:
+            validation_reasons.append(selection_reason)
+        else:
+            hold_metrics=evaluate(selected,split,end)
+            if not ok(hold_metrics,5,5):
+                validation_reasons.append("독립 검증 구간 미통과: "+reasons(hold_metrics,5,5))
+            if end < 300:
+                validation_reasons.append(f"장기 표본 {end}/300행 미달")
+            if not coverage_ok:
+                validation_reasons.append("국내 섹터 구성종목 커버리지 기준 미충족")
+            if successes < 2:
+                validation_reasons.append(f"워크포워드 동일 기간 통과 {successes}/3개(최소 2개 필요; 유효 구간 {evaluable_folds}개)")
+        validation_reason=("독립 검증 및 워크포워드 기준 충족" if validation_pass
+                           else " · ".join(validation_reasons) or f"검증 기준 미충족: 통과 {successes}/3개 워크포워드")
         summary.update({f'흐름{key}선택기간':selected,f'흐름{key}통과구간':successes,
-                        f'흐름{key}검증통과':bool(coverage_ok and end>=300 and selected and ok(evaluate(selected,split,end),5,5) and successes>=2)})
+                        f'흐름{key}검증통과':validation_pass,
+                        f'흐름{key}선택사유':selection_reason,
+                        f'흐름{key}검증사유':validation_reason})
     return summary, rows

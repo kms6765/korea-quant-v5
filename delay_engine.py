@@ -8,7 +8,7 @@ import exchange_calendars as xc
 from flow_research import FIELDS as FLOW_FIELDS, trend_series, gap_history, validate_windows
 
 LAGS = range(1, 6)
-FIELDS = ('시차선행점수','시차검증통과','시차점수반영','시차유효일','시차경과일','시차신호상태','시차신호시각','시차관찰기준일','시차검증개선_pp','시차미국강도','시차국내누적초과_%p','시차직전국내기준일','시차잠정점수','시차관찰점수','시차추세지속일','시차갱신유형','시차워크포워드통과','시차워크포워드유효구간','시차워크포워드통과구간','시차장기표본수','시차미국20일상대_%p','시차기본검증통과') + FLOW_FIELDS + POLICY_FIELDS
+FIELDS = ('시차선행점수','시차검증통과','시차점수반영','시차유효일','시차경과일','시차신호상태','시차신호시각','시차관찰기준일','시차검증개선_pp','시차미국강도','시차국내누적초과_%p','시차직전국내기준일','시차잠정점수','시차관찰점수','시차추세지속일','시차갱신유형','시차워크포워드통과','시차워크포워드유효구간','시차워크포워드통과구간','시차장기표본수','시차미국20일상대_%p','시차기본검증통과','시차선행점수사유','시차잠정점수사유','시차관찰점수사유','시차유효일사유','흐름미반영점수사유') + FLOW_FIELDS + POLICY_FIELDS
 
 
 def _utc(t):
@@ -100,14 +100,61 @@ def _cumulative_diagnostics(age, eligible, neutral, ret, bm, end):
     return rows
 
 
+def _lag_reason(status, selected, base_pass, wf_pass, coverage_ok, evaluable, successful, active):
+    if status == '미국 데이터 미확인':
+        return '미국 확정 종가 또는 SPY·대표기업의 필수 일봉이 없어 신호를 계산하지 못함'
+    if status == '초기 이력 경계':
+        return '수집 이력 시작 전 발생 가능성이 있는 신호라 실제 관찰 경과일을 확정할 수 없음'
+    if status == '미국 추세 약화':
+        return '미국 추세 약화: 3일 절대수익률과 시장 대비 상대강도가 함께 약화되어 신호를 중단함'
+    if status == '관찰 만료':
+        return '미국 신호 이후 최대 5개 국내 거래일의 관찰창이 종료됨'
+    if status == '국내 반영 확인':
+        return '국내 섹터가 이미 후속 강세 기준을 충족해 미반영 선행 신호에서 제외됨'
+    if status == '미국 중간 데이터 누락':
+        return '미국 신호 발생 후 중간 거래일 가격이 누락되어 연속 추세를 확인할 수 없음'
+    if status == '국내 중간 데이터 누락':
+        return '국내 신호 관찰 구간의 확정 종가 또는 시장 기준선이 누락됨'
+    if status == '국내 확정 일봉 지연':
+        return '직전 국내 확정 일봉 또는 시장 기준선이 없어 현재 신호를 평가할 수 없음'
+    if selected is None:
+        return '학습 구간에서 1~5일 후보 중 최소 표본·개선폭·초과수익 기준을 만족한 시차를 선정하지 못함'
+    if not base_pass:
+        return f'선택 시차 {selected}일이 독립 검증의 표본·강세율 개선·평균수익·초과수익 기준을 통과하지 못함'
+    if not coverage_ok:
+        return '국내 섹터 구성종목 커버리지가 시차 검증 기준에 미달함'
+    if not wf_pass:
+        return f'워크포워드 검증 부족: 통과 {successful}/{evaluable}개 유효 구간(최소 2개 통과 필요)'
+    if status == '유효 시차 경과':
+        return f'검증된 유효 시차 {selected}일이 지나 현재 신호를 종료함'
+    if status == '후속 시차 대기':
+        return f'검증된 유효 시차 {selected}일에 도달하기 전이므로 대기 중'
+    if status == '신호 없음':
+        return '현재 미국 섹터가 사전 정의한 강세 신호 조건을 충족하지 않음'
+    if active:
+        return '검증 및 현재 활성 조건을 충족해 시차 점수를 반영함'
+    return status or '현재 시차 신호가 활성화되지 않음'
+
+
 def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
     """US event starts at first strong close, ages on actual XKRX sessions.
     Day 1 = first KRX open strictly after the US close. At each day use only
     known US closes and earlier KR responses; a missing bar never shortens lag.
     """
     empty = dict.fromkeys(FIELDS)
-    empty.update({'시차검증통과': False, '시차점수반영': False, '시차신호상태': '데이터 부족', '시차이력': [], '시차일별검증': [], '시차누적검증': [], '시차워크포워드': [], '흐름검증상세': [], '흐름배점반영':False})
-    if us.empty or len(kr) < 2 or len(market) < 2:
+    empty.update({'시차검증통과': False, '시차점수반영': False, '시차신호상태': '데이터 부족', '시차선행점수사유':'미국 또는 국내 일봉·시장 기준선이 부족해 시차 분석을 시작하지 못함', '시차잠정점수사유':'시차 분석 입력 부족으로 잠정점수를 산출하지 않음', '시차관찰점수사유':'유효한 미국 강세 관찰 신호를 계산하지 못함', '시차유효일사유':'학습 구간이 없어 최적 시차를 선택하지 못함', '흐름미반영점수사유':'미국·한국 기준일이 정렬된 상대강도 이력이 부족함', '시차이력': [], '시차일별검증': [], '시차누적검증': [], '시차워크포워드': [], '흐름검증상세': [], '흐름배점반영':False})
+    if us.empty:
+        empty['시차신호상태']='미국 데이터 미확인'
+        empty['시차선행점수사유']='미국 섹터 바스켓의 확정 종가 이력이 비어 있음'
+        empty['시차관찰점수사유']='미국 확정 종가가 없어 강세 이벤트를 확인할 수 없음'
+        return empty
+    if len(kr) < 2:
+        empty['시차신호상태']='국내 데이터 부족'
+        empty['시차선행점수사유']='국내 섹터 바스켓의 유효 일봉이 2개 미만이라 국내 후속 반응을 계산할 수 없음'
+        return empty
+    if len(market) < 2:
+        empty['시차신호상태']='국내 시장 기준선 부족'
+        empty['시차선행점수사유']='국내 시장 벤치마크 일봉이 2개 미만이라 초과수익을 계산할 수 없음'
         return empty
     now = _utc(asof)
     kr, breadth, market = map(_daily, (kr, breadth, market))
@@ -116,6 +163,8 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
     u = u[~u.index.duplicated(keep='last')]
     u = u.loc[u.index <= now]
     if u.empty:
+        empty['시차신호상태']='미국 데이터 미확인'
+        empty['시차선행점수사유']='분석 기준시각 이전에 확정된 미국 일봉이 없음'
         return empty
     # Use exchange schedules, including holidays / DST / scheduled special sessions.
     kst_day = now.tz_convert('Asia/Seoul').tz_localize(None).normalize()
@@ -130,6 +179,8 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
             raise ValueError('calendar empty')
     except Exception as exc:
         empty['시차신호상태'] = f'거래소 달력 확인 실패: {type(exc).__name__}'
+        empty['시차선행점수사유'] = '미국 NYSE 또는 한국 KRX 거래일 달력을 불러오지 못해 거래일 기준 시차를 계산하지 못함'
+        empty['시차관찰점수사유'] = empty['시차선행점수사유']
         return empty
     days = pd.DatetimeIndex(ks.index).tz_localize(None)
     opens = pd.DatetimeIndex(ks['open'])
@@ -263,10 +314,23 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
         # Missing latest US or KR session must not produce a gap signal.
         if not np.isfinite(us5[i]) or i==0 or not valid_kr[i-1]:
             row['흐름미반영점수']=None
+        lag_reason = _lag_reason(status, lag, base_pass, wf_pass, coverage_ok, evaluable, successful, active)
+        gap_reason = ''
+        if not np.isfinite(us5[i]):
+            gap_reason = '미국 5일 SPY 대비 상대강도 입력이 부족함'
+        elif i == 0:
+            gap_reason = '직전 국내 거래일이 없어 국내 5일 후행 초과수익을 계산할 수 없음'
+        elif not valid_kr[i-1]:
+            gap_reason = '직전 국내 확정 종가·시장 기준선이 유효하지 않음'
+        elif gaps[i].get('흐름미반영점수') is None:
+            gap_reason = '과거 120개 관측 중 유효 페어 60개 또는 잔차 변동성 기준을 충족하지 못함'
         row.update({'시차잠정점수':None,'시차관찰점수':round(float(state['_momentum']/45*100),1) if eligible[i] else None,
                     '시차기본검증통과':base_pass,'시차워크포워드통과':wf_pass,'시차워크포워드유효구간':evaluable,'시차워크포워드통과구간':successful,
                     '시차장기표본수':int(np.isfinite(ret[:i]).sum()),'시차선행점수':score,'시차검증통과':passed,'시차점수반영':active,'시차유효일':lag,
-                    '시차신호상태':status,'시차검증개선_pp':round(selected['검증']['개선_pp'],3) if selected and selected['검증']['개선_pp'] is not None else None})
+                    '시차신호상태':status,'시차검증개선_pp':round(selected['검증']['개선_pp'],3) if selected and selected['검증']['개선_pp'] is not None else None,
+                    '시차선행점수사유':lag_reason,'시차잠정점수사유':('다음 미국 종가 갱신 전 잠정 신호가 활성화되지 않음: '+lag_reason),'시차관찰점수사유':('현재 유효한 미반영 관찰 이벤트가 없음: '+lag_reason) if not eligible[i] else '미국 강세 이벤트가 국내에 아직 반영되지 않아 관찰점수 산출',
+                    '시차유효일사유':('학습 구간에서 유효 시차를 선정하지 못함' if lag is None else '학습 구간에서 선택된 시차'),
+                    '흐름미반영점수사유':gap_reason or '미국·한국 상대강도 격차 계산 조건 충족'})
         provisional=bool(i==live and opens[i]>now and ((closes_us>now)&(closes_us<opens[i])).any())
         row.update(policy_state(state, score if i>0 and valid_kr[i-1] else None, provisional))
         if i == live:
@@ -278,6 +342,7 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
                 if row['시차점수반영']:
                     row['시차신호상태'] = '다음 미국 종가 대기 (신호 유지)'
                     row['시차잠정점수'] = row['시차선행점수']
+                    row['시차잠정점수사유'] = '다음 미국 확정 종가 전까지 현재 신호를 잠정 관찰 중'
                 row['시차점수반영'] = False
                 row['시차선행점수'] = None
             row['시차이력'] = history

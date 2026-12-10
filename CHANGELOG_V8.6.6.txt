@@ -1,0 +1,11 @@
+V8.6.6 CHANGELOG
+
+- Added missing_reasons.py to explain unavailable values by field and current signal state.
+- Replaced None/NaN in UI tables with '미산정' and a contextual '미산정 사유' column; original source DataFrames remain unchanged.
+- Added row-level reason fields for lag score, provisional score, observation score, selected lag, and US/KR gap score.
+- Added cumulative and first-day-unreflected selection/validation reasons to flow_research outputs.
+- Added ETF holdings/weight analysis reason strings, including missing historical holdings file and failed holdings coverage conditions.
+- Added stock-card explanations for legacy US score and current US allocation.
+- Clarified '미국종가잠정' as a next-KRX-session provisional application state, not an unconfirmed stored US close.
+- Added reason column to data-quality diagnostic rows and V8.6.6 unified export bundle.
+- Preserved existing score weights, signal gates, and validation thresholds.

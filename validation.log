@@ -1,6 +1,9 @@
-V8.6.5 offline validation
-Source: V8.6.4 package; no live requests.
-Python compile PASS 16/16
-......................................                                   [100%]
-38 passed in 13.26s
-Streamlit browser runtime / live data / investment performance: not verified.
+Korea Quant V8.6.6 offline validation
+Base: uploaded Korea_Quant_V8_6_5_Flow_Score_UI.zip
+Python compilation: PASS (18/18 .py files)
+Automated tests: PASS (45/45)
+New tests cover state-specific None explanations, preservation of diagnostic reason text, cumulative/delayed selection reasons, ETF holdings absence reasons, score-policy explanations, and V8.6.6 export bundle.
+ZIP export integrity: tested by automated test and final archive check.
+Streamlit browser/runtime: NOT VERIFIED (Streamlit package/runtime unavailable in build environment).
+Live external API collection: NOT RUN.
+Investment performance/profitability: NOT VALIDATED.

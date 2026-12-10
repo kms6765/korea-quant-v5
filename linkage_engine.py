@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.2 — Unified US·KR Sector Linkage (US 60% / KR 40%) & Data Quality Module
+Korea Quant V8.6.6 — Unified US·KR Sector Linkage (US 60% / KR 40%) & Data Quality Module
 섹터 순환매, 개별종목 상대강도(RS 5점), 미국→한국 연계 100점·순위,
 종목/섹터 수급 랭킹, 단일 100점 최종 합산, 통합 데이터 품질 진단.
 """
@@ -13,6 +13,7 @@ import pandas as pd
 from data_fetcher import _as_ns_datetime_index, us_market_session_status
 from universe import KST, PRIORITY_RANK, SECTOR_TO_US_ETF, US_SECTOR_CONFIG, US_WATCHLIST
 from delay_engine import build_delayed_linkage, FIELDS as DELAY_FIELDS
+from missing_reasons import lag_missing_reason
 import exchange_calendars as xc
 
 
@@ -2116,11 +2117,12 @@ def build_integrated_data_quality(
         except (TypeError, ValueError, OverflowError):
             return False
 
-    def add(category, item, actual, expected, status, detail, action=""):
+    def add(category, item, actual, expected, status, detail, action="", missing_reason=""):
         row = {
             "영역": str(category), "검사항목": str(item),
             "현재값": str(actual), "기준": str(expected),
-            "판정": status, "상세": str(detail), "권장조치": str(action),
+            "판정": status, "상세": str(detail), "미산정 사유": str(missing_reason or "해당 없음"),
+            "권장조치": str(action),
         }
         checks.append(row)
         if status in ("FAIL", "WARN"):
@@ -2373,10 +2375,13 @@ def build_integrated_data_quality(
         active = bool(link.get("시차점수반영"))
         score = link.get("시차선행점수")
         consistent = (not active and score is None) or (active and passed and finite(score) and 0 <= float(score) <= 100 and 1 <= link.get("시차경과일", 0) <= link.get("시차유효일", 0) <= 5)
+        reason = link.get("시차선행점수사유") or lag_missing_reason(link)
+        score_text = f"{float(score):.1f}" if finite(score) else "미산정"
+        actual_text = f"검증={passed} · 반영={active} · 점수={score_text} · 경과={link.get('시차경과일') if link.get('시차경과일') is not None else '미산정'} · 선택={link.get('시차유효일') if link.get('시차유효일') is not None else '미선정'}"
         add("미국→한국 지연신호", f"정확 시차 1~5일 {sector}",
-            f"검증={passed} · 반영={active} · 점수={score} · 경과={link.get('시차경과일')} · 선택={link.get('시차유효일')}",
+            actual_text,
             "학습 선택·독립 검증 + 워크포워드 2구간 이상 + 확정 데이터", "FAIL" if not consistent else "PASS" if passed else "WARN",
-            str(link.get("시차신호상태", "미확인")), "일별 시차 검증표와 거래소 달력·커버리지 확인")
+            f"{link.get('시차신호상태', '미확인')} · {reason}", "일별 시차 검증표와 거래소 달력·커버리지 확인", reason if not active else "해당 없음")
 
     # Actual new flow score is independent of the legacy lag gate.
     flow_known = [r for r in us_links if finite(r.get('미국흐름배점12'))]
@@ -2391,7 +2396,7 @@ def build_integrated_data_quality(
         aligned_bad=[]
         flow_map={r['섹터']:r for r in us_links}
         for r in kr_rows:
-            if r.get('점수체계버전')!='V8.6.5_FLOW_100_EXPERIMENTAL' or not finite(r.get('기술점수60')): continue
+            if r.get('점수체계버전')!='V8.6.6_FLOW_100_EXPERIMENTAL' or not finite(r.get('기술점수60')): continue
             lk=flow_map.get(r['섹터'],{})
             expected=lk.get('미국흐름배점12') if str(r.get('기준일'))==str(lk.get('미국흐름기준일')) else None
             actual=r.get('미국섹터배점12')
