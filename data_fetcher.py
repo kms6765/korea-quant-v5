@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.1 — Data Fetcher Module
+Korea Quant V8.6.3 — Data Fetcher Module
 HTTP Keep-Alive 세션 풀링, 미국 시세·이력 단일 통합 수집(중복 호출 80+건 제거),
 네이버 일봉·5중 수급 API, 미국 정규장·조기폐장 캘린더.
 안정화된 수집 레이어로 평소에는 수정할 필요가 없습니다.
@@ -13,6 +13,7 @@ import urllib.parse
 import numpy as np
 import pandas as pd
 import requests
+import exchange_calendars as xc
 from requests.adapters import HTTPAdapter
 
 from universe import HEADERS, KST
@@ -206,12 +207,12 @@ def _parse_yahoo_quote_from_result(item: tuple, result: dict) -> dict:
     price = float(meta.get("regularMarketPrice", 0))
     prev = float(meta.get("previousClose") or meta.get("chartPreviousClose") or 0)
     if not np.isfinite(prev) or prev <= 0:
-        # range=1y 응답에서 chartPreviousClose가 1년 전 종가일 수 있으므로 직전 확정 종가 사용
+        # range=5y 응답에서 chartPreviousClose가 5년 전 종가일 수 있으므로 직전 확정 종가 사용
         closes = [c for c in (result.get("indicators", {}).get("quote", [{}])[0].get("close") or []) if c is not None and np.isfinite(c) and c > 0]
         if len(closes) >= 2:
             prev = float(closes[-2])
     else:
-        # range=1y에서는 meta.chartPreviousClose가 1년 전 가격이고 meta.previousClose가 없을 수 있음
+        # range=5y에서는 meta.chartPreviousClose가 5년 전 가격이고 meta.previousClose가 없을 수 있음
         if meta.get("previousClose") in (None, 0):
             closes = [c for c in (result.get("indicators", {}).get("quote", [{}])[0].get("close") or []) if c is not None and np.isfinite(c) and c > 0]
             if len(closes) >= 2:
@@ -232,14 +233,18 @@ def _parse_yahoo_quote_from_result(item: tuple, result: dict) -> dict:
 def _parse_us_history_from_result(result: dict) -> pd.Series:
     dates = pd.to_datetime(result["timestamp"], unit="s", utc=True).tz_convert("America/New_York").tz_localize(None).normalize()
     quote = result["indicators"]["quote"][0]
-    closes = pd.Series(quote["close"], index=dates, dtype=float).sort_index()
+    adj = result["indicators"].get("adjclose", [{}])[0].get("adjclose")
+    values = adj if adj is not None and len(adj)==len(dates) else quote["close"]
+    closes = pd.Series(values, index=dates, dtype=float).sort_index()
     closes = closes[~closes.index.duplicated(keep="last")].where(lambda x: x > 0)
-    close_stamps = [
-        pd.Timestamp(day.date()).replace(hour=us_regular_close_hour(day.date())).tz_localize("America/New_York").tz_convert("UTC")
-        for day in closes.index
-    ]
-    returns = closes.pct_change(fill_method=None)
-    out = pd.Series(returns.to_numpy() * 100.0, index=pd.DatetimeIndex(close_stamps)).dropna()
+    if closes.empty:
+        return pd.Series(dtype=float, index=pd.DatetimeIndex([], tz="UTC"))
+    # Missing scheduled days must not turn a multi-day change into a one-day return.
+    cal = xc.get_calendar("XNYS")
+    schedule = cal.schedule.loc[closes.index.min():closes.index.max()]
+    session_days = pd.DatetimeIndex(schedule.index).tz_localize(None)
+    returns = closes.reindex(session_days).pct_change(fill_method=None)
+    out = pd.Series(returns.to_numpy()*100.0,index=pd.DatetimeIndex(schedule["close"])).dropna()
     return out.loc[out.index <= pd.Timestamp.now(tz="UTC")]
 
 
@@ -258,7 +263,7 @@ def fetch_yahoo_quote(item: tuple) -> dict:
 def fetch_us_history(symbol: str) -> pd.Series:
     """US-listed daily returns timestamped at the actual regular-session close."""
     try:
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=1d&range=1y"
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=1d&range=5y"
         response = http_get(url, timeout=(3, 7))
         response.raise_for_status()
         result = response.json()["chart"]["result"][0]
@@ -268,10 +273,10 @@ def fetch_us_history(symbol: str) -> pd.Series:
 
 
 def fetch_us_chart_bundle(item: tuple) -> tuple[dict, pd.Series]:
-    """단일 Yahoo 1년 호출로 현재가 시세와 1년 일별 수익률을 동시 추출 (속도 최적화)."""
+    """단일 Yahoo 5년 호출로 현재가 시세와 5년 일별 수익률을 동시 추출 (속도 최적화)."""
     sec, sym, nm = item
     empty_hist = pd.Series(dtype=float, index=pd.DatetimeIndex([], tz="UTC"))
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range=1y"
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range=5y"
     try:
         resp = http_get(url, timeout=(3, 7))
         resp.raise_for_status()
@@ -286,8 +291,8 @@ def fetch_us_chart_bundle(item: tuple) -> tuple[dict, pd.Series]:
         return {"섹터": sec, "티커": sym, "명칭": nm, "현재가": None, "등락률_%": None, "상태": f"ERR({type(exc).__name__})"}, empty_hist
 
 
-def fetch_naver_ohlcv(ticker: str, count: int = 180) -> pd.DataFrame | None:
-    """120일 밴드폭 백분위 + 5일 lookback을 위해 180거래일 수집"""
+def fetch_naver_ohlcv(ticker: str, count: int = 800) -> pd.DataFrame | None:
+    """기본 800거래일 요청; 실제 응답 길이는 별도 진단."""
     url = f"https://fchart.stock.naver.com/sise.nhn?symbol={ticker}&timeframe=day&count={count}&requestType=0"
     try:
         resp = http_get(url, timeout=(3, 6))
@@ -319,7 +324,7 @@ def fetch_yahoo_ohlcv_backup(ticker: str, suffix: str) -> pd.DataFrame | None:
     alt = ".KQ" if suffix == ".KS" else ".KS"
     for sfx in (suffix, alt):
         sym = f"{ticker}{sfx}"
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range=1y"
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range=5y"
         try:
             res = http_get(url, timeout=(3, 7)).json()["chart"]["result"][0]
             ts = pd.to_datetime(res["timestamp"], unit="s", utc=True).tz_convert(KST).tz_localize(None)

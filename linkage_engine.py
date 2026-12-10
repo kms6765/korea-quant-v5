@@ -603,6 +603,9 @@ def _build_us_sector_basket_series(sector, histories):
         }
 
     panel = pd.concat(series_by_symbol, axis=1).sort_index()
+    if not panel.empty:
+        schedule = xc.get_calendar("XNYS").schedule.loc[panel.index[0].date():panel.index[-1].date()]
+        panel = panel.reindex(pd.DatetimeIndex(schedule["close"]))
     counts = panel.notna().sum(axis=1)
     basket = panel.median(axis=1, skipna=True).where(counts >= required)
     breadth = (
@@ -2042,7 +2045,9 @@ def apply_integrated_ranking(rows, links, event_scores, market_risk=False, marke
             "뉴스정책가감점": news,
             "통합점수": final_score,
             "패턴점수": final_score,
-            "위험주의": "시장 위험/신규 진입 보류 후보" if market_risk else "별도 위험 경보 없음",
+            "시장위험상태": "시장 위험/신규 진입 보류 후보" if market_risk else ("시장 위험 경보 없음" if market_known else "시장 위험 미확인"),
+            "개별진입위험": "손절폭 과다" if risk_too_wide else ("보상 여력 부족" if reward_too_low else str(row.get("리스크상태") or "미확인")),
+            "위험주의": " · ".join(["시장 위험" if market_risk else ("시장 위험 미확인" if not market_known else "시장 경보 없음"), "손절폭 과다" if risk_too_wide else ("보상 여력 부족" if reward_too_low else str(row.get("리스크상태") or "개별 위험 미확인"))]),
         })
 
         current_status = row.get("상태분류", "")
@@ -2359,6 +2364,8 @@ def build_integrated_data_quality(
             f"{reason} · 프록시={link.get('미국프록시등급', '미분류')} · 국내 구성종목 {link.get('국내섹터사용종목수', 0)}/{link.get('국내섹터구성종목수', 0)} · {latest_detail} · 최근 반응: {link.get('최근한국후속반응', '미확인')} · 관찰등급={link.get('미국연계관찰등급', '미확인')} · 3일진단={link.get('미국3일후속진단', {})} · 5일진단={link.get('미국5일후속진단', {})}",
             "1일 주검증: 미국 바스켓 +0.5% 이상·SPY 대비 +0.3%p 이상·미국 상승비율 60% 이상; 한국 후속 기준: 섹터 수익률 0% 초과·상승비율 50% 이상·국내 추적 유니버스 대비 +0.2%p 이상. 개선폭은 미국 강세일과 비신호일을 비교. 3·5일은 진단용이며 점수 반영에 사용하지 않음")
 
+    long_count = sum(len(charts_map.get(str(r.get("종목코드")), [])) >= 750 for r in kr_rows)
+    add("장기 이력", "국내 750일 이상", f"{long_count}/{len(kr_rows)}", f"{len(kr_rows)}/{len(kr_rows)}", "PASS" if long_count==len(kr_rows) and kr_rows else "WARN", "800일 요청, 실제 수신 길이 기준", "신규상장 및 공급원 응답 제한 확인")
     # New delay engine: independent from legacy one-day diagnostics.
     for sector in sorted(expected_sectors):
         link = link_map.get(sector, {})
@@ -2368,7 +2375,7 @@ def build_integrated_data_quality(
         consistent = (not active and score is None) or (active and passed and finite(score) and 0 <= float(score) <= 100 and 1 <= link.get("시차경과일", 0) <= link.get("시차유효일", 0) <= 5)
         add("미국→한국 지연신호", f"정확 시차 1~5일 {sector}",
             f"검증={passed} · 반영={active} · 점수={score} · 경과={link.get('시차경과일')} · 선택={link.get('시차유효일')}",
-            "학습 선택·독립 검증 + 유효 기간·확정 데이터", "FAIL" if not consistent else "PASS" if passed else "WARN",
+            "학습 선택·독립 검증 + 워크포워드 2구간 이상 + 확정 데이터", "FAIL" if not consistent else "PASS" if passed else "WARN",
             str(link.get("시차신호상태", "미확인")), "일별 시차 검증표와 거래소 달력·커버리지 확인")
 
     # 5) Korean investor supply and sector rotation coverage.

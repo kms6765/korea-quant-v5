@@ -6,7 +6,7 @@ import pandas as pd
 import exchange_calendars as xc
 
 LAGS = range(1, 6)
-FIELDS = ('시차선행점수','시차검증통과','시차점수반영','시차유효일','시차경과일','시차신호상태','시차신호시각','시차관찰기준일','시차검증개선_pp','시차미국강도','시차국내누적초과_%p','시차직전국내기준일')
+FIELDS = ('시차선행점수','시차검증통과','시차점수반영','시차유효일','시차경과일','시차신호상태','시차신호시각','시차관찰기준일','시차검증개선_pp','시차미국강도','시차국내누적초과_%p','시차직전국내기준일','시차잠정점수','시차관찰점수','시차추세지속일','시차갱신유형','시차워크포워드통과','시차워크포워드유효구간','시차워크포워드통과구간','시차장기표본수','시차미국20일상대_%p','시차기본검증통과')
 
 
 def _utc(t):
@@ -66,13 +66,45 @@ def _fit(age, eligible, neutral, hit, ret, excess, end):
     return selected, passed, details
 
 
+def _walk_forward(age, eligible, neutral, hit, ret, excess, end):
+    """Expanding training blocks and disjoint chronological holdouts."""
+    ix = np.arange(len(age)); valid = np.isfinite(ret) & np.isfinite(excess) & (ix < end)
+    folds = []
+    for a, b in zip((.50,.65,.80),(.65,.80,1.0)):
+        start, stop = int(end*a), int(end*b)
+        train = valid & (ix < start-5); hold = valid & (ix >= start) & (ix < stop)
+        candidates = [(lag,_metrics(train & eligible & (age==lag),train & neutral,hit,ret,excess)) for lag in LAGS]
+        candidates = [(lag,m) for lag,m in candidates if _pass(m,10,.000001)]
+        if not candidates or start < 60:
+            folds.append({'시작행':start,'종료행':stop,'시차':None,'표본충분':False,'통과':False}); continue
+        lag,_ = max(candidates,key=lambda x:(x[1]['개선_pp'],x[1]['초과수익개선_pp'],-x[0]))
+        v = _metrics(hold & eligible & (age==lag),hold & neutral,hit,ret,excess)
+        folds.append({'시작행':start,'종료행':stop,'시차':lag,'표본충분':v['신호표본']>=5 and v['비신호표본']>=10,'통과':bool(_pass(v,5,5)),**v})
+    return folds
+
+
+def _cumulative_diagnostics(age, eligible, neutral, ret, bm, end):
+    """Cumulative outcomes from signal day 1; never used for lag selection."""
+    rows=[]; ix=np.arange(len(age)); split=int(end*.7)
+    for h in LAGS:
+        rr=np.full(len(age),np.nan); xx=rr.copy()
+        for i in range(max(0,end-h+1)):
+            a=ret[i:i+h]; b=bm[i:i+h]
+            if np.isfinite(a).all() and np.isfinite(b).all():
+                rr[i]=(np.prod(1+a/100)-1)*100; xx[i]=rr[i]-(np.prod(1+b/100)-1)*100
+        valid=np.isfinite(rr)&np.isfinite(xx)
+        for name, mask in [('학습',ix+h<=split-5),('검증',(ix>=split)&(ix+h<=end))]:
+            rows.append({'기간':h,'구간':name,**_metrics(valid&mask&eligible&(age==1),valid&mask&neutral,(rr>0)&(xx>=.2),rr,xx)})
+    return rows
+
+
 def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
     """US event starts at first strong close, ages on actual XKRX sessions.
     Day 1 = first KRX open strictly after the US close. At each day use only
     known US closes and earlier KR responses; a missing bar never shortens lag.
     """
     empty = dict.fromkeys(FIELDS)
-    empty.update({'시차검증통과': False, '시차점수반영': False, '시차신호상태': '데이터 부족', '시차이력': [], '시차일별검증': []})
+    empty.update({'시차검증통과': False, '시차점수반영': False, '시차신호상태': '데이터 부족', '시차이력': [], '시차일별검증': [], '시차누적검증': [], '시차워크포워드': []})
     if us.empty or len(kr) < 2 or len(market) < 2:
         return empty
     now = _utc(asof)
@@ -110,7 +142,7 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
     ret_us, spy = u['US'], u['SPY']
     rel = {}
     absolute = {}
-    for h in (1,3,5,10):
+    for h in (1,3,5,10,20):
         absolute[h] = _comp(ret_us,h)
         rel[h] = absolute[h] - _comp(spy,h)
     b1 = u['US상승비율']
@@ -121,6 +153,10 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
                       ((absolute[3]>=1.5)&(rel[3]>=1)&(b3>=60)) |
                       ((absolute[5]>=2)&(rel[5]>=1.5)&(b5>=60)&(rel[10]>0)))
     start_event = strong & ~strong.shift(1, fill_value=False)
+    impulse = strong & (absolute[1]>=.5) & (rel[1]>=.3) & (b1>=60)
+    acceleration = strong & (rel[3]>=1) & (rel[3]>rel[3].shift(1)+.5) & (b3>=60)
+    candidates = start_event | impulse | acceleration
+    streak = strong.groupby((~strong).cumsum()).cumsum()
     broken = (absolute[3] <= -1) & (rel[3] < 0)
     # 45 points momentum incl 10 sessions, breadth; no domestic supply double count.
     strength = sum((rel[h]/t).clip(0,1)*w for h,t,w in ((1,1.5,8),(3,2.5,12),(5,3,12),(10,5,8))) + (b1.clip(0,100)+b3.clip(0,100))/200*5
@@ -128,7 +164,7 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
     # repeated US flare-up inside that window must not reset the age.
     evs = []
     last_first = -100
-    for event in np.flatnonzero(start_event.to_numpy()):
+    for event in np.flatnonzero(candidates.to_numpy()):
         first = int(opens.searchsorted(u.index[event], side='right'))
         if first == 0 and u.index[event] < opens[0]-pd.Timedelta(days=1):
             continue
@@ -155,6 +191,8 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
         if j < 0 or expected_j < 0 or u.index[j] != closes_us[expected_j] or not known.iloc[j]:
             continue
         state['시차미국강도'] = round(float(strength.iloc[j]/45*100),1)
+        state['시차추세지속일'] = int(streak.iloc[j])
+        state['시차미국20일상대_%p'] = round(float(rel[20].iloc[j]),3) if pd.notna(rel[20].iloc[j]) else None
         p = np.searchsorted(evs,j,side='right')-1
         if p < 0:
             neutral[i] = not strong.iloc[j]
@@ -168,7 +206,7 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
         a = i-first+1
         if a < 1: continue
         age[i] = a
-        state.update({'시차경과일': int(a), '시차신호시각': str(stamp.tz_convert('Asia/Seoul'))})
+        state.update({'시차경과일': int(a), '시차신호시각': str(stamp.tz_convert('Asia/Seoul')), '시차갱신유형': '신규 강세' if start_event.iloc[event] else '강세 재가속'})
         if a > 5:
             neutral[i] = not strong.iloc[j]
             state['시차신호상태'] = '관찰 만료'; continue
@@ -191,7 +229,12 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
         # A historical decision is computed as it was before that day's KRX open.
         selected, passed, details = _fit(age, eligible, neutral, hit, ret, ex, i)
         lag = selected['시차'] if selected else None
-        passed = bool(passed and coverage_ok)
+        base_pass = bool(passed)
+        folds = _walk_forward(age,eligible,neutral,hit,ret,ex,i) if i>=300 and selected and passed else []
+        evaluable = sum(f['표본충분'] for f in folds)
+        successful = sum(f['통과'] and f['시차']==lag for f in folds)
+        wf_pass = evaluable>=2 and successful>=2
+        passed = bool(passed and coverage_ok and wf_pass)
         active = bool(passed and eligible[i] and age[i] <= lag)
         score = None
         if active:
@@ -204,7 +247,9 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
         if eligible[i]:
             status = ('유효 시차 도달' if age[i]==lag else '후속 시차 대기') if active else ('유효 시차 경과' if passed else '미검증 관찰')
         row = {k:v for k,v in state.items() if not k.startswith('_')}
-        row.update({'시차선행점수':score,'시차검증통과':passed,'시차점수반영':active,'시차유효일':lag,
+        row.update({'시차잠정점수':None,'시차관찰점수':round(float(state['_momentum']/45*100),1) if eligible[i] else None,
+                    '시차기본검증통과':base_pass,'시차워크포워드통과':wf_pass,'시차워크포워드유효구간':evaluable,'시차워크포워드통과구간':successful,
+                    '시차장기표본수':int(np.isfinite(ret[:i]).sum()),'시차선행점수':score,'시차검증통과':passed,'시차점수반영':active,'시차유효일':lag,
                     '시차신호상태':status,'시차검증개선_pp':round(selected['검증']['개선_pp'],3) if selected and selected['검증']['개선_pp'] is not None else None})
         if i == live:
             # Require the latest completed KRX session, even for age 1.
@@ -214,10 +259,17 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
                 # A still-future US close may change the signal before the next KRX open.
                 if row['시차점수반영']:
                     row['시차신호상태'] = '다음 미국 종가 대기 (신호 유지)'
+                    row['시차잠정점수'] = row['시차선행점수']
                 row['시차점수반영'] = False
                 row['시차선행점수'] = None
             row['시차이력'] = history
             row['시차일별검증'] = details
+            row['시차워크포워드'] = _walk_forward(age,eligible,neutral,hit,ret,ex,i)
+            for fold in row['시차워크포워드']:
+                a,b=fold['시작행'],fold['종료행']
+                fold['검증시작일']=str(days[a].date()) if a<b else None
+                fold['검증종료일']=str(days[b-1].date()) if a<b else None
+            row['시차누적검증'] = _cumulative_diagnostics(age,eligible,neutral,ret,bm,i)
             return row
         # For charts, show historical scores only if the preceding completed bar existed.
         if i==0 or not valid_kr[i-1]:

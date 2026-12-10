@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.2 Cloud Orchestrator — 7모듈 분리 & 고속 병렬 스캔 지휘자
-- 미국 시세+1년이력 단일 호출 통합 (Yahoo HTTP 요청 약 50% 절감)
+Korea Quant V8.6.3 Cloud Orchestrator — 9모듈 분리 & 고속 병렬 스캔 지휘자
+- 미국 시세+5년이력 단일 호출 통합 (Yahoo HTTP 요청 약 50% 절감)
 - HTTP Keep-Alive 연결 풀링 + 독립 뉴스 캐시(news_bundle) 연동
 - 시장 국면 브레드스(91종목 중 20일선 상회 비율) & VIX÷16 일일 기대변동폭 계산
 """
 from concurrent.futures import ThreadPoolExecutor
+from etf_engine import load_holdings, holdings_symbols, etf_observation
 from datetime import datetime
 
 import pandas as pd
@@ -73,14 +74,15 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         raise ValueError("관심종목이 비어 있습니다")
     now_str = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST")
 
-    # 1년 이력이 필요한 미국 티커 목록 (섹터 ETF/대표기업 + SPY + NQ=F)
+    # 5년 이력이 필요한 미국 티커 목록 (섹터 ETF/대표기업 + SPY + NQ=F)
+    holdings, holdings_status = load_holdings()
     hist_needed = {sym for sec, sym, _ in US_WATCHLIST if sec != "매크로"} | {"SPY", "NQ=F"}
 
     with ThreadPoolExecutor(max_workers=12) as ex:
         fut_night = ex.submit(fetch_kospi_night_futures)
         fut_news = ex.submit(fetch_all_news_bundle) if news_bundle is None else None
 
-        # 단일 호출로 시세 + 1년이력을 동시에 가져와 Yahoo 호출 수 절반 감축
+        # 단일 호출로 시세 + 5년이력을 동시에 가져와 Yahoo 호출 수 절반 감축
         fut_us_tasks = []
         for item in US_WATCHLIST:
             _, sym, _ = item
@@ -89,6 +91,8 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
             else:
                 fut_us_tasks.append(("quote", sym, ex.submit(fetch_yahoo_quote, item)))
 
+        extra_symbols = sorted(holdings_symbols(holdings) - {x[1] for x in US_WATCHLIST})
+        extra_tasks = [(sym,ex.submit(fetch_us_chart_bundle,("ETF 구성",sym,sym))) for sym in extra_symbols]
         fut_kr_items = [ex.submit(analyze_kr_item, item) for item in universe]
 
         us_rows = []
@@ -101,6 +105,8 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
             else:
                 us_rows.append(fut.result())
 
+        for sym, fut in extra_tasks:
+            _, histories[sym] = fut.result()
         kr_results = [f.result() for f in fut_kr_items]
         night_row = fut_night.result()
         resolved_news = news_bundle if news_bundle is not None else fut_news.result()
@@ -225,6 +231,8 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
     }
 
     links = build_us_links(kr_rows, charts_map, histories)
+    for link in links:
+        link.update(etf_observation(SECTOR_TO_US_ETF.get(link["섹터"], ""), holdings, histories, holdings_status))
     us_sector_leaders = build_us_sector_leaders(histories, links)
     us_leader_map = {row.get("섹터"): row for row in us_sector_leaders}
     for link in links:
@@ -268,7 +276,7 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         asof=datetime.now(KST),
     )
     return {
-        "version": "V8.6.2 Cloud · 미국·국내 섹터 통합연계(미국 시차60%/국내40%) · 시총대비 매집 패턴",
+        "version": "V8.6.3 Cloud · 미국·국내 섹터 통합연계(미국 시차60%/국내40%) · 시총대비 매집 패턴",
         "data_quality": data_quality,
         "market_regime": market_regime,
         "us_market_status": us_session_status,

@@ -1,6 +1,5 @@
-...................                                                      [100%]
-19 passed in 5.71s
+...........................                                              [100%]
+27 passed in 8.78s
 
-All 9 Python files compile.
-3 unchanged modules byte-identical.
-Streamlit server and live market APIs not tested.
+Python compile: PASS (11 .py files).
+Live HTTP / Streamlit browser / actual investment returns: NOT TESTED.
