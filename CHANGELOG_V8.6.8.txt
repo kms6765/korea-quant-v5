@@ -1,0 +1,6 @@
+- V8.6.7 UI Hotfix included.
+- Compact default Home tab; detailed panels preserved.
+- New independent entry_review module, cost-adjusted R:R, conditional fixed-stop/resistance ceiling, entry readiness filter.
+- Corrected legacy inactive wording and additional missing-value explanations.
+- US/KR sector comparison and cumulative research list.
+- Export version and new diagnostic columns updated. Ranking and scoring formula unchanged.

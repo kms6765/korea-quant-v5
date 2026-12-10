@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.7 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
+Korea Quant V8.6.8 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
 - 미국 시세+5년이력 단일 호출 통합 (Yahoo HTTP 요청 약 50% 절감)
 - HTTP Keep-Alive 연결 풀링 + 독립 뉴스 캐시(news_bundle) 연동
 - 시장 국면 브레드스(91종목 중 20일선 상회 비율) & VIX÷16 일일 기대변동폭 계산
@@ -8,6 +8,7 @@ Korea Quant V8.6.7 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from score_policy import apply_flow_policy
+from entry_review import review_entry
 from etf_engine import load_holdings, holdings_symbols, etf_observation
 from datetime import datetime
 
@@ -258,6 +259,7 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
     apply_integrated_ranking(kr_rows, links, event_scores, market_risk, market_known)
     old = {str(r['종목코드']):r for r in legacy_rows}
     for r in kr_rows:
+        r.update(review_entry(r, market_risk, market_known))
         prev = old[str(r['종목코드'])]
         r['기존통합점수'] = prev.get('통합점수')
         r['기존최종우선순위'] = prev.get('최종우선순위')
@@ -287,7 +289,7 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         asof=datetime.now(KST),
     )
     return {
-        "version": "V8.6.7 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
+        "version": "V8.6.8 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
         "data_quality": data_quality,
         "market_regime": market_regime,
         "us_market_status": us_session_status,

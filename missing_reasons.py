@@ -1,4 +1,4 @@
-"""V8.6.7 human-readable explanations for unavailable/withheld values.
+"""V8.6.8 human-readable explanations for unavailable/withheld values.
 
 This module is presentation/diagnostic only. It never changes score calculations.
 """
@@ -8,7 +8,7 @@ import math
 import pandas as pd
 
 # These fields are retained only for backward-compatible comparison/export.
-# V8.6.7 live target scoring uses US 12 + domestic sector 8, not legacy 60/40.
+# V8.6.8 live target scoring uses US 12 + domestic sector 8, not legacy 60/40.
 LEGACY_FIELDS = {
     "미국연계점수", "미국선행연계점수60", "국내섹터점수40", "섹터연계점수",
     "섹터연계순위", "수급연계점수", "수급연계순위", "수급연계구분",
@@ -87,7 +87,7 @@ def missing_reason(field: str, row) -> str:
     status = str(_get(row, "시차신호상태", "")).strip()
     if field in LEGACY_FIELDS:
         return (
-            "구형 비교용 필드입니다. V8.6.7 현행 종목 점수에는 사용하지 않습니다. "
+            "구형 비교용 필드입니다. V8.6.8 현행 종목 점수에는 사용하지 않습니다. "
             "현재 기준은 미국 산업 12점 + 국내 섹터 8점이며, 구형 60/40·100점 연계표는 참고용으로만 확인하세요."
         )
     if field == "국내섹터배점8":
@@ -174,6 +174,24 @@ def missing_reason(field: str, row) -> str:
         return "해당 연계 방식의 검증·데이터 조건을 충족하지 않아 순위 또는 점수를 산출하지 않음"
     if field.startswith("수급") or field.startswith("외인") or field.startswith("기관"):
         return "가격 기준일과 투자자별 수급 응답일의 정합성 또는 최소 표본이 부족함"
+    if field in {"확인거래량배수", "확인봉거래량배수", "거래량확인경과일"}:
+        if str(_get(row, "거래량확인", "")).lower() in {"false", "0", "0.0"}:
+            return "거래량 확인봉 미발생: " + str(_get(row, "거래량대기이유", "확인봉 조건 미충족"))
+        return "확인봉의 가격·거래량 입력 또는 경과일 정보 미확인"
+    if field == "최초상단거래량배수":
+        return "상단 진입봉 미확인 또는 해당 봉의 상대거래량 이력 부족"
+    if field == "돌파경과일":
+        return "조회 이력 내 20일선 상향 돌파 시점 미확인 또는 가격 이력 부족"
+    if field in {"근접저항", "저항까지손익비"}:
+        if _get(row, "저항20일") is not None or _get(row, "저항60일") is not None:
+            return "현재가 위의 20/60일 과거 저항이 확인되지 않음"
+        return "20/60일 저항 또는 기준 가격 이력 부족"
+    if field == "구조저항기준가격상한":
+        return str(_get(row, "가격상한사유", "고정 손절·실제 저항 기준 가격 상한 미산정"))
+    if field in {"비용차감손익비", "진입위험_ATR"}:
+        return str(_get(row, "진입검토사유", "기준가격·손절·목표·ATR·비용 입력 부족"))
+    if field == "기간" and _get(row, "유형") in {"요약", "정확시차"}:
+        return "해당 행은 누적/지연 기간 연구 대상 아님"
     if field.startswith("손절") or field.startswith("목표") or field.startswith("손익비"):
         return "기준 진입가·ATR·지지/저항 등 위험관리 입력이 부족해 산출하지 않음"
     if field.startswith("미국"):
@@ -189,7 +207,7 @@ def display_dataframe(frame: pd.DataFrame, fields=None, reason_col="미산정 �
     """
     if frame is None:
         return pd.DataFrame()
-    out = frame.copy()
+    out = frame.copy().astype(object)
     selected = [c for c in (fields or list(out.columns)) if c in out.columns and c != reason_col]
     reason_rows = []
     for idx, row in out.iterrows():
@@ -204,12 +222,13 @@ def display_dataframe(frame: pd.DataFrame, fields=None, reason_col="미산정 �
                 reason = missing_reason(col, row)
                 reasons.append(f"{col}: {reason}")
                 out.at[idx, col] = "구형·현행 미사용" if col in LEGACY_FIELDS else "미산정"
-        reason_rows.append(" | ".join(reasons[:max_reasons]) if reasons else "해당 없음")
+        reason_rows.append((" | ".join(reasons[:max_reasons])[:240] + " … (상세 CSV)" if len(" | ".join(reasons[:max_reasons]))>240 or len(reasons)>max_reasons else " | ".join(reasons[:max_reasons])) if reasons else "해당 없음")
     if any(value != "해당 없음" for value in reason_rows):
         if reason_col in out.columns:
             existing = out[reason_col].fillna("").astype(str).tolist()
-            out[reason_col] = [" | ".join([x for x in (old, new) if x and x != "해당 없음"]) or "해당 없음"
-                               for old, new in zip(existing, reason_rows)]
+            out[reason_col] = [(merged[:240] + " … (상세 CSV)" if len(merged)>240 else merged)
+                               for old, new in zip(existing, reason_rows)
+                               for merged in [" | ".join(dict.fromkeys(x for x in (old,new) if x and x != "해당 없음")) or "해당 없음"]]
         else:
             out[reason_col] = reason_rows
     return out

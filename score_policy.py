@@ -1,4 +1,4 @@
-"""V8.6.7 experimental live ranking; original V8.6.4 scoring is retained separately.
+"""V8.6.8 experimental live ranking; original V8.6.4 scoring is retained separately.
 A known weak US market is not missing. Fixed 12-point allocation: 5 trend,
 3 breadth, 2 legacy validated active lag, 2 reserved (zero until independent validation).
 No claim of calibrated probability or profitable strategy.
@@ -42,10 +42,10 @@ def apply_flow_policy(rows, links):
         row.update({k:link.get(k) for k in FIELDS})
         legacy=row.get('미국섹터배점12')
         row['기존미국배점12']=legacy
-        row['기존미국배점미반영사유']=("기존 전략의 유효한 미국→한국 시차 신호가 현재 활성화되어 기존 미국 배점이 없음: "+lag_missing_reason({**row, **link})) if not finite(legacy) else "기존 전략의 미국 배점 반영"
+        row['기존미국배점미반영사유']=("기존 전략의 유효한 미국→한국 시차 신호가 현재 활성화되지 않아 기존 미국 배점이 없음: "+lag_missing_reason({**row, **link})) if not finite(legacy) else "기존 전략의 미국 배점 반영"
         row['기존타깃점수']=row.get('타깃종합점수')
         row['기존점수커버리지']=row.get('점수커버리지_점')
-        row['점수체계버전']='V8.6.7_FLOW_100_EXPERIMENTAL'
+        row['점수체계버전']='V8.6.8_FLOW_100_EXPERIMENTAL'
         # US close is valid for live ranking even if KR close is stale, but never
         # combine with stale stock technical inputs. Prior KR date = latest completed session.
         aligned=(row.get('기준일') is not None and str(row['기준일'])==str(link.get('미국흐름기준일')))
