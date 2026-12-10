@@ -1,4 +1,4 @@
-"""Single-scan, reproducible diagnostics export (no network). V8.6.6."""
+"""Single-scan, reproducible diagnostics export (no network). V8.6.7."""
 from io import BytesIO
 from zipfile import ZipFile, ZIP_DEFLATED
 import pandas as pd
@@ -6,13 +6,17 @@ from score_policy import FIELDS
 from missing_reasons import append_reason_column
 
 FLOW_COLS=(
-    '흐름미국추세점수','흐름추세상태','흐름미국5일상대_%p','흐름한국5일상대_%p','흐름격차Z','흐름미반영점수',
+     '흐름미국추세점수','흐름추세상태','흐름미국5일상대_%p','흐름한국5일상대_%p',
+    '흐름격차Z','흐름격차회귀계수','흐름미반영점수','흐름미반영점수상태','흐름미반영점수사유',
     '흐름누적선택기간','흐름누적검증통과','흐름지연선택기간','흐름지연검증통과','흐름누적통과구간','흐름지연통과구간',
-    '흐름누적선택사유','흐름누적검증사유','흐름지연선택사유','흐름지연검증사유','흐름미반영점수사유','흐름배점반영'
+    '흐름누적선택사유','흐름누적검증사유','흐름지연선택사유','흐름지연검증사유','흐름배점반영'
 )
 REASON_FIELDS=(
-    '기존미국배점12','미국섹터배점12','시차선행점수','시차잠정점수','시차관찰점수','시차유효일',
-    '흐름누적선택기간','흐름지연선택기간','흐름미반영점수','ETF가중1일_%','ETF가중5일_%'
+     '기존미국배점12','미국섹터배점12','미국시차배점2','미국미반영예약2',
+    '미국추세배점5','미국확산배점3','시차선행점수','시차잠정점수','시차관찰점수','시차유효일',
+     '흐름누적선택기간','흐름지연선택기간','흐름미반영점수','국내섹터배점8','수급점수15',
+    '미국연계점수','미국선행연계점수60','국내섹터점수40','국내수급점수','섹터연계점수','수급연계점수',
+    'ETF가중1일_%','ETF가중5일_%' 
 )
 
 
@@ -22,7 +26,7 @@ def lead_rows(links):
         base={'섹터':info.get('섹터'),**{k:info.get(k) for k in (
             '시차검증통과','시차유효일','시차신호상태','시차장기표본수','시차선행점수','시차잠정점수','시차관찰점수',
             '시차선행점수사유','시차잠정점수사유','시차관찰점수사유','시차유효일사유',
-            'ETF구성상태','ETF가중분석사유','ETF가중표본수',*FLOW_COLS,*FIELDS)}}
+            'ETF구성상태','ETF가중분석사유','ETF가중표본수','미국연계검증','미국선행검증사유','미국검증강세개선_pp','미국검증평균한국초과수익개선_pp',*FLOW_COLS,*FIELDS)}}
         rows.append({**base,'유형':'요약'})
         for r in info.get('시차일별검증',[]):
             for part in ('학습','검증'):
@@ -54,25 +58,27 @@ def build_zip(data):
             if c not in checks: checks[c]='해당 없음' if c=='미산정 사유' else ''
         checks=checks[issue_cols]
     comparison_cols=['섹터','종목코드','종목명','기준일','미국확정종가시각','미국종가잠정','미국종가적용상태',
-        '미국추세배점5','미국확산배점3','미국시차배점2','미국미반영예약2','미국섹터배점12','미국배점미반영사유',
+        '미국추세배점5','미국확산배점3','미국시차배점2','미국미반영예약2','미국섹터배점12','미국배점미반영사유','국내섹터배점8','국내섹터배점8사유',
         '기존미국배점12','기존미국배점미반영사유','기존통합점수','통합점수','신규기존점수차','기존최종우선순위',
         '최종우선순위','점수커버리지_점','기존점수커버리지','미국흐름상태','위험주의']
     comparison=append_reason_column(snapshot.reindex(columns=comparison_cols), REASON_FIELDS)
     frames={
         'quant_snapshot.csv':snapshot,
-        'lead_lag_all_v866.csv':pd.DataFrame(lead_rows(data.get('us_links',[]))),
-        'korea_quant_v866_issues.csv':issues,
-        'korea_quant_v866_all_checks.csv':checks,
-        'score_comparison_v866.csv':comparison,
+        'lead_lag_all_v867.csv':pd.DataFrame(lead_rows(data.get('us_links',[]))),
+        'korea_quant_v867_issues.csv':issues,
+        'korea_quant_v867_all_checks.csv':checks,
+        'score_comparison_v867.csv':comparison,
     }
     out=BytesIO()
     with ZipFile(out,'w',ZIP_DEFLATED) as z:
         for name,frame in frames.items():
             z.writestr(name,frame.to_csv(index=False).encode('utf-8-sig'))
         z.writestr('manifest.txt',(
-            f"version=V8.6.6\nscan={data.get('updated_at')}\n"
+            f"version=V8.6.7\nscan={data.get('updated_at')}\n"
             "Experimental flow ranking; no profit validation.\n"
-            "Missing numeric values are retained as blanks in machine-readable columns; see '미산정 사유'.\n"
+            "Current target score: US sector 12 + domestic sector 8; legacy 60/40 and 100-point linkage columns are comparison-only.\n"
+            "Missing numeric values are retained as blanks in machine-readable columns; see '미산정 사유'. Legacy columns unused by current scoring are labeled '구형·현행 미사용' in UI.\n"
+            "Gap score 0 is a measured zero with a specific state/reason; blank means the required inputs or regression sample are unavailable.\n"
             "미국종가잠정 means the next KRX session may receive a newer US close before its open; it does not mean the stored US close is unconfirmed.\n"
         ))
     return out.getvalue()

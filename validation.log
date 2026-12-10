@@ -1,9 +1,15 @@
-Korea Quant V8.6.6 offline validation
-Base: uploaded Korea_Quant_V8_6_5_Flow_Score_UI.zip
-Python compilation: PASS (18/18 .py files)
-Automated tests: PASS (45/45)
-New tests cover state-specific None explanations, preservation of diagnostic reason text, cumulative/delayed selection reasons, ETF holdings absence reasons, score-policy explanations, and V8.6.6 export bundle.
-ZIP export integrity: tested by automated test and final archive check.
-Streamlit browser/runtime: NOT VERIFIED (Streamlit package/runtime unavailable in build environment).
+Korea Quant V8.6.7 offline validation
+Base: uploaded Korea_Quant_V8_6_6_Missing_Reason_UI.zip
+Python compilation: PASS (19/19 .py files)
+Automated tests: PASS (52/52)
+New tests cover:
+- distinct zero-score reasons for US/KR gap research score;
+- missing gap inputs remain blank and have explicit reasons;
+- legacy 60/40 and 100-point fields are labeled comparison-only;
+- current domestic sector 8-point reason is written;
+- V8.6.7 export filenames and manifest;
+- current UI does not use legacy 100-point linkage as the primary sector view.
+ZIP export integrity: PASS (final archive check)
+Streamlit browser/runtime: NOT EXECUTED in this build environment.
 Live external API collection: NOT RUN.
 Investment performance/profitability: NOT VALIDATED.

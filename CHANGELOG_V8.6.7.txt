@@ -1,0 +1,12 @@
+V8.6.7 CHANGELOG
+
+- Reworked the primary sector supply screen to show the current US 12 + domestic sector 8 score structure.
+- Moved legacy US 60 / domestic 40 and 100-point linkage outputs into explicitly labeled comparison-only expanders.
+- Reworked the stock supply screen to show current individual supply 15, domestic sector 8, US sector 12, total score and coverage.
+- Added a distinct US/KR gap-score state and reason for zero due to non-positive US relative strength, non-positive historical beta, or non-positive standardized gap.
+- Added explicit reasons for missing US/KR regression pairs, date alignment, insufficient sample count, or low residual variance.
+- Added current domestic sector 8-point reason and score component summary.
+- Legacy comparison fields display as '구형·현행 미사용' when blank.
+- Updated V8.6.7 review ZIP filenames and manifest.
+- Preserved current scoring weights, signal gates, and validation thresholds.
+- Added seven V8.6.7-specific tests; all 52 automated tests pass.

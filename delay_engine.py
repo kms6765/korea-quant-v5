@@ -142,19 +142,25 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
     known US closes and earlier KR responses; a missing bar never shortens lag.
     """
     empty = dict.fromkeys(FIELDS)
-    empty.update({'시차검증통과': False, '시차점수반영': False, '시차신호상태': '데이터 부족', '시차선행점수사유':'미국 또는 국내 일봉·시장 기준선이 부족해 시차 분석을 시작하지 못함', '시차잠정점수사유':'시차 분석 입력 부족으로 잠정점수를 산출하지 않음', '시차관찰점수사유':'유효한 미국 강세 관찰 신호를 계산하지 못함', '시차유효일사유':'학습 구간이 없어 최적 시차를 선택하지 못함', '흐름미반영점수사유':'미국·한국 기준일이 정렬된 상대강도 이력이 부족함', '시차이력': [], '시차일별검증': [], '시차누적검증': [], '시차워크포워드': [], '흐름검증상세': [], '흐름배점반영':False})
+    empty.update({'시차검증통과': False, '시차점수반영': False, '시차신호상태': '데이터 부족', '시차선행점수사유':'미국 또는 국내 일봉·시장 기준선이 부족해 시차 분석을 시작하지 못함', '시차잠정점수사유':'시차 분석 입력 부족으로 잠정점수를 산출하지 않음', '시차관찰점수사유':'유효한 미국 강세 관찰 신호를 계산하지 못함', '시차유효일사유':'학습 구간이 없어 최적 시차를 선택하지 못함', '흐름미반영점수상태':'미산정 · 미국·한국 입력 부족', '흐름미반영점수사유':'미국·한국 기준일이 정렬된 상대강도 이력이 부족함', '시차이력': [], '시차일별검증': [], '시차누적검증': [], '시차워크포워드': [], '흐름검증상세': [], '흐름배점반영':False})
     if us.empty:
         empty['시차신호상태']='미국 데이터 미확인'
         empty['시차선행점수사유']='미국 섹터 바스켓의 확정 종가 이력이 비어 있음'
         empty['시차관찰점수사유']='미국 확정 종가가 없어 강세 이벤트를 확인할 수 없음'
+        empty['흐름미반영점수상태']='미산정 · 미국 데이터 미확인'
+        empty['흐름미반영점수사유']='미국 섹터 바스켓의 확정 종가 이력이 없어 미국·한국 격차를 계산하지 못함'
         return empty
     if len(kr) < 2:
         empty['시차신호상태']='국내 데이터 부족'
         empty['시차선행점수사유']='국내 섹터 바스켓의 유효 일봉이 2개 미만이라 국내 후속 반응을 계산할 수 없음'
+        empty['흐름미반영점수상태']='미산정 · 국내 데이터 부족'
+        empty['흐름미반영점수사유']='국내 섹터의 확정 일봉이 2개 미만이라 직전 5일 초과수익을 계산하지 못함'
         return empty
     if len(market) < 2:
         empty['시차신호상태']='국내 시장 기준선 부족'
         empty['시차선행점수사유']='국내 시장 벤치마크 일봉이 2개 미만이라 초과수익을 계산할 수 없음'
+        empty['흐름미반영점수상태']='미산정 · 국내 시장 기준선 부족'
+        empty['흐름미반영점수사유']='국내 시장 벤치마크 일봉이 2개 미만이라 국내 섹터 초과수익을 계산하지 못함'
         return empty
     now = _utc(asof)
     kr, breadth, market = map(_daily, (kr, breadth, market))
@@ -312,25 +318,27 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
         row = {k:v for k,v in state.items() if not k.startswith('_')}
         row.update(gaps[i]); row['흐름배점반영']=False
         # Missing latest US or KR session must not produce a gap signal.
-        if not np.isfinite(us5[i]) or i==0 or not valid_kr[i-1]:
-            row['흐름미반영점수']=None
+        if not np.isfinite(us5[i]) or i == 0 or not valid_kr[i-1]:
+            row['흐름미반영점수'] = None
+            if not np.isfinite(us5[i]):
+                row['흐름미반영점수상태'] = '미산정 · 미국 입력 부족'
+                gap_reason = '미국 5일 SPY 대비 상대강도 입력이 없어 미반영 점수를 계산하지 못함'
+            elif i == 0:
+                row['흐름미반영점수상태'] = '미산정 · 국내 비교일 부족'
+                gap_reason = '직전 국내 거래일이 없어 국내 5일 후행 초과수익을 계산할 수 없음'
+            else:
+                row['흐름미반영점수상태'] = '미산정 · 국내 기준일 불일치'
+                gap_reason = '직전 국내 확정 종가·시장 기준선이 유효하지 않아 미국과 국내 기준일을 정렬할 수 없음'
+        else:
+            gap_reason = gaps[i].get('흐름미반영점수사유') or '미반영 점수 계산 사유를 특정할 수 없음'
         lag_reason = _lag_reason(status, lag, base_pass, wf_pass, coverage_ok, evaluable, successful, active)
-        gap_reason = ''
-        if not np.isfinite(us5[i]):
-            gap_reason = '미국 5일 SPY 대비 상대강도 입력이 부족함'
-        elif i == 0:
-            gap_reason = '직전 국내 거래일이 없어 국내 5일 후행 초과수익을 계산할 수 없음'
-        elif not valid_kr[i-1]:
-            gap_reason = '직전 국내 확정 종가·시장 기준선이 유효하지 않음'
-        elif gaps[i].get('흐름미반영점수') is None:
-            gap_reason = '과거 120개 관측 중 유효 페어 60개 또는 잔차 변동성 기준을 충족하지 못함'
         row.update({'시차잠정점수':None,'시차관찰점수':round(float(state['_momentum']/45*100),1) if eligible[i] else None,
                     '시차기본검증통과':base_pass,'시차워크포워드통과':wf_pass,'시차워크포워드유효구간':evaluable,'시차워크포워드통과구간':successful,
                     '시차장기표본수':int(np.isfinite(ret[:i]).sum()),'시차선행점수':score,'시차검증통과':passed,'시차점수반영':active,'시차유효일':lag,
                     '시차신호상태':status,'시차검증개선_pp':round(selected['검증']['개선_pp'],3) if selected and selected['검증']['개선_pp'] is not None else None,
                     '시차선행점수사유':lag_reason,'시차잠정점수사유':('다음 미국 종가 갱신 전 잠정 신호가 활성화되지 않음: '+lag_reason),'시차관찰점수사유':('현재 유효한 미반영 관찰 이벤트가 없음: '+lag_reason) if not eligible[i] else '미국 강세 이벤트가 국내에 아직 반영되지 않아 관찰점수 산출',
                     '시차유효일사유':('학습 구간에서 유효 시차를 선정하지 못함' if lag is None else '학습 구간에서 선택된 시차'),
-                    '흐름미반영점수사유':gap_reason or '미국·한국 상대강도 격차 계산 조건 충족'})
+                    '흐름미반영점수사유':gap_reason})
         provisional=bool(i==live and opens[i]>now and ((closes_us>now)&(closes_us<opens[i])).any())
         row.update(policy_state(state, score if i>0 and valid_kr[i-1] else None, provisional))
         if i == live:

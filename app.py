@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.6 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
+Korea Quant V8.6.7 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
 """
 import html
 from urllib.parse import urlparse
@@ -16,7 +16,7 @@ from export_bundle import build_zip, lead_rows
 from missing_reasons import display_dataframe
 
 st.set_page_config(
-    page_title="Korea Quant V8.6.6",
+    page_title="Korea Quant V8.6.7",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -82,12 +82,12 @@ st.markdown(
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def get_cached_news_v866() -> dict:
+def get_cached_news_v867() -> dict:
     return fetch_all_news_bundle()
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v866(universe, news_bundle: dict) -> dict:
+def get_cached_scan_v867(universe, news_bundle: dict) -> dict:
     return run_cloud_scan(universe, news_bundle=news_bundle)
 
 
@@ -338,7 +338,7 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     st.caption("하단선은 각 과거 거래일 개장 전에 산출 가능한 값만 표시합니다. 기존 시차점수는 비활성 시 공백이며 신규 미국 흐름은 확정 데이터가 있으면 유지합니다. 현재 관심종목 구성 기준의 탐색 결과입니다.")
 
 
-st.markdown("### 📡 Korea Quant V8.6.6 Cloud")
+st.markdown("### 📡 Korea Quant V8.6.7 Cloud")
 st.caption("단일 100점 체계 · 확인된 데이터만 반영 · 부분 데이터는 확인 범위와 함께 표시")
 
 universe = tuple(KR_UNIVERSE)
@@ -365,23 +365,23 @@ with st.sidebar:
 col_btn1, col_btn2, col_info = st.columns([1.05, 0.75, 1.7])
 with col_btn1:
     if st.button("🔄 시세·점수 재스캔", use_container_width=True, type="primary"):
-        get_cached_scan_v866.clear()
+        get_cached_scan_v867.clear()
         st.rerun()
 with col_btn2:
     if st.button("📰 뉴스 갱신", use_container_width=True):
-        get_cached_news_v866.clear()
-        get_cached_scan_v866.clear()
+        get_cached_news_v867.clear()
+        get_cached_scan_v867.clear()
         st.rerun()
 
 with st.spinner("뉴스 번들 확인 중 (15분 독립 캐시)..."):
-    news_bundle = get_cached_news_v866()
+    news_bundle = get_cached_news_v867()
 with st.spinner(f"{len(universe)}종목 단일 100점 정밀 채점·수급·연계 스캔 중..."):
-    data = get_cached_scan_v866(universe, news_bundle)
+    data = get_cached_scan_v867(universe, news_bundle)
 
 with col_info:
     st.caption(
         f"시세: {data.get('updated_at', '-')} · 뉴스: {data.get('news_updated_at', '-')}\n\n"
-        "☁️ V8.6.6 · 미국·국내 섹터 통합연계(미국12[흐름 후보]+국내8) · 시총대비 매집 패턴 · 기존 점수 비교"
+        "☁️ V8.6.7 · 미국·국내 섹터 통합연계(미국12[흐름 후보]+국내8) · 시총대비 매집 패턴 · 기존 점수 비교"
     )
 
 sig = data.get("index_signal", "")
@@ -506,14 +506,21 @@ if df_kr.empty:
 
 st.markdown("#### 미국 산업 → 국내 후보 · 스캔 요약")
 st.caption("신규 흐름 후보 전략은 실험적 배점입니다. 최근 확정 미국 종가를 사용하며, 다음 미국 종가가 예정되어도 삭제하지 않습니다. 과거 수익성은 별도 검증이 필요합니다.")
-sector_flow = pd.DataFrame([{"섹터":k, **{f:v.get(f) for f in (*POLICY_FIELDS,"흐름추세상태","흐름누적선택기간","흐름누적검증통과","흐름누적선택사유","흐름누적검증사유","흐름지연선택기간","흐름지연선택사유","흐름지연검증사유","시차신호상태","시차선행점수사유","ETF구성상태","ETF가중분석사유")}} for k,v in delay_map.items()])
+sector_flow = pd.DataFrame([{"섹터":k, **{f:v.get(f) for f in (*POLICY_FIELDS,
+    "흐름추세상태","흐름격차회귀계수","흐름미반영점수상태","흐름미반영점수사유",
+    "흐름누적선택기간","흐름누적검증통과","흐름누적선택사유","흐름누적검증사유",
+    "흐름지연선택기간","흐름지연검증통과","흐름지연선택사유","흐름지연검증사유",
+    "시차신호상태","시차선행점수사유","시차점수반영","시차유효일","시차경과일",
+    "미국연계검증","미국선행검증사유","미국검증강세개선_pp",
+    "미국검증평균한국초과수익개선_pp","미국바스켓표본",
+    "ETF구성상태","ETF가중분석사유")}} for k,v in delay_map.items()])
 cols=st.columns(4)
 actual=df_all.get("미국섹터배점12",pd.Series(dtype=float)).notna().sum()
 cols[0].metric("미국 배점 적용",f"{actual}/{len(df_all)}종목")
 cols[1].metric("확정 미국 데이터",f"{sector_flow['미국흐름배점12'].notna().sum() if not sector_flow.empty else 0}/{len(sector_flow)}섹터")
 cols[2].metric("누적 연구 통과",f"{sum(bool(v.get('흐름누적검증통과')) for v in delay_map.values())}/{len(delay_map)}")
 cols[3].metric("기존 시차 활성",sum(bool(v.get('시차점수반영')) for v in delay_map.values()))
-st.download_button("전체 검증 ZIP 다운로드",build_zip(data),"Korea_Quant_V866_Review.zip","application/zip",use_container_width=True)
+st.download_button("전체 검증 ZIP 다운로드",build_zip(data),"Korea_Quant_V867_Review.zip","application/zip",use_container_width=True)
 
 tab_target, tab_chart, tab_news, tab_supply, tab_lab, tab_flow = st.tabs(
     ["🔥 타깃", "📈 차트", "📰 메인뉴스", "💰 수급·미장", "🧪 검증·설정", "🌐 섹터 흐름·비교"]
@@ -523,8 +530,8 @@ with tab_flow:
     st.caption("추세 5 + 확산 3 + 기존 검증 시차 최대 2 + 예약 2(0점). 신규 누적/미반영 연구는 실제 배점 제외. 섹터 점수와 종목 반영은 국내 기준일에 따라 다를 수 있습니다.")
     if not sector_flow.empty:
         sf=sector_flow.sort_values("미국흐름배점12",ascending=False,na_position="last")
-        sf["다음한국장적용"] = sf.get("미국종가잠정", pd.Series(False, index=sf.index)).map(lambda v: "잠정(다음 미국장 종가 갱신 가능)" if bool(v) else "최근 확정 종가")
-        visible=["섹터","미국흐름배점12","미국추세배점5","미국확산배점3","미국시차배점2","흐름추세상태","미국확정종가시각","다음한국장적용","미국흐름상태","흐름누적선택기간","흐름누적검증통과","흐름누적선택사유","흐름누적검증사유","흐름지연선택기간","흐름지연선택사유","시차신호상태","시차선행점수사유","ETF구성상태","ETF가중분석사유"]
+        sf["다음한국장적용"] = sf.get("미국종가잠정", pd.Series(False, index=sf.index)).map(lambda v: "잠정(다음 미국장 종가 갱신 가능)" if str(v).strip().lower() in {"true", "1", "yes"} else "최근 확정 종가")
+        visible=["섹터","미국흐름배점12","미국추세배점5","미국확산배점3","미국시차배점2","흐름추세상태","미국확정종가시각","다음한국장적용","미국흐름상태","흐름누적선택기간","흐름누적검증통과","흐름누적선택사유","흐름누적검증사유","흐름지연선택기간","흐름지연검증통과","흐름지연선택사유","흐름지연검증사유","흐름미반영점수","흐름미반영점수상태","흐름미반영점수사유","시차신호상태","시차선행점수사유","ETF구성상태","ETF가중분석사유"]
         st.dataframe(display_dataframe(sf[visible]),hide_index=True,use_container_width=True,column_config={"미국흐름배점12":st.column_config.ProgressColumn("미국 배점 /12",min_value=0,max_value=12,format="%.2f")})
     st.subheader("동일 스캔 · 기존 vs 신규")
     compare_cols=["섹터","종목명","기존미국배점12","기존미국배점미반영사유","미국섹터배점12","미국배점미반영사유","기존통합점수","통합점수","신규기존점수차","기존최종우선순위","최종우선순위","위험주의"]
@@ -545,7 +552,7 @@ with tab_target:
         limit_opt = st.selectbox("표시 개수", ["상위 15종목", "상위 30종목", "전체 보기"], index=0)
 
     view = df_kr.copy()
-    sort_target=st.selectbox("타깃 정렬",["기존 위험·상태 우선 + 신규점수","신규 종합점수","미국 산업 배점","기존 전략 점수"],key="v866_target_sort")
+    sort_target=st.selectbox("타깃 정렬",["기존 위험·상태 우선 + 신규점수","신규 종합점수","미국 산업 배점","기존 전략 점수"],key="v867_target_sort")
     sort_col={"신규 종합점수":"통합점수","미국 산업 배점":"미국섹터배점12","기존 전략 점수":"기존통합점수"}.get(sort_target)
     if sort_col in view.columns: view=view.sort_values(sort_col,ascending=False,na_position="last")
     if sel_sec != "전체":
@@ -907,105 +914,182 @@ with tab_news:
 with tab_supply:
     sup_mode = st.radio(
         "수급·미장 보기",
-        ["🏆 섹터 수급·순환매", "📊 종목별 수급·거래량", "🇺🇸 미국 섹터 선행", "🌙 야간선물·VIX·미장"],
+        ["🏆 국내 섹터 수급·순환매", "📊 종목별 국내 수급", "🇺🇸 미국 섹터 선행", "🌙 야간선물·VIX·미장"],
         horizontal=True,
         label_visibility="collapsed",
     )
     ss = pd.DataFrame(data.get("supply_stocks", []))
     sc = pd.DataFrame(data.get("supply_sectors", []))
 
-    if sup_mode == "🏆 섹터 수급·순환매":
+    if sup_mode == "🏆 국내 섹터 수급·순환매":
+        st.subheader("국내 섹터 수급 · 미국 산업 흐름")
+        st.caption(
+            "현행 종목 점수는 미국 산업 12점 + 국내 섹터 8점 체계입니다. "
+            "아래 표는 두 점수의 원천과 검증 상태를 함께 보여줍니다. "
+            "구형 미국 60점·국내 40점·통합 100점 필드는 현행 종목 점수에 사용하지 않습니다."
+        )
+        flow_view = sector_flow.copy() if not sector_flow.empty else pd.DataFrame(columns=["섹터"])
+        domestic_cols = [
+            "섹터", "국내섹터수급점수", "가격순환점수", "순환점수",
+            "섹터순환점수출처", "수급확인", "섹터외인강도_%", "섹터기관강도_%",
+            "거래대금점유율변화배수", "순환단계", "국내섹터점수40",
+            "미국선행연계점수60", "섹터연계점수", "섹터연계점수구분",
+            "연계순위", "연계강도점수", "연계등급"
+        ]
         if not sc.empty:
-            m1, m2, m3 = st.columns(3)
-            m1.metric("수급 비교 가능", f"{int(ss['수급비교가능'].sum())}/{len(ss)}" if not ss.empty else "-")
-            m2.metric("국내 섹터 수급 확인", f"{sc['국내섹터수급점수'].notna().sum()}/{len(sc)}")
-            fresh_count = int(sc.get('시차점수반영', pd.Series(False, index=sc.index)).fillna(False).sum())
-            m3.metric("미국 유효 시차 반영", f"{fresh_count}/{len(sc)}")
+            domestic = sc.reindex(columns=domestic_cols).copy()
+            def _domestic8(r):
+                raw = _safe_float(r.get("국내섹터수급점수"))
+                if raw is not None:
+                    return round(min(8.0, max(0.0, raw / 35.0 * 8.0)), 2)
+                rotation = _safe_float(r.get("가격순환점수"))
+                if rotation is None:
+                    rotation = _safe_float(r.get("순환점수"))
+                if rotation is None:
+                    return None
+                source = str(r.get("섹터순환점수출처") or "")
+                denom = 80.0 if "가격 순환" in source else 100.0
+                return round(min(8.0, max(0.0, rotation / denom * 8.0)), 2)
+            def _domestic8_reason(r):
+                raw = _safe_float(r.get("국내섹터수급점수"))
+                if raw is not None:
+                    return "외인·기관 강도, 거래대금 점유율 변화, 매수 확산을 종합해 산출"
+                rotation = _safe_float(r.get("가격순환점수"))
+                if rotation is None:
+                    rotation = _safe_float(r.get("순환점수"))
+                if rotation is not None:
+                    return f"국내 수급 표본 부족으로 {r.get('섹터순환점수출처') or '가격 순환 지표'}를 대체 사용해 8점 환산"
+                return f"국내 수급 미확인({r.get('수급확인') or '표본 미확인'}); 가격 순환 지표도 없어 8점 미산정"
+            domestic["국내섹터배점8"] = domestic.apply(_domestic8, axis=1)
+            domestic["국내섹터배점8사유"] = domestic.apply(_domestic8_reason, axis=1)
+            flow_view = flow_view.merge(
+                domestic[["섹터", "국내섹터수급점수", "국내섹터배점8", "국내섹터배점8사유",
+                          "수급확인", "섹터외인강도_%", "섹터기관강도_%",
+                          "거래대금점유율변화배수", "순환단계", "국내섹터점수40",
+                          "미국선행연계점수60", "섹터연계점수", "섹터연계점수구분",
+                          "연계순위", "연계강도점수", "연계등급"]],
+                on="섹터", how="left"
+            )
+        else:
+            flow_view["국내섹터배점8"] = None
+            flow_view["국내섹터배점8사유"] = "국내 섹터 수급 자료가 생성되지 않음"
+        flow_view["미국흐름배점12"] = pd.to_numeric(flow_view.get("미국흐름배점12"), errors="coerce")
+        flow_view["국내섹터배점8"] = pd.to_numeric(flow_view.get("국내섹터배점8"), errors="coerce")
+        flow_view["현재섹터기여점수20"] = flow_view[["미국흐름배점12", "국내섹터배점8"]].sum(axis=1, min_count=1)
+        flow_view["현재섹터확인배점20"] = (
+            flow_view["미국흐름배점12"].notna().astype(int) * 12
+            + flow_view["국내섹터배점8"].notna().astype(int) * 8
+        )
+        flow_view["미국배점설명"] = flow_view.apply(
+            lambda r: (
+                f"추세 {(_safe_float(r.get('미국추세배점5'),0) or 0):.2f}/5 · "
+                f"확산 {(_safe_float(r.get('미국확산배점3'),0) or 0):.2f}/3 · "
+                f"시차 {(_safe_float(r.get('미국시차배점2'),0) or 0):.2f}/2 · 예약 0/2"
+                if _safe_float(r.get("미국흐름배점12")) is not None
+                else str(r.get("미국흐름상태") or "미국 확정 종가·필수 입력 부족")
+            ), axis=1
+        )
+        _truth = lambda v: str(v).strip().lower() in {"true", "1", "yes"} if pd.notna(v) else False
+        flow_view["미국후속검증상태"] = flow_view.get("미국연계검증", pd.Series(False, index=flow_view.index)).map(
+            lambda v: "PASS" if _truth(v) else "미통과·관찰"
+        )
+        flow_view["누적반응상태"] = flow_view.get("흐름누적검증통과", pd.Series(False, index=flow_view.index)).map(
+            lambda v: "PASS" if _truth(v) else "미통과·연구용"
+        )
+        flow_view["첫날미반영지연상태"] = flow_view.get("흐름지연검증통과", pd.Series(False, index=flow_view.index)).map(
+            lambda v: "PASS" if _truth(v) else "미통과·연구용"
+        )
+        flow_view["시차점수판정"] = flow_view.apply(
+            lambda r: (
+                f"{_safe_float(r.get('미국시차배점2'),0) or 0:.2f}/2"
+                if _safe_float(r.get("미국시차배점2")) is not None
+                else "미산정"
+            ), axis=1
+        )
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("미국 산업 배점", f"{flow_view['미국흐름배점12'].notna().sum()}/{len(flow_view)}")
+        m2.metric("국내 섹터 배점", f"{flow_view['국내섹터배점8'].notna().sum()}/{len(flow_view)}")
+        m3.metric("누적 반응 통과", f"{int(flow_view.get('흐름누적검증통과', pd.Series(False,index=flow_view.index)).fillna(False).sum())}/{len(flow_view)}")
+        m4.metric("첫날 미반영 지연 통과", f"{int(flow_view.get('흐름지연검증통과', pd.Series(False,index=flow_view.index)).fillna(False).sum())}/{len(flow_view)}")
+        sort_choice = st.selectbox(
+            "섹터 정렬",
+            ["미국 산업 배점", "국내 섹터 배점", "현재 섹터 기여점수", "미국 후속 검증 신뢰도"],
+            key="v867_sector_sort"
+        )
+        sort_field = {
+            "미국 산업 배점": "미국흐름배점12",
+            "국내 섹터 배점": "국내섹터배점8",
+            "현재 섹터 기여점수": "현재섹터기여점수20",
+            "미국 후속 검증 신뢰도": "연계강도점수",
+        }[sort_choice]
+        if sort_field in flow_view:
+            flow_view = flow_view.sort_values(sort_field, ascending=False, na_position="last")
+        display_cols = [
+            "섹터", "미국흐름배점12", "미국추세배점5", "미국확산배점3", "미국시차배점2",
+            "미국배점설명", "국내섹터배점8", "국내섹터배점8사유",
+            "현재섹터기여점수20", "현재섹터확인배점20",
+            "미국후속검증상태", "미국선행검증사유",
+            "흐름누적선택기간", "누적반응상태", "흐름누적선택사유", "흐름누적검증사유",
+            "흐름지연선택기간", "첫날미반영지연상태", "흐름지연선택사유", "흐름지연검증사유",
+            "흐름미반영점수", "흐름미반영점수상태", "흐름미반영점수사유", "흐름격차Z", "흐름격차회귀계수",
+            "시차신호상태", "시차선행점수사유", "ETF구성상태", "ETF가중분석사유"
+        ]
+        st.dataframe(display_dataframe(flow_view.reindex(columns=display_cols)), hide_index=True, use_container_width=True)
+        with st.expander("구형 60/40·100점 연계 지표 (현행 종목 점수 미사용 · 비교용)"):
+            st.warning("아래 구형 지표는 과거 전략 비교 및 호환을 위해 보존한 값입니다. 현재 타깃 점수에는 미국 12점 + 국내 8점만 사용합니다.")
+            legacy_cols = [c for c in ["섹터", "미국선행연계점수60", "국내섹터점수40", "섹터연계점수", "섹터연계점수구분", "미국연계상태", "미국선행검증사유"] if c in flow_view.columns]
+            if legacy_cols:
+                st.dataframe(display_dataframe(flow_view[legacy_cols]), hide_index=True, use_container_width=True)
+        if not sc.empty:
+            with st.expander("국내 섹터 수급 원천 데이터"):
+                raw_cols = [c for c in ["섹터", "수급확인", "국내섹터수급점수", "섹터외인강도_%", "섹터기관강도_%", "거래대금점유율변화배수", "순환단계"] if c in sc.columns]
+                st.dataframe(display_dataframe(sc[raw_cols]), hide_index=True, use_container_width=True)
 
-            st.caption("기존 전략 비교용 통합 섹터연계(100점) = **검증된 미국 지연 신호 60점** + **국내 섹터 수급·순환 40점**. 미검증·만료·반영 완료 신호는 미국 배점을 제외합니다.")
-            sector_order = st.selectbox("섹터 정렬", ["미국·국내 통합연계(100점)", "미국→한국 연계신뢰도 순위", "국내 섹터(40점)", "외인 수급", "기관 수급", "거래대금 비중", "기존 순환매"], key="supply_sector_sort")
-            sortcols = {"국내 섹터(40점)": "국내섹터점수40", "외인 수급": "섹터외인강도_%", "기관 수급": "섹터기관강도_%", "거래대금 비중": "거래대금점유율변화배수", "기존 순환매": "순환점수"}
-            if sector_order == "미국·국내 통합연계(100점)":
-                sc_view = sc.assign(_group=sc["섹터연계점수구분"].map({"시차 기준 충족": 0, "잠정": 1, "미산정": 2})).sort_values(["_group", "섹터연계점수", "연계순위"], ascending=[True, False, True], na_position="last").drop(columns="_group")
-            elif sector_order == "미국→한국 연계신뢰도 순위":
-                sc_view = sc.sort_values(["연계순위", "연계강도점수"], ascending=[True, False], na_position="last")
-            else:
-                sc_view = sc.sort_values(sortcols[sector_order], ascending=False, na_position="last")
-
-            sector_cols = [
-                "섹터연계순위", "섹터", "섹터연계점수", "미국선행연계점수60", "국내섹터점수40",
-                "연계순위", "연계강도점수", "연계등급",
-                "미국바스켓최근수익률_%", "미국바스켓상대강도_%p", "미국바스켓상승비율_%",
-                "시차검증통과", "시차점수반영", "시차선행점수", "시차유효일", "시차경과일", "시차신호상태",
-                "섹터외인강도_%", "섹터기관강도_%", "최근한국후속반응", "순환단계", "수급확인"
-            ]
-            sc_display = sc_view[[c for c in sector_cols if c in sc_view.columns]].copy()
-            if "섹터연계점수" in sc_display.columns:
-                sc_display["섹터연계점수"] = sc_display["섹터연계점수"].apply(
-                    lambda v: f"{float(v):.1f}" if (v is not None and pd.notna(v)) else "시차 신호 미반영"
-                )
-            if "미국선행연계점수60" in sc_display.columns:
-                sc_display["미국선행연계점수60"] = sc_display["미국선행연계점수60"].apply(
-                    lambda v: f"{float(v):.1f}/60" if (v is not None and pd.notna(v)) else "대기"
-                )
-            if "국내섹터점수40" in sc_display.columns:
-                sc_display["국내섹터점수40"] = sc_display["국내섹터점수40"].apply(
-                    lambda v: f"{float(v):.1f}/40" if (v is not None and pd.notna(v)) else "-"
-                )
-            if "섹터연계순위" in sc_display.columns:
-                sc_display["섹터연계순위"] = sc_display["섹터연계순위"].apply(
-                    lambda v: f"{int(v)}위" if (v is not None and pd.notna(v)) else "-"
-                )
-            sc_display = sc_display.rename(columns={
-                "섹터연계순위": "통합순위",
-                "섹터연계점수": "통합연계(100점)",
-                "미국선행연계점수60": "미국선행(60)",
-                "국내섹터점수40": "국내섹터(40)",
-                "연계순위": "검증순위",
-                "연계강도점수": "검증신뢰도(100)",
-            })
-            st.dataframe(display_dataframe(sc_display), hide_index=True, use_container_width=True)
-            with st.expander("🔍 섹터 점수 세부 내역 및 순환매 상세"):
-                chosen = st.selectbox("섹터 선택", sc_view["섹터"].tolist(), key="supply_sector_detail")
-                rr = sc_view.loc[sc_view["섹터"] == chosen].iloc[0]
-                st.dataframe(display_dataframe(pd.DataFrame([
-                    {"항목": k, "획득": rr.get(f), "배점": mx}
-                    for k, f, mx in [("미국 선행·시차연계 (유효 기간)", "미국선행연계점수60", 60), ("국내 섹터 수급·순환 (환산)", "국내섹터점수40", 40), ("  └ 국내 외인 강도", "섹터외인점수", 10), ("  └ 국내 기관 강도", "섹터기관점수", 10), ("  └ 국내 거래대금 점유율 변화", "섹터거래대금점수", 10), ("  └ 국내 순매수 종목 확산", "섹터매수확산점수", 5)]
-                ])), hide_index=True, use_container_width=True)
-                st.caption(
-                    f"미국 기준시각: {rr.get('미국기준시각') or '-'} / {rr.get('미국연계상태')} "
-                    f"· 최근 한국 후속 반응: {rr.get('최근한국후속반응') or '-'}"
-                )
-                st.caption(
-                    f"미국 강세 후 한국 후속 강세율: {rr.get('미국검증후속강세율_%')}% "
-                    f"· 기본 상승률: {rr.get('미국검증기본강세율_%')}% "
-                    f"· 개선폭: {rr.get('미국검증강세개선_pp')}%p"
-                )
-        if not df_rank.empty:
-            with st.expander("📈 관심 섹터 순환매 100점 표"):
-                st.dataframe(display_dataframe(df_rank[["순위", "섹터", "순환단계", "순환점수", "RS3_%p", "점유율변화배수", "상승비율_%"]]), hide_index=True, use_container_width=True)
-
-    elif sup_mode == "📊 종목별 수급·거래량":
+    elif sup_mode == "📊 종목별 국내 수급":
         if not ss.empty:
+            target_cols = [
+                "종목코드", "수급점수15", "국내섹터배점8", "미국섹터배점12",
+                "통합점수", "점수커버리지_점", "미국배점미반영사유", "국내섹터배점8사유"
+            ]
+            target = df_kr.reindex(columns=target_cols).drop_duplicates("종목코드")
+            view_supply = ss.merge(target, on="종목코드", how="left", suffixes=("", "_target"))
             x, y = st.columns(2)
             with x:
-                sf = st.selectbox("수급 섹터", ["전체"] + sorted(ss["섹터"].unique()), key="supply_stock_sector")
+                sf = st.selectbox("수급 섹터", ["전체"] + sorted(ss["섹터"].dropna().unique().tolist()), key="supply_stock_sector")
             with y:
-                mode = st.selectbox("정렬 기준", ["수급연계 100점", "국내 수급 75점", "외인 3일 강도", "기관 3일 강도", "당일 거래량 배수", "3일 거래량 배수", "거래대금"], key="supply_stock_sort")
-            fields = {"수급연계 100점": "수급연계점수", "국내 수급 75점": "국내수급점수", "외인 3일 강도": "외인강도_%", "기관 3일 강도": "기관강도_%", "당일 거래량 배수": "당일거래량배수", "3일 거래량 배수": "거래량배수", "거래대금": "거래대금_억"}
-            view_supply = ss.copy() if sf == "전체" else ss[ss["섹터"] == sf].copy()
-            if mode == "수급연계 100점":
-                view_supply = view_supply.assign(_group=view_supply["수급연계구분"].map({"시차 기준 충족": 0, "잠정": 1, "미산정": 2})).sort_values(["_group", "수급연계점수"], ascending=[True, False], na_position="last").drop(columns="_group")
-            else:
-                view_supply = view_supply.sort_values(fields[mode], ascending=False, na_position="last")
-
-            st.dataframe(
-                display_dataframe(view_supply[["종목명", "섹터", "수급연계순위", "수급연계점수", "외인3일", "기관3일", "외인강도_%", "기관강도_%", "당일거래량배수", "수급상태상세"]]),
-                hide_index=True, use_container_width=True,
-            )
+                mode = st.selectbox(
+                    "정렬 기준",
+                    ["개별 수급 점수15", "외인 3일 강도", "기관 3일 강도", "당일 거래량 배수", "3일 거래량 배수", "거래대금"],
+                    key="supply_stock_sort"
+                )
+            fields = {
+                "개별 수급 점수15": "수급점수15", "외인 3일 강도": "외인강도_%",
+                "기관 3일 강도": "기관강도_%", "당일 거래량 배수": "당일거래량배수",
+                "3일 거래량 배수": "거래량배수", "거래대금": "거래대금_억"
+            }
+            view_supply = view_supply.copy() if sf == "전체" else view_supply[view_supply["섹터"] == sf].copy()
+            view_supply = view_supply.sort_values(fields[mode], ascending=False, na_position="last")
+            def _stock_supply_reason(r):
+                if _safe_float(r.get("수급점수15")) is not None:
+                    return "외인·기관 3거래일 수급과 가격 기준일 정합성이 확인되어 15점 배점 산출"
+                detail = r.get("수급오류요약") or r.get("수급상태상세") or r.get("수급상태")
+                return str(detail or "외인·기관 수급 표본 또는 가격 기준일 정합성 부족")
+            view_supply["수급점수15사유"] = view_supply.apply(_stock_supply_reason, axis=1)
+            display_cols = [
+                "종목명", "섹터", "수급점수15", "외인3일", "기관3일", "외인강도_%",
+                "기관강도_%", "당일거래량배수", "거래량배수", "거래대금_억",
+                "국내섹터배점8", "미국섹터배점12", "통합점수", "점수커버리지_점",
+                "수급상태상세", "수급점수15사유", "미국배점미반영사유", "국내섹터배점8사유"
+            ]
+            st.dataframe(display_dataframe(view_supply.reindex(columns=display_cols)), hide_index=True, use_container_width=True)
+            with st.expander("구형 종목 수급연계 100점 (현행 종목 점수 미사용 · 비교용)"):
+                st.caption("현재 타깃 점수는 개별 수급 15점과 미국 12점·국내 섹터 8점으로 계산합니다. 아래는 구형 비교 필드입니다.")
+                legacy_stock_cols = [c for c in ["종목명", "섹터", "수급연계점수", "수급연계구분", "국내수급점수", "미국선행연계점수60", "섹터연계점수"] if c in view_supply.columns]
+                if legacy_stock_cols:
+                    st.dataframe(display_dataframe(view_supply[legacy_stock_cols]), hide_index=True, use_container_width=True)
             with st.expander("⚠️ 수급 미확인·기준일 진단"):
-                diag_cols = ["섹터", "종목명", "가격기준일", "수급기준일", "수급응답최신일", "수급지연거래일", "수급출처", "수급상태"]
-                st.dataframe(display_dataframe(ss.loc[~ss["수급비교가능"], [c for c in diag_cols if c in ss.columns]]), hide_index=True, use_container_width=True)
+                diag_cols = ["섹터", "종목명", "가격기준일", "수급기준일", "수급응답최신일", "수급지연거래일", "수급출처", "수급상태", "수급오류요약"]
+                st.dataframe(display_dataframe(view_supply.loc[~view_supply["수급비교가능"].fillna(False), [c for c in diag_cols if c in view_supply.columns]]), hide_index=True, use_container_width=True)
 
     elif sup_mode == "🇺🇸 미국 섹터 선행":
         leaders = pd.DataFrame(data.get("us_sector_leaders", []))
@@ -1030,9 +1114,9 @@ with tab_supply:
             st.caption("첫날 미반영 이후는 첫날 강세 기준 미충족 시 2일차부터의 종가 수익률입니다. 0.2%p 비용 가정·워크포워드 검증. 기존에 검토한 기간을 재사용하므로 신규 점수는 실제 배점 제외.")
             st.dataframe(display_dataframe(pd.DataFrame([{"섹터":k, **{f:v.get(f) for f in flow_cols}} for k,v in delay_map.items()])),hide_index=True,use_container_width=True)
             all_rows = lead_rows(list(delay_map.values()))
-            st.download_button("전체 섹터 통합 시차 검증 CSV", pd.DataFrame(all_rows).to_csv(index=False).encode("utf-8-sig"), "lead_lag_all_v866.csv", "text/csv")
+            st.download_button("전체 섹터 통합 시차 검증 CSV", pd.DataFrame(all_rows).to_csv(index=False).encode("utf-8-sig"), "lead_lag_all_v867.csv", "text/csv")
             st.caption("ETF 구성 이력 CSV가 있으면 미국 소재 기업의 비중가중 강도를 별도 관찰합니다. ETF 관찰값은 종목 배점에 미반영합니다.")
-            delay_sector = st.selectbox("정확 시차 검증 상세 섹터", list(delay_map), key="delay_sector_v866")
+            delay_sector = st.selectbox("정확 시차 검증 상세 섹터", list(delay_map), key="delay_sector_v867")
             selected_delay = delay_map[delay_sector]
             rows_delay = []
             for item in selected_delay.get("시차일별검증", []):
@@ -1232,7 +1316,7 @@ with tab_lab:
             st.download_button(
                 "진단 문제 목록 CSV",
                 issues.to_csv(index=False).encode("utf-8-sig"),
-                "korea_quant_v866_issues.csv",
+                "korea_quant_v867_issues.csv",
                 "text/csv",
                 use_container_width=True,
             )
@@ -1240,7 +1324,7 @@ with tab_lab:
             st.download_button(
                 "영역별 진단 CSV",
                 categories.to_csv(index=False).encode("utf-8-sig"),
-                "korea_quant_v866_data_health.csv",
+                "korea_quant_v867_data_health.csv",
                 "text/csv",
                 use_container_width=True,
             )

@@ -1,4 +1,4 @@
-"""V8.6.6 human-readable explanations for unavailable/withheld values.
+"""V8.6.7 human-readable explanations for unavailable/withheld values.
 
 This module is presentation/diagnostic only. It never changes score calculations.
 """
@@ -6,6 +6,14 @@ from __future__ import annotations
 
 import math
 import pandas as pd
+
+# These fields are retained only for backward-compatible comparison/export.
+# V8.6.7 live target scoring uses US 12 + domestic sector 8, not legacy 60/40.
+LEGACY_FIELDS = {
+    "미국연계점수", "미국선행연계점수60", "국내섹터점수40", "섹터연계점수",
+    "섹터연계순위", "수급연계점수", "수급연계순위", "수급연계구분",
+    "섹터연계점수구분", "미국선행연계점수", "미국연계상태", "국내수급점수",
+}
 
 
 def is_missing(value) -> bool:
@@ -77,6 +85,24 @@ def lag_missing_reason(row) -> str:
 
 def missing_reason(field: str, row) -> str:
     status = str(_get(row, "시차신호상태", "")).strip()
+    if field in LEGACY_FIELDS:
+        return (
+            "구형 비교용 필드입니다. V8.6.7 현행 종목 점수에는 사용하지 않습니다. "
+            "현재 기준은 미국 산업 12점 + 국내 섹터 8점이며, 구형 60/40·100점 연계표는 참고용으로만 확인하세요."
+        )
+    if field == "국내섹터배점8":
+        if _get(row, "국내섹터수급점수") is None and _get(row, "섹터순환점수") is None:
+            return "국내 섹터 수급 표본 또는 가격 순환 지표가 부족해 8점 배점을 계산하지 못함"
+        return "국내 섹터 점수의 원천 수급·가격 기준일 또는 최소 표본 조건을 충족하지 못함"
+    if field == "수급점수15":
+        detail = _get(row, "수급오류요약") or _get(row, "수급상태상세") or _get(row, "수급상태")
+        return str(detail) if detail else "외국인·기관 3거래일 수급과 가격 기준일 정합성 또는 최소 표본이 부족함"
+    if field == "흐름미반영점수":
+        return str(_get(row, "흐름미반영점수사유", "미국·한국 상대강도 페어 또는 과거 회귀 표본이 부족함"))
+    if field == "흐름미반영점수상태":
+        return "미국·한국 상대강도 회귀 결과가 없거나 점수 상태를 판정할 입력이 부족함"
+    if field == "흐름미반영점수사유":
+        return "미국·한국 상대강도 격차의 계산·0점 판정 사유가 생성되지 않음"
     if field in {"시차선행점수", "시차잠정점수", "시차유효일", "시차검증개선_pp"}:
         explicit_key = {"시차잠정점수":"시차잠정점수사유", "시차유효일":"시차유효일사유"}.get(field, "시차선행점수사유")
         explicit = _get(row, explicit_key)
@@ -173,11 +199,11 @@ def display_dataframe(frame: pd.DataFrame, fields=None, reason_col="미산정 �
             if is_missing(value):
                 reason = missing_reason(col, row)
                 reasons.append(f"{col}: {reason}")
-                out.at[idx, col] = "미산정"
+                out.at[idx, col] = "구형·현행 미사용" if col in LEGACY_FIELDS else "미산정"
             elif isinstance(value, str) and value.strip().lower() == "none":
                 reason = missing_reason(col, row)
                 reasons.append(f"{col}: {reason}")
-                out.at[idx, col] = "미산정"
+                out.at[idx, col] = "구형·현행 미사용" if col in LEGACY_FIELDS else "미산정"
         reason_rows.append(" | ".join(reasons[:max_reasons]) if reasons else "해당 없음")
     if any(value != "해당 없음" for value in reason_rows):
         if reason_col in out.columns:

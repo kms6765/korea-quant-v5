@@ -1,4 +1,4 @@
-"""V8.6.6 experimental live ranking; original V8.6.4 scoring is retained separately.
+"""V8.6.7 experimental live ranking; original V8.6.4 scoring is retained separately.
 A known weak US market is not missing. Fixed 12-point allocation: 5 trend,
 3 breadth, 2 legacy validated active lag, 2 reserved (zero until independent validation).
 No claim of calibrated probability or profitable strategy.
@@ -45,7 +45,7 @@ def apply_flow_policy(rows, links):
         row['기존미국배점미반영사유']=("기존 전략의 유효한 미국→한국 시차 신호가 현재 활성화되어 기존 미국 배점이 없음: "+lag_missing_reason({**row, **link})) if not finite(legacy) else "기존 전략의 미국 배점 반영"
         row['기존타깃점수']=row.get('타깃종합점수')
         row['기존점수커버리지']=row.get('점수커버리지_점')
-        row['점수체계버전']='V8.6.6_FLOW_100_EXPERIMENTAL'
+        row['점수체계버전']='V8.6.7_FLOW_100_EXPERIMENTAL'
         # US close is valid for live ranking even if KR close is stale, but never
         # combine with stale stock technical inputs. Prior KR date = latest completed session.
         aligned=(row.get('기준일') is not None and str(row['기준일'])==str(link.get('미국흐름기준일')))
@@ -67,8 +67,25 @@ def apply_flow_policy(rows, links):
         if not finite(tech):
             row['미국섹터배점12']=None
             row['미국배점미반영사유']="국내 기술점수 60점이 산출되지 않아 미국 산업 점수도 종목 종합점수에 연결하지 않음"
+            row['국내섹터배점8사유']="국내 기술점수 60점이 미산정되어 섹터 점수도 종목 종합점수에 연결하지 않음"
+            row['미국배점구성요약']="기술점수 미산정으로 종목 종합점수 연결 보류"
             continue
         domestic=row.get('국내섹터배점8'); rs=row.get('개별RS점수5'); supply=row.get('수급점수15')
+        if finite(domestic):
+            row['국내섹터배점8사유'] = '국내 섹터 수급 또는 가격 순환 지표를 8점 기준으로 환산해 반영'
+        else:
+            raw_domestic = row.get('국내섹터수급점수')
+            rotation = row.get('섹터순환점수')
+            if finite(raw_domestic) or finite(rotation):
+                row['국내섹터배점8사유'] = '국내 섹터 원천 점수는 있으나 종목 기준일·환산 조건을 충족하지 못해 미반영'
+            else:
+                row['국내섹터배점8사유'] = '국내 섹터 수급 표본 또는 가격 순환 지표가 부족해 8점 배점을 계산하지 못함'
+        row['미국배점구성요약'] = (
+            f"추세 {float(link.get('미국추세배점5') or 0):.2f}/5 · "
+            f"확산 {float(link.get('미국확산배점3') or 0):.2f}/3 · "
+            f"시차 {float(link.get('미국시차배점2') or 0):.2f}/2 · 예약 0/2"
+            if finite(new) else "미국 12점 미산정"
+        )
         parts=[float(v) for v in (domestic,new) if finite(v)]
         sector=round(sum(parts),1) if parts else None
         available=(8 if finite(domestic) else 0)+(12 if finite(new) else 0)
@@ -78,7 +95,8 @@ def apply_flow_policy(rows, links):
         score=round(float(np.clip(raw/coverage*100+penalty,0,100)),1)
         us_text=f'{float(new):.2f}/12 (추세5·확산3·시차2·예약2)' if finite(new) else '미확인 · 12점 제외'
         # Use existing detailed domestic/supply calculations; only replace US component.
-        row.update({'미국섹터배점12':round(float(new),1) if finite(new) else None,'섹터점수20':sector,'섹터점수10':sector,
+        row.update({'국내섹터배점8':round(float(domestic),1) if finite(domestic) else None,
+                    '미국섹터배점12':round(float(new),1) if finite(new) else None,'섹터점수20':sector,'섹터점수10':sector,
                     '섹터점수확인배점':available,'점수커버리지_점':coverage,'점수커버리지_%':float(coverage),
                     '점수기준범위':f'{coverage}/100점 적용 범위 (미국 예약 2점은 0점)','타깃수급반영범위':f'{coverage}/100점 적용 범위',
                     '점수확인범위':f'기술60 · RS {5 if finite(rs) else 0} · 개별수급 {15 if finite(supply) else 0} · 국내섹터 {8 if finite(domestic) else 0} · 미국 {12 if finite(new) else 0}',

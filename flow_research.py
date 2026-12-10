@@ -1,4 +1,4 @@
-"""V8.6.6 exploratory sector trend and delayed cumulative outcomes.
+"""V8.6.7 exploratory sector trend and delayed cumulative outcomes.
 Not connected to production scoring; previously inspected history is exploratory.
 All signals are pre-open, outcomes use completed KR close-to-close bars.
 """
@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 FIELDS = ('흐름미국추세점수','흐름추세상태','흐름미국5일상대_%p','흐름한국5일상대_%p',
-          '흐름격차잔차_%p','흐름격차Z','흐름미반영점수','흐름누적선택기간','흐름누적검증통과',
+          '흐름격차잔차_%p','흐름격차Z','흐름격차회귀계수','흐름미반영점수','흐름미반영점수상태','흐름미반영점수사유','흐름누적선택기간','흐름누적검증통과',
           '흐름지연선택기간','흐름지연검증통과','흐름누적통과구간','흐름지연통과구간','흐름누적선택사유','흐름누적검증사유','흐름지연선택사유','흐름지연검증사유','흐름배점반영')
 
 
@@ -22,28 +22,99 @@ def trend_series(rel, absolute, b1, b3, b5):
     return score, state
 
 
+
+def classify_gap_score(us_relative, beta, z_score):
+    """Return a measured gap score plus a reason; zero is distinct from missing."""
+    if not np.isfinite(us_relative):
+        return None, "미산정 · 미국 입력 부족", "미국 5일 SPY 대비 상대강도 입력이 없어 미반영 점수를 계산하지 못함"
+    if not np.isfinite(beta) or not np.isfinite(z_score):
+        return None, "미산정 · 회귀 입력 부족", "과거 회귀계수 또는 표준화 격차를 계산하지 못해 미반영 점수를 산출하지 못함"
+    if us_relative <= 0:
+        return 0.0, "0점 · 미국 산업 상대강도 비양수", "미국 5일 SPY 대비 상대강도가 0 이하이므로 국내 미반영 상승 후보 점수를 부여하지 않음"
+    if beta <= 0:
+        return 0.0, "0점 · 과거 양의 선행관계 미확인", f"과거 미국·한국 회귀계수가 {beta:.4f}로 0 이하라 미국 강세와 국내 후행성과의 양의 관계가 확인되지 않음"
+    if z_score <= 0:
+        return 0.0, "0점 · 국내 미반영 격차 없음", f"표준화 격차 Z={z_score:.3f}로 0 이하라 국내 산업의 과거 관계 대비 미반영 격차가 확인되지 않음"
+    return round(float(np.clip(z_score / 2, 0, 1) * 100), 1), "연구점수 산출 · 투자배점 미반영", f"미국 상대강도 양수·과거 회귀계수 양수·표준화 격차 Z={z_score:.3f}로 연구점수를 산출했으나 독립 예측력 검증 전이므로 종목 배점에는 반영하지 않음"
+
 def gap_history(us5, kr, bm):
-    """KR trailing 5 sessions, lagged one day; regress on contemporaneously known US 5-day RS.
-    Prior 120 paired observations, >=60, no fitting on current observation.
-    A positive standardized residual is a research indicator, not expected convergence.
+    """Estimate whether KR has under-reacted versus its prior US/KR relation.
+
+    A zero score is a valid measured outcome, not missing data. The reason fields
+    distinguish non-positive US strength, non-positive historical beta, and
+    non-positive standardized gap from unavailable regression inputs.
     """
-    x=pd.Series(us5,dtype=float); r=pd.Series(kr,dtype=float); b=pd.Series(bm,dtype=float)
-    y=(((1+r/100).rolling(5).apply(np.prod,raw=True)-(1+b/100).rolling(5).apply(np.prod,raw=True))*100).shift(1)
-    results=[]
+    x = pd.Series(us5, dtype=float)
+    r = pd.Series(kr, dtype=float)
+    b = pd.Series(bm, dtype=float)
+    y = (((1 + r / 100).rolling(5).apply(np.prod, raw=True)
+          - (1 + b / 100).rolling(5).apply(np.prod, raw=True)) * 100).shift(1)
+    results = []
+
     for i in range(len(x)):
-        row={'흐름미국5일상대_%p':None,'흐름한국5일상대_%p':None,'흐름격차잔차_%p':None,'흐름격차Z':None,'흐름미반영점수':None}
-        if np.isfinite(x.iloc[i]): row['흐름미국5일상대_%p']=round(float(x.iloc[i]),3)
-        if np.isfinite(y.iloc[i]): row['흐름한국5일상대_%p']=round(float(y.iloc[i]),3)
-        if np.isfinite(x.iloc[i]) and np.isfinite(y.iloc[i]):
-            xx=x.iloc[max(0,i-120):i].to_numpy(); yy=y.iloc[max(0,i-120):i].to_numpy(); valid=np.isfinite(xx)&np.isfinite(yy)
-            xx,yy=xx[valid],yy[valid]
-            if len(xx)>=60 and np.std(xx)>1e-8:
-                beta,intercept=np.linalg.lstsq(np.column_stack([xx,np.ones(len(xx))]),yy,rcond=None)[0]
-                sigma=np.std(yy-(intercept+beta*xx),ddof=2)
-                if np.isfinite(sigma) and sigma>1e-8:
-                    gap=intercept+beta*x.iloc[i]-y.iloc[i]; z=gap/sigma
-                    row.update({'흐름격차잔차_%p':round(float(gap),3),'흐름격차Z':round(float(z),3),
-                                '흐름미반영점수':round(float(np.clip(z/2,0,1)*100),1) if x.iloc[i]>0 and beta>0 else 0.0})
+        row = {
+            "흐름미국5일상대_%p": None,
+            "흐름한국5일상대_%p": None,
+            "흐름격차잔차_%p": None,
+            "흐름격차Z": None,
+            "흐름격차회귀계수": None,
+            "흐름미반영점수": None,
+            "흐름미반영점수상태": "미산정 · 입력 부족",
+            "흐름미반영점수사유": "미국 5일 상대강도와 직전 국내 5일 초과수익의 유효한 기준일 페어가 부족함",
+        }
+        xv = x.iloc[i]
+        yv = y.iloc[i]
+        if np.isfinite(xv):
+            row["흐름미국5일상대_%p"] = round(float(xv), 3)
+        if np.isfinite(yv):
+            row["흐름한국5일상대_%p"] = round(float(yv), 3)
+
+        if not (np.isfinite(xv) and np.isfinite(yv)):
+            if not np.isfinite(xv):
+                row["흐름미반영점수사유"] = "미국 5일 SPY 대비 상대강도 입력이 없어 미반영 점수를 계산하지 못함"
+            else:
+                row["흐름미반영점수사유"] = "직전 국내 5일 초과수익 또는 국내 시장 기준선이 없어 미반영 점수를 계산하지 못함"
+            results.append(row)
+            continue
+
+        left = max(0, i - 120)
+        xx = x.iloc[left:i].to_numpy(dtype=float)
+        yy = y.iloc[left:i].to_numpy(dtype=float)
+        valid = np.isfinite(xx) & np.isfinite(yy)
+        xx, yy = xx[valid], yy[valid]
+
+        if len(xx) < 60:
+            row["흐름미반영점수사유"] = f"과거 120개 관측 구간의 유효 미국·한국 페어가 {len(xx)}/60개로 최소 회귀 표본 부족"
+            results.append(row)
+            continue
+        if np.std(xx) <= 1e-8:
+            row["흐름미반영점수사유"] = "과거 미국 5일 상대강도 변동이 거의 없어 회귀 민감도를 추정할 수 없음"
+            results.append(row)
+            continue
+
+        beta, intercept = np.linalg.lstsq(
+            np.column_stack([xx, np.ones(len(xx))]), yy, rcond=None
+        )[0]
+        sigma = np.std(yy - (intercept + beta * xx), ddof=2)
+        row["흐름격차회귀계수"] = round(float(beta), 5) if np.isfinite(beta) else None
+
+        if not np.isfinite(sigma) or sigma <= 1e-8:
+            row["흐름미반영점수사유"] = "과거 회귀 잔차 변동성이 거의 없어 격차를 표준화할 수 없음"
+            results.append(row)
+            continue
+
+        gap = float(intercept + beta * xv - yv)
+        z = gap / sigma
+        score = float(np.clip(z / 2, 0, 1) * 100)
+        row.update({
+            "흐름격차잔차_%p": round(gap, 3),
+            "흐름격차Z": round(float(z), 3),
+        })
+
+        score, gap_state, gap_reason = classify_gap_score(xv, beta, z)
+        row["흐름미반영점수상태"] = gap_state
+        row["흐름미반영점수사유"] = gap_reason
+        row["흐름미반영점수"] = round(score, 1)
         results.append(row)
     return results
 
