@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.0 — Data Fetcher Module
+Korea Quant V8.6.1 — Data Fetcher Module
 HTTP Keep-Alive 세션 풀링, 미국 시세·이력 단일 통합 수집(중복 호출 80+건 제거),
 네이버 일봉·5중 수급 API, 미국 정규장·조기폐장 캘린더.
 안정화된 수집 레이어로 평소에는 수정할 필요가 없습니다.
@@ -352,6 +352,7 @@ def missing_investor(reason="수급조회대기", source="-", **diagnostics):
         "수급오류요약": diagnostics.get("수급오류요약", ""),
         "수급가격일자샘플": diagnostics.get("수급가격일자샘플"),
         "수급응답일자샘플": diagnostics.get("수급응답일자샘플"),
+        "시총_억": diagnostics.get("시총_억"),
     }
     return base
 
@@ -447,6 +448,92 @@ def _extract_investor_rows(payload):
     return found
 
 
+
+def _parse_kr_eok(raw_val) -> float | None:
+    """네이버 시가총액 문자열('345조 1,234억', '8,520억') 또는 숫자를 억 원 단위 float로 변환."""
+    if raw_val is None:
+        return None
+    if isinstance(raw_val, (int, float, np.integer, np.floating)):
+        v = float(raw_val)
+        if not np.isfinite(v) or v <= 0:
+            return None
+        if v >= 1e10:
+            return round(v / 1e8, 1)
+        return round(v, 1)
+    s = str(raw_val).strip().replace(",", "").replace("원", "").strip()
+    if not s:
+        return None
+    if "조" in s or "억" in s:
+        jo = 0.0
+        eok = 0.0
+        m_jo = re.search(r"(\d+(?:\.\d+)?)\s*조", s)
+        m_eok = re.search(r"(\d+(?:\.\d+)?)\s*억", s)
+        if m_jo:
+            jo = float(m_jo.group(1))
+        if m_eok:
+            eok = float(m_eok.group(1))
+        total = jo * 10000.0 + eok
+        return round(total, 1) if total > 0 else None
+    m_num = re.search(r"(\d+(?:\.\d+)?)", s)
+    if m_num:
+        v = float(m_num.group(1))
+        if not np.isfinite(v) or v <= 0:
+            return None
+        if v >= 1e10:
+            return round(v / 1e8, 1)
+        return round(v, 1)
+    return None
+
+
+def _extract_market_cap_eok(payload) -> float | None:
+    """이미 수신한 네이버 integration/basic JSON에서 시가총액(억 원)을 추가 호출 없이 추출."""
+    found = [None]
+
+    def visit(node):
+        if found[0] is not None:
+            return
+        if isinstance(node, dict):
+            code_k = str(node.get("code") or "").strip().lower()
+            key_k = str(node.get("key") or "").strip()
+            if code_k in ("marketvalue", "marketcap", "mktcap") or key_k in ("시총", "시가총액"):
+                val = _parse_kr_eok(node.get("value") or node.get("val"))
+                if val is not None:
+                    found[0] = val
+                    return
+            for direct_k in ("marketValueHangeul", "marketValue", "marketCap", "mktCap"):
+                if direct_k in node and node.get(direct_k) not in (None, ""):
+                    val = _parse_kr_eok(node.get(direct_k))
+                    if val is not None:
+                        found[0] = val
+                        return
+            for v in node.values():
+                if isinstance(v, (dict, list)):
+                    visit(v)
+        elif isinstance(node, list):
+            for v in node:
+                visit(v)
+
+    visit(payload)
+    return found[0]
+
+
+def fetch_naver_market_cap_eok(ticker: str) -> float | None:
+    """integration 응답에 시총이 누락된 경우에만 사용하는 경량 백업 조회."""
+    for url in (
+        f"https://m.stock.naver.com/api/stock/{ticker}/basic",
+        f"https://m.stock.naver.com/api/stock/{ticker}/integration",
+    ):
+        try:
+            r = http_get(url, timeout=(2.5, 4))
+            if r.ok:
+                val = _extract_market_cap_eok(r.json())
+                if val is not None:
+                    return val
+        except Exception:
+            continue
+    return None
+
+
 def _complete_investor_row(row):
     return (row.get("외인") is not None and row.get("기관") is not None)
 
@@ -490,6 +577,7 @@ def fetch_naver_investor_3d(ticker: str, dates) -> dict:
         used_labels = []
         attempts = []
         stop_reason = None
+        market_cap_eok = None
 
         for label, url in urls:
             try:
@@ -499,7 +587,10 @@ def fetch_naver_investor_3d(ticker: str, dates) -> dict:
                     stop_reason = f"HTTP {resp.status_code} 접근 제한 — 추가 요청 중단"
                     break
                 resp.raise_for_status()
-                candidate = _extract_investor_rows(resp.json())
+                payload_json = resp.json()
+                if market_cap_eok is None:
+                    market_cap_eok = _extract_market_cap_eok(payload_json)
+                candidate = _extract_investor_rows(payload_json)
                 if not candidate:
                     attempts.append(f"{label}: 수급 행 없음")
                     continue
@@ -527,6 +618,8 @@ def fetch_naver_investor_3d(ticker: str, dates) -> dict:
                 attempts.append(f"{label}: {type(exc).__name__}")
                 continue
 
+        if market_cap_eok is None and not stop_reason:
+            market_cap_eok = fetch_naver_market_cap_eok(ticker)
         response_dates = sorted(merged)
         complete_dates = [k for k in response_dates if _complete_investor_row(merged[k])]
         source_used = " + ".join(used_labels) if used_labels else "-"
@@ -538,6 +631,7 @@ def fetch_naver_investor_3d(ticker: str, dates) -> dict:
             "수급오류요약": stop_reason or " / ".join(attempts[-3:]),
             "수급가격일자샘플": price_keys[-8:],
             "수급응답일자샘플": response_dates[-8:],
+            "시총_억": market_cap_eok,
         }
 
         matched_indices = [i for i, key in enumerate(price_keys)

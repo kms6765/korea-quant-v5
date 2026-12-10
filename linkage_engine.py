@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.0 — Linkage, Rotation, Individual RS & Data Quality Module
+Korea Quant V8.6.1 — Unified US·KR Sector Linkage (US 60% / KR 40%) & Data Quality Module
 섹터 순환매, 개별종목 상대강도(RS 5점), 미국→한국 연계 100점·순위,
 종목/섹터 수급 랭킹, 단일 100점 최종 합산, 통합 데이터 품질 진단.
 """
@@ -1663,6 +1663,13 @@ def build_supply_rankings(kr_rows, charts, rotation, meta, links):
         historical_valid = bool(link.get("미국연계검증", False))
         fresh_valid = bool(link.get("미국신규세션점수반영", False))
         leader_score = link.get("미국선행점수")
+        # V8.6.1 통합 섹터연계 100점 = 미국 선행 60점(미장 마감 후 & 시차검증 통과 시) + 국내 섹터 40점
+        local_score_40 = round(float(local_score) / 35.0 * 40.0, 1) if local_score is not None else None
+        us_score_60 = (
+            round(float(leader_score) * 0.60, 1)
+            if historical_valid and fresh_valid and leader_score is not None and pd.notna(leader_score)
+            else None
+        )
         us_score = (
             round(float(leader_score) * 0.25, 1)
             if historical_valid and fresh_valid and leader_score is not None and pd.notna(leader_score)
@@ -1671,12 +1678,15 @@ def build_supply_rankings(kr_rows, charts, rotation, meta, links):
         reference_return = link.get("미국바스켓최근수익률_%")
         us_score_return = reference_return if fresh_valid else None
         reference_symbols = [symbol for symbol, _ in US_SECTOR_CONFIG.get(sector, {}).get("leaders", [])]
-        score_symbols = reference_symbols if us_score is not None else []
+        score_symbols = reference_symbols if us_score_60 is not None else []
         us_state = link.get("미국연계상태", "미국 데이터 미확인")
-        sector_total = local_score + us_score if local_score is not None and us_score is not None else None
+        # 통합 섹터연계점수 (100점 만점): 미장 마감 후 미국60+국내40 합산, 미장 마감 전에는 None (미장마감대기)
+        sector_total = round(local_score_40 + us_score_60, 1) if (local_score_40 is not None and us_score_60 is not None) else None
         sector_rows.append({
             '섹터': sector,
             '국내섹터수급점수': local_score,
+            '국내섹터점수40': local_score_40,
+            '미국선행연계점수60': us_score_60,
             '섹터외인점수': sector_foreign_points,
             '섹터기관점수': sector_institution_points,
             '섹터거래대금점수': turnover_points,
@@ -1741,7 +1751,7 @@ def build_supply_rankings(kr_rows, charts, rotation, meta, links):
         domestic_score = sector_row['국내섹터수급점수']
         us_score = sector_row['미국연계점수']
         row.update({key: sector_row.get(key) for key in (
-            '국내섹터수급점수', '미국연계점수', '미국연계상태', '미국등락률_%', '섹터순환점수출처', '섹터가격순환점수',
+            '국내섹터수급점수', '국내섹터점수40', '미국선행연계점수60', '섹터연계점수', '미국연계점수', '미국연계상태', '미국등락률_%', '섹터순환점수출처', '섹터가격순환점수',
             '미국점수반영등락률_%', '미국티커', '미국기준시각', '미국시장상태', '미국시장설명', '미국연계검증',
             '미국신규세션점수반영', '미국선행점수', '미국바스켓최근수익률_%', '미국바스켓상대강도_%p',
             '미국바스켓상승비율_%', '미국바스켓표본', '미국강세신호표본', '미국검증강세신호표본',
@@ -1840,7 +1850,10 @@ def attach_individual_rs(kr_rows, charts_map):
 
 
 def attach_supply_to_targets(kr_rows, supply_stocks):
-    """V8.6 단일 100점 통합: 기술(70) + 개별RS(5) + 개별수급(15) + 섹터·미국(10) + 과열감점(0~-15)."""
+    """V8.6.1 단일 100점 통합:
+    기술·자금(60) + 개별RS(5) + 개별수급(15) + 미국·국내 섹터 통합연계(20: 미국12[미장마감후]+국내8) + 과열감점(0~-15).
+    미장 마감 전(또는 미검증 섹터)에는 미국 12점을 0점으로 채우지 않고 분모에서 제외해 공정 환산.
+    """
     supply_map = {str(row["종목코드"]): row for row in supply_stocks}
     copy_fields = (
         "수급연계점수", "수급연계순위", "수급연계구분", "국내수급점수", "수급평가점수",
@@ -1850,7 +1863,8 @@ def attach_supply_to_targets(kr_rows, supply_stocks):
         "외인순매수일수", "기관순매수일수", "수급기준일", "수급일자목록", "수급지연거래일", "수급출처",
         "수급상태상세", "수급상태", "수급응답최신일", "수급응답행수", "수급완전행수",
         "수급조회경로", "수급오류요약", "수급가격일자샘플", "수급응답일자샘플",
-        "국내섹터수급점수", "미국연계점수", "미국연계상태", "미국등락률_%",
+        "국내섹터수급점수", "국내섹터점수40", "미국선행연계점수60", "섹터연계점수", "섹터연계순위",
+        "미국연계점수", "미국연계상태", "미국등락률_%",
         "미국점수반영등락률_%", "미국티커", "미국기준시각", "미국연계검증",
         "미국신규세션점수반영", "미국선행점수", "미국바스켓최근수익률_%",
         "미국바스켓상대강도_%p", "미국바스켓상승비율_%", "미국바스켓표본",
@@ -1871,10 +1885,11 @@ def attach_supply_to_targets(kr_rows, supply_stocks):
         for key in copy_fields:
             row[key] = supply.get(key, row.get(key))
 
-        technical = row.get("기술점수70")
+        technical = row.get("기술점수60")
         if not finite(technical):
             row.update({
-                "수급점수15": None, "섹터점수10": None, "섹터점수확인배점": 0, "과열감점": row.get("과열감점", 0),
+                "수급점수15": None, "섹터점수20": None, "섹터점수10": None,
+                "섹터점수확인배점": 0, "과열감점": row.get("과열감점", 0),
                 "점수커버리지_점": 0, "점수커버리지_%": 0.0,
                 "점수기준범위": "산정 불가", "점수확인범위": "기술 데이터 미확인",
                 "타깃수급반영범위": "기술 데이터 미확인", "타깃종합점수": None, "패턴점수": None,
@@ -1888,48 +1903,55 @@ def attach_supply_to_targets(kr_rows, supply_stocks):
         stock_flow_40 = supply.get("종목수급점수") if stock_flow_valid else None
         stock_score_15 = round(float(stock_flow_40) / 40.0 * 15.0, 1) if stock_flow_valid else None
 
+        # ⑦ 미국·국내 섹터 통합 연계 (총 20점 = 미국 선행 12점[미장마감후] + 국내 섹터 8점)
         domestic_sector_35 = supply.get("국내섹터수급점수")
         rotation_val = row.get("섹터순환점수")
         rotation_src = str(row.get("섹터순환점수출처") or "")
         if finite(domestic_sector_35):
-            sector_domestic_score = float(domestic_sector_35) / 35.0 * 6.0
+            sector_domestic_score = float(domestic_sector_35) / 35.0 * 8.0
             sector_source = "국내 섹터 수급"
         elif finite(rotation_val):
             rot_denom = 80.0 if "가격 순환 지표" in rotation_src else 100.0
-            sector_domestic_score = min(6.0, float(rotation_val) / rot_denom * 6.0)
+            sector_domestic_score = min(8.0, float(rotation_val) / rot_denom * 8.0)
             sector_source = "가격 순환 지표 대체(80점 환산)" if rot_denom == 80.0 else "섹터 순환 점수"
         else:
             sector_domestic_score = None
             sector_source = "국내 섹터 미확인"
 
-        us_25 = supply.get("미국연계점수")
-        us_fresh_valid = bool(supply.get("미국신규세션점수반영") is True and finite(us_25))
-        sector_us_score = float(us_25) / 25.0 * 4.0 if us_fresh_valid else None
+        us_60 = supply.get("미국선행연계점수60")
+        us_fresh_valid = bool(supply.get("미국신규세션점수반영") is True and finite(us_60))
+        sector_us_score = float(us_60) / 60.0 * 12.0 if us_fresh_valid else None
 
         sector_parts = [value for value in (sector_domestic_score, sector_us_score) if value is not None]
-        sector_score_10 = round(sum(sector_parts), 1) if sector_parts else None
-        sector_available = (6.0 if sector_domestic_score is not None else 0.0) + (4.0 if sector_us_score is not None else 0.0)
+        sector_score_20 = round(sum(sector_parts), 1) if sector_parts else None
+        sector_available = (8.0 if sector_domestic_score is not None else 0.0) + (12.0 if sector_us_score is not None else 0.0)
 
-        coverage_points = 70.0 + (5.0 if rs_5 is not None else 0.0) + (15.0 if stock_score_15 is not None else 0.0) + sector_available
-        raw_points = float(technical) + (rs_5 or 0.0) + (stock_score_15 or 0.0) + (sector_score_10 or 0.0)
+        coverage_points = 60.0 + (5.0 if rs_5 is not None else 0.0) + (15.0 if stock_score_15 is not None else 0.0) + sector_available
+        raw_points = float(technical) + (rs_5 or 0.0) + (stock_score_15 or 0.0) + (sector_score_20 or 0.0)
         final_score = round(float(np.clip(raw_points / coverage_points * 100.0 + penalty, 0.0, 100.0)), 1)
 
-        coverage_parts = ["기술 70/70"]
+        coverage_parts = ["기술·자금 60/60"]
         coverage_parts.append("개별RS 5/5" if rs_5 is not None else "개별RS 미확인")
         coverage_parts.append("개별수급 15/15" if stock_score_15 is not None else "개별수급 미확인")
-        coverage_parts.append(f"{sector_source} 6/6" if sector_domestic_score is not None else "국내 섹터 미확인")
-        coverage_parts.append("검증된 신규 미국 세션 4/4" if sector_us_score is not None else "미국 신규 세션 점수 미반영")
+        coverage_parts.append(f"{sector_source} 8/8" if sector_domestic_score is not None else "국내 섹터 미확인")
+        if sector_us_score is not None:
+            coverage_parts.append("미국 선행연계 12/12 (미장마감 반영)")
+        else:
+            coverage_parts.append("미국 선행 12점 (미장마감 후 반영)")
         coverage_text = " · ".join(coverage_parts)
         scope_text = f"{int(coverage_points)}/100점 확인 기준으로 100점 환산"
         sector_text = (
-            f"{sector_source} {sector_domestic_score:.1f}/6" if sector_domestic_score is not None else "국내 섹터 미확인"
-        ) + " · " + (
-            f"미국 {sector_us_score:.1f}/4" if sector_us_score is not None else "미국 점수 미반영"
+            f"미국 {sector_us_score:.1f}/12 (미장마감 반영)" if sector_us_score is not None else "미국 미장마감 대기(12점 제외)"
+        ) + " + " + (
+            f"{sector_source} {sector_domestic_score:.1f}/8" if sector_domestic_score is not None else "국내 섹터 미확인"
         )
 
         row.update({
             "수급점수15": stock_score_15,
-            "섹터점수10": sector_score_10,
+            "섹터점수20": sector_score_20,
+            "섹터점수10": sector_score_20,
+            "국내섹터배점8": round(sector_domestic_score, 1) if sector_domestic_score is not None else None,
+            "미국섹터배점12": round(sector_us_score, 1) if sector_us_score is not None else None,
             "섹터점수확인배점": int(sector_available),
             "섹터점수출처": sector_source,
             "점수커버리지_점": int(coverage_points),
@@ -1939,17 +1961,17 @@ def attach_supply_to_targets(kr_rows, supply_stocks):
             "타깃수급반영범위": scope_text,
             "타깃종합점수": final_score,
             "패턴점수": final_score,
-            "점수산출식": f"({technical:.1f}+{rs_5 if rs_5 is not None else 0:.1f}+{stock_score_15 if stock_score_15 is not None else 0:.1f}+{sector_score_10 if sector_score_10 is not None else 0:.1f})/{coverage_points:.0f}×100{penalty:+d}",
-            "타깃점수상태": "전 항목 확인" if coverage_points >= 99.9 else f"부분 데이터 환산 · 확인 {int(coverage_points)}/100점",
+            "점수산출식": f"({technical:.1f}+{rs_5 if rs_5 is not None else 0:.1f}+{stock_score_15 if stock_score_15 is not None else 0:.1f}+{sector_score_20 if sector_score_20 is not None else 0:.1f})/{coverage_points:.0f}×100{penalty:+d}",
+            "타깃점수상태": "전 항목 확인 (미장마감 반영)" if coverage_points >= 99.9 else f"부분 환산 · 확인 {int(coverage_points)}/100점 (미장마감 대기)",
             "개별수급점수상태": "검증 완료" if stock_score_15 is not None else "미확인·환산 제외",
-            "미국신규세션점수상태": "검증된 신규 세션 반영" if sector_us_score is not None else "신규 세션 미확인 또는 시차 검증 미통과",
+            "미국신규세션점수상태": "미장 마감 후 신규 세션 12점 반영" if sector_us_score is not None else "미장 마감 전 대기 또는 시차 검증 미통과",
         })
 
         details = row.get("점수상세")
         if isinstance(details, list):
             for detail in details:
                 title = str(detail.get("항목", ""))
-                if title.startswith("⑥"):
+                if title.startswith("⑤"):
                     rs20 = row.get("종목RS20_%p")
                     rs5 = row.get("종목RS5_%p")
                     detail["현재 수치"] = (
@@ -1958,15 +1980,15 @@ def attach_supply_to_targets(kr_rows, supply_stocks):
                     )
                     detail["획득"] = f"+{rs_5:.1f}" if rs_5 is not None else "미확인 (환산 제외)"
                     detail["확인배점"] = 5 if rs_5 is not None else 0
-                elif title.startswith("⑦"):
+                elif title.startswith("⑥"):
                     detail["현재 수치"] = supply.get("수급상태상세", row.get("수급상태", "수급 미확인"))
                     detail["획득"] = f"+{stock_score_15:.1f}" if stock_score_15 is not None else "미확인 (환산 제외)"
                     detail["확인배점"] = 15 if stock_score_15 is not None else 0
-                elif title.startswith("⑧"):
+                elif title.startswith("⑦"):
                     detail["현재 수치"] = sector_text
-                    detail["획득"] = f"+{sector_score_10:.1f}" if sector_score_10 is not None else "미확인 (환산 제외)"
+                    detail["획득"] = f"+{sector_score_20:.1f}" if sector_score_20 is not None else "미확인 (환산 제외)"
                     detail["확인배점"] = int(sector_available)
-                elif title.startswith("⑨"):
+                elif title.startswith("⑧"):
                     detail["획득"] = f"{penalty}" if penalty < 0 else "0"
                     detail["확인배점"] = "감점 항목"
     return kr_rows
@@ -2117,7 +2139,7 @@ def build_integrated_data_quality(
     kr_rows = list(kr_rows or [])
     charts_map = charts_map or {}
     kr_total = len(universe)
-    kr_price_ok = [r for r in kr_rows if finite(r.get("기술점수70")) and finite(r.get("현재가"))]
+    kr_price_ok = [r for r in kr_rows if finite(r.get("기술점수60")) and finite(r.get("현재가"))]
     chart_ok = []
     chart_missing = []
     chart_bad = []
@@ -2361,7 +2383,7 @@ def build_integrated_data_quality(
         "동일 기준일의 국내 종목 가격·거래량 커버리지를 확인")
 
     # 6) Target score and risk-plan integrity.
-    scored = [row for row in kr_rows if finite(row.get("기술점수70"))]
+    scored = [row for row in kr_rows if finite(row.get("기술점수60"))]
     score_range_bad = []
     coverage_bad = []
     coverage_formula_bad = []
@@ -2373,14 +2395,14 @@ def build_integrated_data_quality(
     risk_valid = 0
     for row in kr_rows:
         code = str(row.get("종목코드", ""))
-        tech = row.get("기술점수70")
-        if finite(tech) and not (0 <= float(tech) <= 70):
+        tech = row.get("기술점수60")
+        if finite(tech) and not (0 <= float(tech) <= 60):
             score_range_bad.append(code)
         coverage = row.get("점수커버리지_점")
-        if finite(tech) and (not finite(coverage) or not 70 <= float(coverage) <= 100):
+        if finite(tech) and (not finite(coverage) or not 60 <= float(coverage) <= 100):
             coverage_bad.append(code)
         if finite(tech) and finite(coverage):
-            expected_coverage = 70.0
+            expected_coverage = 60.0
             if finite(row.get("개별RS점수5")):
                 expected_coverage += 5.0
             if finite(row.get("수급점수15")):
@@ -2405,8 +2427,8 @@ def build_integrated_data_quality(
                 raw_points += float(row.get("개별RS점수5"))
             if finite(row.get("수급점수15")):
                 raw_points += float(row.get("수급점수15"))
-            if finite(row.get("섹터점수10")):
-                raw_points += float(row.get("섹터점수10"))
+            if finite(row.get("섹터점수20")):
+                raw_points += float(row.get("섹터점수20"))
             penalty = float(row.get("과열감점") or 0)
             expected_base = float(np.clip(raw_points / float(coverage) * 100.0 + penalty, 0, 100))
             if abs(expected_base - float(target_base)) > 0.11:
@@ -2436,15 +2458,15 @@ def build_integrated_data_quality(
     add("타깃 점수", "기술점수 범위", len(score_range_bad), 0,
         "FAIL" if score_range_bad else "PASS",
         f"오류 종목: {', '.join(score_range_bad[:10]) if score_range_bad else '없음'}",
-        "기술점수는 0~70 범위로 유지")
+        "기술·자금점수는 0~60 범위로 유지")
     add("타깃 점수", "확인 배점 커버리지", len(coverage_bad), 0,
         "FAIL" if coverage_bad else "PASS",
         f"커버리지 오류 종목: {', '.join(coverage_bad[:10]) if coverage_bad else '없음'}",
-        "확인 배점은 70~100 범위, 미확인 항목은 분모에서 제외")
+        "확인 배점은 60~100 범위, 미확인 항목(미장마감전 12점 등)은 분모에서 제외")
     add("타깃 점수", "확인 배점 합산식", len(coverage_formula_bad), 0,
         "FAIL" if coverage_formula_bad else "PASS",
         f"배점 합산 오류 종목: {', '.join(coverage_formula_bad[:10]) if coverage_formula_bad else '없음'}",
-        "커버리지 = 기술 70 + 개별RS 5 + 확인된 개별수급 15 + 확인된 섹터 배점")
+        "커버리지 = 기술·자금 60 + 개별RS 5 + 개별수급 15 + 미국·국내 섹터 통합(최대 20)")
     add("타깃 점수", "기본 종합점수 산식", len(base_formula_bad), 0,
         "FAIL" if base_formula_bad else "PASS",
         f"산식 불일치 종목: {', '.join(base_formula_bad[:10]) if base_formula_bad else '없음'}",

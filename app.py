@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.0 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
+Korea Quant V8.6.1 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
 """
 import html
 from urllib.parse import urlparse
@@ -12,7 +12,7 @@ import streamlit as st
 from v5_cloud_scanner import run_cloud_scan, fetch_all_news_bundle, KR_UNIVERSE, parse_universe_csv, run_backtest, calculate_position_size
 
 st.set_page_config(
-    page_title="Korea Quant V8.6.0",
+    page_title="Korea Quant V8.6.1",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -78,12 +78,12 @@ st.markdown(
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def get_cached_news_v860() -> dict:
+def get_cached_news_v861() -> dict:
     return fetch_all_news_bundle()
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v860(universe, news_bundle: dict) -> dict:
+def get_cached_scan_v861(universe, news_bundle: dict) -> dict:
     return run_cloud_scan(universe, news_bundle=news_bundle)
 
 
@@ -144,10 +144,10 @@ def render_score_detail(row: pd.Series) -> None:
             total = row.get("타깃종합점수")
         total_text = f"{float(total):.1f}/100점" if total is not None and pd.notna(total) else "미산정"
         st.caption(
-            f"최종 점수 **{total_text}** · 기술 {_fmt_part(row.get('기술점수70', row.get('기술점수75')), 70)} · "
+            f"최종 점수 **{total_text}** · 기술·자금 {_fmt_part(row.get('기술점수60'), 60)} · "
             f"개별RS {_fmt_part(row.get('개별RS점수5'), 5)} · "
-            f"개별수급 {_fmt_part(row.get('수급점수15'), 15)} · 섹터·미국 {_fmt_part(row.get('섹터점수10'), 10)} "
-            f"(확인 {row.get('섹터점수확인배점', 0)}/10) · 과열 감점 {_safe_int(row.get('과열감점'), 0)}점"
+            f"개별수급 {_fmt_part(row.get('수급점수15'), 15)} · 미국·국내섹터연계 {_fmt_part(row.get('섹터점수20'), 20)} "
+            f"(확인 {row.get('섹터점수확인배점', 0)}/20) · 과열 감점 {_safe_int(row.get('과열감점'), 0)}점"
         )
         st.caption(
             f"점수 확인 범위: {row.get('점수확인범위', row.get('점수기준범위', '미확인'))} · "
@@ -295,7 +295,7 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     st.plotly_chart(fig, use_container_width=True, key=f"{key_prefix}_{code}")
 
 
-st.markdown("### 📡 Korea Quant V8.6.0 Cloud")
+st.markdown("### 📡 Korea Quant V8.6.1 Cloud")
 st.caption("단일 100점 체계 · 확인된 데이터만 반영 · 부분 데이터는 확인 범위와 함께 표시")
 
 universe = tuple(KR_UNIVERSE)
@@ -322,23 +322,23 @@ with st.sidebar:
 col_btn1, col_btn2, col_info = st.columns([1.05, 0.75, 1.7])
 with col_btn1:
     if st.button("🔄 시세·점수 재스캔", use_container_width=True, type="primary"):
-        get_cached_scan_v860.clear()
+        get_cached_scan_v861.clear()
         st.rerun()
 with col_btn2:
     if st.button("📰 뉴스 갱신", use_container_width=True):
-        get_cached_news_v860.clear()
-        get_cached_scan_v860.clear()
+        get_cached_news_v861.clear()
+        get_cached_scan_v861.clear()
         st.rerun()
 
 with st.spinner("뉴스 번들 확인 중 (15분 독립 캐시)..."):
-    news_bundle = get_cached_news_v860()
+    news_bundle = get_cached_news_v861()
 with st.spinner(f"{len(universe)}종목 단일 100점 정밀 채점·수급·연계 스캔 중..."):
-    data = get_cached_scan_v860(universe, news_bundle)
+    data = get_cached_scan_v861(universe, news_bundle)
 
 with col_info:
     st.caption(
         f"시세: {data.get('updated_at', '-')} · 뉴스: {data.get('news_updated_at', '-')}\n\n"
-        "☁️ V8.6.0 · 7모듈 고속분리 · ATR사이징 · 호가비용 · 개별RS · E(R) · AVWAP"
+        "☁️ V8.6.1 · 미국·국내 섹터 통합연계(미국12[미장마감후]+국내8) · 시총대비 매집 패턴 · 7모듈 분리"
     )
 
 sig = data.get("index_signal", "")
@@ -439,7 +439,7 @@ elif not data.get("market_known"):
 
 coverage = data.get("coverage", {})
 with st.expander(f"ℹ️ 분석 상태 ({coverage.get('valid',len(df_kr))}/{coverage.get('total',len(df_all))}종목 · 수급 {coverage.get('investor',0)}종목)"):
-    st.caption("단일 100점 체계: 기술 70 + 개별RS 5 + 개별수급 15 + 국내 섹터 순환 6 + 검증된 신규 미국 세션 4. 확인된 항목의 배점 합계를 분모로 100점 환산하며, 과열 감점은 별도 반영합니다. 미확인 항목은 0점으로 채우지 않습니다.")
+    st.caption("단일 100점 체계: 기술·자금 60 (추세20·볼린저10·거래량15·시총대비매집15) + 개별RS 5 + 개별수급 15 + 미국·국내 섹터 통합연계 20 (미국12[미장마감후]+국내8). 확인된 항목의 배점 합계를 분모로 100점 환산하며, 과열 감점은 별도 반영합니다. 미확인 항목은 0점으로 채우지 않습니다.")
     if not failed.empty:
         st.dataframe(failed[["섹터", "종목명", "데이터상태"]], hide_index=True, use_container_width=True)
 
@@ -470,7 +470,7 @@ with tab_target:
         sectors = ["전체"] + sorted(df_kr["섹터"].dropna().unique().tolist())
         sel_sec = st.selectbox("섹터 필터", sectors)
     with c2:
-        status_opts = ["전체 (우선순위순)", "👑 최우선 & 🔥 발사대기", "📈 밴드 워킹", "📌 눌림목 감시(과열)", "👀 관심 관찰", "⚠️ 확인 대기·진입 보류"]
+        status_opts = ["전체 (우선순위순)", "🧲 시총대비 매집 포착", "👑 최우선 & 🔥 발사대기", "📈 밴드 워킹", "📌 눌림목 감시(과열)", "👀 관심 관찰", "⚠️ 확인 대기·진입 보류"]
         sel_stat = st.selectbox("상태 필터", status_opts)
     with c3:
         limit_opt = st.selectbox("표시 개수", ["상위 15종목", "상위 30종목", "전체 보기"], index=0)
@@ -478,7 +478,9 @@ with tab_target:
     view = df_kr.copy()
     if sel_sec != "전체":
         view = view[view["섹터"] == sel_sec]
-    if sel_stat == "👑 최우선 & 🔥 발사대기":
+    if sel_stat == "🧲 시총대비 매집 포착":
+        view = view[view.get("매집포착", pd.Series(False, index=view.index)).fillna(False)]
+    elif sel_stat == "👑 최우선 & 🔥 발사대기":
         view = view[view["최종우선순위"].str.contains("최우선|발사 대기", na=False)]
     elif sel_stat == "📈 밴드 워킹":
         view = view[view["최종우선순위"].str.contains("밴드 워킹", na=False)]
@@ -530,10 +532,20 @@ with tab_target:
         rs20_v = _safe_float(r.get("종목RS20_%p"))
         rs_txt = f"{rs20_v:+.1f}%p ({r.get('종목RS등급', '-')})" if rs20_v is not None else "미확인"
         breakdown = (
-            f"기술 {_fmt_part(r.get('기술점수70', r.get('기술점수75')), 70)} · 개별RS {_fmt_part(r.get('개별RS점수5'), 5)} · "
-            f"개별수급 {_fmt_part(r.get('수급점수15'), 15)} · 섹터·미국 {_fmt_part(r.get('섹터점수10'), 10)} "
-            f"(확인 {r.get('섹터점수확인배점', 0)}/10) · 과열 {penalty}"
+            f"기술·자금 {_fmt_part(r.get('기술점수60'), 60)} (매집 {_fmt_part(r.get('거래대금매집점수15'), 15)}) · "
+            f"RS {_fmt_part(r.get('개별RS점수5'), 5)} · 수급 {_fmt_part(r.get('수급점수15'), 15)} · "
+            f"미·국 섹터연계 {_fmt_part(r.get('섹터점수20'), 20)} (확인 {r.get('섹터점수확인배점', 0)}/20) · 과열 {penalty}"
         )
+        mcap_v = _safe_float(r.get("시총_억"))
+        mcap_pct_1d = _safe_float(r.get("시총대비대금1일_%"))
+        mcap_pct_3d = _safe_float(r.get("시총대비대금3일최대_%"))
+        mcap_th_v = _safe_float(r.get("시총대비기준_%"))
+        accum_lbl = str(r.get("매집패턴") or "특이 매집 없음")
+        if mcap_v is not None and mcap_pct_1d is not None:
+            mcap_str = f"{mcap_v/10000:.1f}조" if mcap_v >= 10000 else f"{mcap_v:,.0f}억"
+            accum_line = f"시총 {mcap_str} · 시총대비 대금 <b>{mcap_pct_1d:.2f}%</b>(3일최대 {mcap_pct_3d:.2f}% / 기준 {mcap_th_v:.1f}%↑) · <b>{_esc(accum_lbl)}</b>"
+        else:
+            accum_line = f"거래대금 {turnover:,}억(3일 {_safe_float(r.get('거래대금3일배수'), 0.0):.2f}배) · <b>{_esc(accum_lbl)}</b>"
         pct_b = _safe_float(r.get("볼린저_%B"))
         vol_ratio = _safe_float(r.get("거래량배수"))
         stop_price = _safe_int(r.get("손절가"))
@@ -583,7 +595,8 @@ with tab_target:
                     배점: {breakdown}<br>
                     점수 범위: {_esc(coverage_text)}<br>
                     20일선 <b>{_esc(r.get('20일선위'))}</b>({ma_text}) · 60선정배열 <b>{_esc(r.get('60일선정배열'))}</b> ·
-                    %B <b>{pct_text}</b> · 거래량 <b>{vol_text}</b> · 대금 {turnover:,}억 · 20일RS <b>{_esc(rs_txt)}</b><br>
+                    %B <b>{pct_text}</b> · 거래량 <b>{vol_text}</b> · 20일RS <b>{_esc(rs_txt)}</b><br>
+                    {accum_line}<br>
                     수급: <b>{_esc(r.get('수급상태상세', '수급 미확인'))}</b> · 미국연계: <b>{link_rank_text}</b> <span style='opacity:0.8;'>({_esc(r.get('연계등급', '-'))})</span>
                 </div>
                 <div class="card-plan">
@@ -818,35 +831,47 @@ with tab_supply:
             fresh_count = int(sc.get('미국신규세션점수반영', pd.Series(False, index=sc.index)).fillna(False).sum())
             m3.metric("미국 신규 세션 점수 반영", f"{fresh_count}/{len(sc)}")
 
-            sector_order = st.selectbox("섹터 정렬", ["미국→한국 연계순위", "국내 수급", "국내+미국 수급연계", "외인 수급", "기관 수급", "거래대금 비중", "기존 순환매"], key="supply_sector_sort")
-            sortcols = {"국내 수급": "국내섹터수급점수", "외인 수급": "섹터외인강도_%", "기관 수급": "섹터기관강도_%", "거래대금 비중": "거래대금점유율변화배수", "기존 순환매": "순환점수"}
-            if sector_order == "미국→한국 연계순위":
+            st.caption("통합 섹터연계(100점) = **미국 선행연계 60점(미장 마감 후 & 시차검증 통과 시 반영)** + **국내 섹터 수급·순환 40점**. 미장 마감 전에는 미국 점수를 제외하고 대기 상태로 표시합니다.")
+            sector_order = st.selectbox("섹터 정렬", ["미국·국내 통합연계(100점)", "미국→한국 연계신뢰도 순위", "국내 섹터(40점)", "외인 수급", "기관 수급", "거래대금 비중", "기존 순환매"], key="supply_sector_sort")
+            sortcols = {"국내 섹터(40점)": "국내섹터점수40", "외인 수급": "섹터외인강도_%", "기관 수급": "섹터기관강도_%", "거래대금 비중": "거래대금점유율변화배수", "기존 순환매": "순환점수"}
+            if sector_order == "미국·국내 통합연계(100점)":
+                sc_view = sc.assign(_group=sc["섹터연계점수구분"].map({"시차 기준 충족": 0, "잠정": 1, "미산정": 2})).sort_values(["_group", "섹터연계점수", "연계순위"], ascending=[True, False, True], na_position="last").drop(columns="_group")
+            elif sector_order == "미국→한국 연계신뢰도 순위":
                 sc_view = sc.sort_values(["연계순위", "연계강도점수"], ascending=[True, False], na_position="last")
-            elif sector_order == "국내+미국 수급연계":
-                sc_view = sc.assign(_group=sc["섹터연계점수구분"].map({"시차 기준 충족": 0, "잠정": 1, "미산정": 2})).sort_values(["_group", "섹터연계점수"], ascending=[True, False], na_position="last").drop(columns="_group")
             else:
                 sc_view = sc.sort_values(sortcols[sector_order], ascending=False, na_position="last")
 
             sector_cols = [
-                "연계순위", "섹터", "연계강도점수", "연계등급", "국내섹터수급점수",
-                "섹터연계순위", "섹터연계점수", "섹터외인강도_%", "섹터기관강도_%",
+                "섹터연계순위", "섹터", "섹터연계점수", "미국선행연계점수60", "국내섹터점수40",
+                "연계순위", "연계강도점수", "연계등급",
                 "미국바스켓최근수익률_%", "미국바스켓상대강도_%p", "미국바스켓상승비율_%",
-                "미국연계검증", "미국검증후속강세율_%", "미국검증강세개선_pp",
-                "국내섹터최신성확인", "미국신규세션점수반영", "미국연계점수",
-                "최근한국후속반응", "최근매칭한국유니버스대비_%p", "순환단계", "수급확인"
+                "미국연계검증", "미국신규세션점수반영",
+                "섹터외인강도_%", "섹터기관강도_%", "최근한국후속반응", "순환단계", "수급확인"
             ]
             sc_display = sc_view[[c for c in sector_cols if c in sc_view.columns]].copy()
             if "섹터연계점수" in sc_display.columns:
                 sc_display["섹터연계점수"] = sc_display["섹터연계점수"].apply(
-                    lambda v: f"{float(v):.1f}" if (v is not None and pd.notna(v)) else "미장마감대기"
+                    lambda v: f"{float(v):.1f}" if (v is not None and pd.notna(v)) else "미장마감후반영"
+                )
+            if "미국선행연계점수60" in sc_display.columns:
+                sc_display["미국선행연계점수60"] = sc_display["미국선행연계점수60"].apply(
+                    lambda v: f"{float(v):.1f}/60" if (v is not None and pd.notna(v)) else "대기"
+                )
+            if "국내섹터점수40" in sc_display.columns:
+                sc_display["국내섹터점수40"] = sc_display["국내섹터점수40"].apply(
+                    lambda v: f"{float(v):.1f}/40" if (v is not None and pd.notna(v)) else "-"
                 )
             if "섹터연계순위" in sc_display.columns:
                 sc_display["섹터연계순위"] = sc_display["섹터연계순위"].apply(
                     lambda v: f"{int(v)}위" if (v is not None and pd.notna(v)) else "-"
                 )
             sc_display = sc_display.rename(columns={
-                "섹터연계점수": "장전신규연계(60점)",
-                "섹터연계순위": "장전연계순위",
+                "섹터연계순위": "통합순위",
+                "섹터연계점수": "통합연계(100점)",
+                "미국선행연계점수60": "미국선행(60)",
+                "국내섹터점수40": "국내섹터(40)",
+                "연계순위": "검증순위",
+                "연계강도점수": "검증신뢰도(100)",
             })
             st.dataframe(sc_display, hide_index=True, use_container_width=True)
             with st.expander("🔍 섹터 점수 세부 내역 및 순환매 상세"):
@@ -854,7 +879,7 @@ with tab_supply:
                 rr = sc_view.loc[sc_view["섹터"] == chosen].iloc[0]
                 st.dataframe(pd.DataFrame([
                     {"항목": k, "획득": rr.get(f), "배점": mx}
-                    for k, f, mx in [("외인 강도", "섹터외인점수", 10), ("기관 강도", "섹터기관점수", 10), ("거래대금 점유율 변화", "섹터거래대금점수", 10), ("순매수 종목 확산", "섹터매수확산점수", 5), ("미국 관련 가격 강도", "미국연계점수", 25)]
+                    for k, f, mx in [("미국 선행·시차연계 (미장마감후)", "미국선행연계점수60", 60), ("국내 섹터 수급·순환 (환산)", "국내섹터점수40", 40), ("  └ 국내 외인 강도", "섹터외인점수", 10), ("  └ 국내 기관 강도", "섹터기관점수", 10), ("  └ 국내 거래대금 점유율 변화", "섹터거래대금점수", 10), ("  └ 국내 순매수 종목 확산", "섹터매수확산점수", 5)]
                 ]), hide_index=True, use_container_width=True)
                 st.caption(
                     f"미국 기준시각: {rr.get('미국기준시각') or '-'} / {rr.get('미국연계상태')} "

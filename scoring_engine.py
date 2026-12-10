@@ -1,9 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.0 — Scoring, Risk & Backtest Engine Module
-세부 점수, 과열 감점, KRX 7단계 호가경계·1R 비용 비중, ATR 포지션 사이징,
-돌파봉 기준 Anchored VWAP, 백테스트 R-배수 순기댓값(E_R) 및 손익분기 승률(p_BE).
-점수나 진입·손절 기준을 튜닝할 때는 이 파일만 수정하시면 됩니다.
+Korea Quant V8.6.1 — Scoring, Market-Cap Accumulation, Risk & Backtest Engine
+세부 배점 (100점 체계):
+  ① 추세·이평선 구조 (20)
+  ② 볼린저·스퀴즈 통합 (10)
+  ③ 거래량·돌파·종가품질 (15)
+  ④ 거래대금·시총대비 매집 패턴 (15) — 시총 규모별 회전율 임계치 + 초기구간 양봉 흡수 탐지
+  ⑤ 개별종목 상대강도 RS (5)
+  ⑥ 개별종목 외인·기관 수급 (15)
+  ⑦ 미국·국내 섹터 통합 연계 (20: 미국 선행 12[미장 마감 후 반영] + 국내 섹터 8)
+  ⑧ 단기 과열 감점 (0 ~ -15)
 """
 from datetime import datetime
 import math
@@ -71,6 +77,15 @@ def krx_tick_size(price: float) -> int:
     return 1000
 
 
+def mcap_turnover_thresholds(mcap_eok: float) -> tuple[str, float, float, float]:
+    """시총 규모별 매집 판단 회전율 기준 (구분, 1일기본%, 1일강력%, 3일누적%)."""
+    if mcap_eok >= 100_000.0:  # 시총 10조 원 이상 (대형주)
+        return "대형(10조↑)", 1.0, 2.0, 2.5
+    if mcap_eok >= 10_000.0:   # 시총 1조~10조 원 (중형주)
+        return "중형(1~10조)", 2.0, 4.0, 5.0
+    return "소형(1조 미만)", 3.0, 6.0, 8.0
+
+
 def calculate_position_size(
     entry_price,
     stop_price,
@@ -116,9 +131,12 @@ def unavailable(item, reason):
     sector, ticker, _, name = item
     return {
         "섹터": sector, "종목코드": ticker, "종목명": name,
-        "패턴점수": None, "기술점수70": None, "기술점수75": None, "기술환산점수": None,
+        "패턴점수": None, "기술점수60": None, "기술점수70": None, "기술점수75": None, "기술환산점수": None,
+        "거래대금매집점수15": None, "시총_억": None, "시총규모": "미확인",
+        "시총대비대금1일_%": None, "시총대비대금3일최대_%": None, "시총대비대금3일누적_%": None,
+        "시총대비기준_%": None, "거래대금3일배수": None, "매집패턴": "미확인", "매집포착": False,
         "개별RS점수5": None, "종목RS20_%p": None, "종목RS5_%p": None, "종목RS등급": "미확인",
-        "수급점수15": None, "섹터점수10": None, "과열감점": 0,
+        "수급점수15": None, "섹터점수20": None, "섹터점수10": None, "과열감점": 0,
         "수급점수": None, "수급방향": None, "기술패턴환산점수": None,
         "5일등락_%": None, "20일등락_%": None, "거래량배수": None, "상태분류": "데이터부족",
         "기준진입가": None, "ATR14": None, "ATR14_%": None,
@@ -129,7 +147,7 @@ def unavailable(item, reason):
         "예상왕복비용_%": None, "비용대비1R비중_%": None, "비용비중경고": False,
         "AVWAP기준일": None, "AVWAP현재가": None, "AVWAP이격_%": None,
         "손절폭경고": True, "리스크상태": "산정 불가", "리스크설명": reason,
-        "점수체계버전": "V8.6_SINGLE_100", "섹터점수확인배점": 0,
+        "점수체계버전": "V8.6.1_SINGLE_100", "섹터점수확인배점": 0,
         "점수커버리지_점": 0, "점수커버리지_%": 0.0,
         "점수기준범위": "산정 불가", "점수확인범위": "가격 데이터 미확인",
         "데이터상태": reason, "점수상세": [],
@@ -191,12 +209,7 @@ def calculate_trade_plan(
     now, atr, low, high, confirm_idx=None, confirm_age=None, band_walk=False,
     explicit_cost_pct: float = 0.23,
 ):
-    """확정 종가 기준 위험 시나리오 + KRX 7단계 호가경계 및 1R 대비 비용 비중 점검.
-
-    - 2026년 국내 증권거래세 0.20% + 온라인 왕복수수료 0.03% = 0.23% 명시비용
-    - 여기에 현재가 기준 1틱 슬리피지(1틱/현재가)를 더해 예상 왕복비용 산출
-    - 1틱 비중 >= 0.20% (2천/5천/2만/5만/20만/50만 직상단) 또는 1R 대비 비용 비중 > 25% 경고
-    """
+    """확정 종가 기준 위험 시나리오 + KRX 7단계 호가경계 및 1R 대비 비용 비중 점검."""
     now = float(now) if now is not None and np.isfinite(now) else 0.0
     atr = float(atr) if atr is not None and np.isfinite(atr) else 0.0
     empty = {
@@ -257,7 +270,6 @@ def calculate_trade_plan(
     rr2 = (target2 - now) / risk_amount
     resistance_rr = (nearest - now) / risk_amount if nearest is not None else None
 
-    # KRX 7단계 호가경계 & 1R 대비 비용 비중
     tick = krx_tick_size(now)
     tick_pct = tick / now * 100.0
     tick_warning = bool(tick_pct >= 0.20)
@@ -323,7 +335,11 @@ def _compute_anchored_vwap(high, low, close, volume, anchor_idx: int) -> pd.Seri
 
 
 def score_kr_history(item, df, inv=None, source="test", history_len=30):
-    """V8.6 단일 100점 정밀 채점 엔진 (기술 70점 + 개별RS 5점 + 수급 15점 + 섹터·미국 10점 + 과열감점 0~-15점)."""
+    """V8.6.1 단일 100점 정밀 채점 엔진:
+    ① 추세 20 + ② 볼린저·스퀴즈 10 + ③ 거래량 15 + ④ 거래대금·시총대비 매집 15 (= 기본 60점)
+    + ⑤ 개별RS 5 + ⑥ 개별수급 15 + ⑦ 미국·국내 섹터 통합연계 20 (미국12[미장마감후]+국내8)
+    + ⑧ 단기 과열 감점 (0 ~ -15점).
+    """
     sector, ticker, _, name = item
     if len(df) < 144:
         return unavailable(item, "확정 일봉 144개 미만")
@@ -348,6 +364,7 @@ def score_kr_history(item, df, inv=None, source="test", history_len=30):
     clv = ((c - l) / (h - l).replace(0, np.nan)).fillna(0.5)
     wick = ((h - pd.concat([o, c], axis=1).max(axis=1)) / (h - l).replace(0, np.nan)).fillna(0)
     ret = c.pct_change()
+    turnover_eok = (c * v) / 1e8
 
     now, m, m60, u = float(c.iloc[-1]), float(ma.iloc[-1]), float(ma60.iloc[-1]), float(up.iloc[-1])
     pct = float(pb.iloc[-1]) if pd.notna(pb.iloc[-1]) else 50.0
@@ -389,28 +406,20 @@ def score_kr_history(item, df, inv=None, source="test", history_len=30):
     upper_rising = bool(up.iloc[-1] > up.iloc[-4])
     walk = bool(near and (pb.tail(5) >= 80).sum() >= 3 and upper_rising and above_series.tail(3).all())
     expanding = bool(width.iloc[-1] > width.iloc[-2] and up.iloc[-1] > up.iloc[-2])
-    # 스퀴즈 헤드 페이크 억제: 상단선 상승 + 하단선 하락의 대칭적 확장(악어 입 패턴) 확인
     sym_expand = bool(expanding and lo.iloc[-1] < lo.iloc[-2])
     reject = bool(h.iloc[-1] >= up.iloc[-1] and (pct < 80 or (wick.iloc[-1] >= 0.5 and clv.iloc[-1] < 0.5)))
 
     # =========================================================================
-    # 기술 패턴 70점 만점 (①18 + ②14 + ③13 + ④20 + ⑤5 = 70점)
+    # ① 추세·이평선 구조 (20점: 20선위 5 + 3일연속 5 + 20선상승 5 + 60선정배열 5)
     # =========================================================================
-    # ① 추세·이평선 구조 (18점: 20선위 4 + 3일연속 4 + 20선상승 5 + 60선정배열 5)
     if not above:
         s1 = 0
     else:
-        s1 = 4 + 4 * int(above_series.tail(3).all()) + 5 * int(rising) + 5 * int(mid_aligned)
+        s1 = 5 + 5 * int(above_series.tail(3).all()) + 5 * int(rising) + 5 * int(mid_aligned)
 
-    # ② 볼린저 위치·워킹 %B (14점: 위치 8 + 상단우상향 3 + 워킹유지 3)
-    if not nonflat:
-        s2 = 0
-    else:
-        s2_pos = (8 if 80 <= pct <= 105 else 6 if (105 < pct <= 112 or (pct > 112 and dist <= 6.0)) else 4 if 65 <= pct < 80 else 2 if (50 <= pct < 65 or 112 < pct <= 125) else 0)
-        s2_walk = 3 * int(near and upper_rising) + 3 * int(walk)
-        s2 = s2_pos + s2_walk
-
-    # ③ 변동성 압축·대칭확장 스퀴즈 (13점: 압축응축 8 + 상향확장 3 + 대칭확장/악어입 2)
+    # =========================================================================
+    # ② 볼린저·스퀴즈 통합 (10점: %B위치·워킹 5 + 스퀴즈응축·악어입대칭확장 5)
+    # =========================================================================
     base_gap = float((width.tail(5) / 2).min())
     q20 = width.shift(1).rolling(120).quantile(0.2)
     q40 = width.shift(1).rolling(120).quantile(0.4)
@@ -418,14 +427,17 @@ def score_kr_history(item, df, inv=None, source="test", history_len=30):
     ref = width.iloc[-121:-1]
     percentile = float((ref <= width.iloc[-1]).mean() * 100)
     if not nonflat:
-        s3 = 0
+        s2 = 0
     else:
-        s3_comp = 8 if (squeezed or base_gap <= 3.5) else (6 if (base_gap <= 5.5 or width.iloc[-1] <= q40.iloc[-1]) else (3 if base_gap <= 8.0 else 0))
-        s3_exp = 3 if (s3_comp >= 6 and expanding and above) else (1 if (up.iloc[-1] > up.iloc[-2] and above) else 0)
-        s3_sym = 2 if (s3_comp >= 6 and sym_expand and above) else 0
-        s3 = s3_comp + s3_exp + s3_sym
+        s2_pb = (3 if 80 <= pct <= 112 else (2 if (65 <= pct < 80 or (pct > 112 and dist <= 6.0)) else (1 if 50 <= pct < 65 else 0)))
+        s2_walk = int(near and upper_rising) + int(walk)
+        s2_sqz = 3 if (squeezed or base_gap <= 3.5) else (2 if (base_gap <= 5.5 or width.iloc[-1] <= q40.iloc[-1]) else (1 if base_gap <= 8.0 else 0))
+        s2_exp = (2 if sym_expand else (1 if expanding else 0)) if (s2_sqz >= 2 and above) else 0
+        s2 = min(10, s2_pb + s2_walk + s2_sqz + s2_exp)
 
-    # ④ 거래량·돌파·종가품질 (20점: 돌파4 + 상단확인6 + 3일비율4 + 상승비중3 + 종가품질3)
+    # =========================================================================
+    # ③ 거래량·돌파·종가품질 (15점: 돌파3 + 확인봉5 + 3일배수3 + 상승비중2 + 종가2)
+    # =========================================================================
     def rv_score(val_r, mx):
         if val_r is None or not np.isfinite(val_r):
             return 0
@@ -433,39 +445,101 @@ def score_kr_history(item, df, inv=None, source="test", history_len=30):
 
     ratio = float(v.tail(3).mean() / v.iloc[-23:-3].mean())
     up_share = float(v.tail(3)[ret.tail(3) > 0].sum() / max(1.0, v.tail(3).sum()) * 100)
-    v_cross = rv_score(cross_rv, 4) if (age is not None and age <= 20 and ret.iloc[cross_i] > 0) else 0
-    v_upper = rv_score(float(relvol.iloc[confirm_i]), 6) if confirm_i is not None else 0
-    v_ratio = 4 if ratio >= 1.5 else (3 if ratio >= 1.2 else (1 if ratio >= 1.0 else 0))
-    v_up = (3 if up_share >= 70 else (2 if up_share >= 60 else 0)) if ratio >= 1.0 else 0
-    v_close = 3 if (ret.iloc[-1] > 0 and clv.iloc[-1] >= 0.7 and wick.iloc[-1] <= 0.3) else (1 if (ret.iloc[-1] > 0 and clv.iloc[-1] >= 0.5) else 0)
-    s4 = int(v_cross + v_upper + v_ratio + v_up + v_close)
+    v_cross = rv_score(cross_rv, 3) if (age is not None and age <= 20 and ret.iloc[cross_i] > 0) else 0
+    v_upper = rv_score(float(relvol.iloc[confirm_i]), 5) if confirm_i is not None else 0
+    v_ratio = 3 if ratio >= 1.5 else (2 if ratio >= 1.2 else (1 if ratio >= 1.0 else 0))
+    v_up = (2 if up_share >= 65 else (1 if up_share >= 55 else 0)) if ratio >= 1.0 else 0
+    v_close = 2 if (ret.iloc[-1] > 0 and clv.iloc[-1] >= 0.7 and wick.iloc[-1] <= 0.3) else (1 if (ret.iloc[-1] > 0 and clv.iloc[-1] >= 0.5) else 0)
+    s3 = int(min(15, v_cross + v_upper + v_ratio + v_up + v_close))
 
-    # ⑤ 모멘텀 건전성 MACD·RSI (5점: MACD 3 + RSI 2)
-    macd = c.ewm(span=12, adjust=False).mean() - c.ewm(span=26, adjust=False).mean()
-    sig = macd.ewm(span=9, adjust=False).mean()
-    hist = macd - sig
-    gc = bool(((hist > 0) & (hist.shift(1) <= 0)).tail(3).any())
-    s5_macd = int(hist.iloc[-1] > 0) + int(gc and hist.iloc[-1] > 0) + int(hist.iloc[-1] > hist.iloc[-2] > hist.iloc[-3])
+    # =========================================================================
+    # ④ 거래대금·시총대비 매집 패턴 (15점: 유동성3 + 시총대비회전율6 + 매집품질6)
+    # =========================================================================
+    turn_1d = float(turnover_eok.iloc[-1])
+    turn_3d_sum = float(turnover_eok.tail(3).sum())
+    turn_3d_max = float(turnover_eok.tail(3).max())
+    turn_3d_avg = float(turnover_eok.tail(3).mean())
+    turn_base20 = float(turnover_eok.iloc[-23:-3].mean())
+    turn_ratio = float(turn_3d_avg / max(1e-6, turn_base20))
+    turn_up_share = float(turnover_eok.tail(3)[ret.tail(3) > 0].sum() / max(1e-6, turn_3d_sum) * 100.0)
+
+    mcap_raw = inv.get("시총_억")
+    mcap_eok = float(mcap_raw) if (mcap_raw is not None and pd.notna(mcap_raw) and float(mcap_raw) > 0) else None
+
+    s4_liq = 3 if turn_1d >= 500.0 else (2 if turn_1d >= 200.0 else (1 if turn_1d >= 100.0 else 0))
+
+    mcap_tier = "시총미확인"
+    turn_mcap_1d = turn_mcap_3d_max = turn_mcap_3d_sum = base_th = None
+    mcap_hit = False
+    if mcap_eok is not None:
+        mcap_tier, base_th, strong_th, sum_th = mcap_turnover_thresholds(mcap_eok)
+        turn_mcap_1d = round(turn_1d / mcap_eok * 100.0, 2)
+        turn_mcap_3d_max = round(turn_3d_max / mcap_eok * 100.0, 2)
+        turn_mcap_3d_sum = round(turn_3d_sum / mcap_eok * 100.0, 2)
+        if turn_mcap_3d_max >= strong_th or turn_mcap_3d_sum >= sum_th * 1.5:
+            s4_rot = 6
+            mcap_hit = True
+        elif turn_mcap_3d_max >= base_th or turn_mcap_3d_sum >= sum_th:
+            s4_rot = 4
+            mcap_hit = True
+        elif turn_mcap_3d_max >= base_th * 0.6 or turn_mcap_3d_sum >= sum_th * 0.6:
+            s4_rot = 2
+        else:
+            s4_rot = 0
+    else:
+        # 백테스트 등 과거 시총이 없을 때의 대금 증가율 대체 채점
+        s4_rot = 6 if turn_ratio >= 2.5 else (4 if turn_ratio >= 1.8 else (2 if turn_ratio >= 1.3 else 0))
+
+    in_accum_zone = bool(-2.0 <= dist <= 8.5 and r5 <= 15.0)
+    money_surge = bool(mcap_hit or turn_ratio >= 1.5)
+    good_absorb = bool(turn_up_share >= 60.0 and wick.iloc[-1] <= 0.42)
+    high_dist_risk = bool(dist > 10.0 and (mcap_hit or turn_ratio >= 2.0))
+    inv_pos = (inv.get("수급방향") or 0) > 0
+
+    if high_dist_risk:
+        s4_pat = 0
+        accum_label = "⚠️ 고점 대량거래(분산 주의)"
+        accum_detected = False
+    else:
+        s4_pat = (
+            (2 if (in_accum_zone and money_surge) else 0)
+            + (2 if (good_absorb and money_surge) else 0)
+            + (2 if (above and turn_ratio >= 1.5 and (clv.iloc[-1] >= 0.55 or turn_up_share >= 70.0)) else 0)
+        )
+        if mcap_hit and in_accum_zone and good_absorb and inv_pos:
+            accum_label = "🔥 시총대비 강매집 포착"
+            accum_detected = True
+        elif mcap_hit and in_accum_zone and good_absorb:
+            accum_label = "🧲 시총대비 매집 패턴"
+            accum_detected = True
+        elif money_surge and in_accum_zone and turn_up_share >= 60.0:
+            accum_label = "👀 자금 유입·매집 관찰"
+            accum_detected = True
+        else:
+            accum_label = "특이 매집 없음"
+            accum_detected = False
+
+    s4 = int(min(15, s4_liq + s4_rot + s4_pat))
+
+    # 보조 RSI (과열 필터용)
     rsi = wilder_rsi(c)
     r = float(rsi.iloc[-1])
-    s5_rsi = 2 if (50 <= r < 68 and r >= rsi.iloc[-4]) else (1 if 45 <= r < 72 else 0)
-    s5 = int(s5_macd + s5_rsi)
 
-    tech_70 = int(s1 + s2 + s3 + s4 + s5)
-    tech_100 = round(tech_70 / 70.0 * 100.0, 1)
+    tech_60 = int(s1 + s2 + s3 + s4)
+    tech_100 = round(tech_60 / 60.0 * 100.0, 1)
 
-    # ⑦ 개별종목 외인·기관 수급 (15점 만점 — attach_supply_to_targets에서 정밀 재산정)
+    # ⑥ 개별종목 외인·기관 수급 (15점 만점 — attach_supply_to_targets에서 정밀 재산정)
     inv_ok = inv.get("수급점수") is not None and pd.notna(inv.get("수급점수"))
-    s7_temp = round(float(inv["수급점수"]) / 10.0 * 15.0, 1) if inv_ok else 0.0
+    s6_temp = round(float(inv["수급점수"]) / 10.0 * 15.0, 1) if inv_ok else 0.0
 
-    # ⑨ 단기 과열 브레이크 감점 (0 ~ -15점)
+    # ⑧ 단기 과열 브레이크 감점 (0 ~ -15점)
     pen_dist = -10 if dist > 12.0 else (-5 if dist > 8.0 else 0)
     pen_r5 = -5 if r5 > 15.0 else 0
-    s9_pen = int(pen_dist + pen_r5)
+    s8_pen = int(pen_dist + pen_r5)
 
-    avail_base = 70.0 + (15.0 if inv_ok else 0.0)
-    raw_avail = tech_70 + (s7_temp if inv_ok else 0.0)
-    prelim_score = round(float(np.clip(raw_avail / avail_base * 100.0 + s9_pen, 0.0, 100.0)), 1)
+    avail_base = 60.0 + (15.0 if inv_ok else 0.0)
+    raw_avail = tech_60 + (s6_temp if inv_ok else 0.0)
+    prelim_score = round(float(np.clip(raw_avail / avail_base * 100.0 + s8_pen, 0.0, 100.0)), 1)
 
     over = bool(dist > 12 or r5 > 20 or r >= 80 or (pct > 125 and dist > 6.0))
     eligible = bool(above and rising and near and confirm_age is not None and not reject and not over and inv_ok)
@@ -495,7 +569,6 @@ def score_kr_history(item, df, inv=None, source="test", history_len=30):
     volume_wait_reason = _volume_wait_reason(len(c) - 1, relvol, ret, clv, wick, events, near)
     confirm_rv = float(relvol.iloc[confirm_i]) if confirm_i is not None and pd.notna(relvol.iloc[confirm_i]) else None
 
-    # Anchored VWAP (돌파 확인봉 우선 -> 20일선 돌파봉 -> 최근 60일 저점봉)
     if confirm_i is not None:
         anchor_i = confirm_i
         anchor_label = f"확인봉({df.index[anchor_i].strftime('%Y-%m-%d')})"
@@ -512,16 +585,21 @@ def score_kr_history(item, df, inv=None, source="test", history_len=30):
     def fmt(z):
         return "-" if z is None or not np.isfinite(z) else f"{z:.2f}"
 
+    mcap_disp = (
+        f"시총 {mcap_eok:,.0f}억({mcap_tier}) · 1일 {turn_mcap_1d:.2f}% / 3일최대 {turn_mcap_3d_max:.2f}% (기준 {base_th:.1f}%↑) · 대금 {turn_1d:,.0f}억({turn_ratio:.2f}배) · {accum_label}"
+        if mcap_eok is not None
+        else f"시총 미확인 · 당일대금 {turn_1d:,.0f}억(3일 {turn_ratio:.2f}배) · {accum_label}"
+    )
+
     details = [
-        {"항목": "① 추세·이평선 구조 (18)", "현재 수치": f"20선위 {above} · 3일연속 {bool(above_series.tail(3).all())} · 20선상승 {rising} · 60선정배열 {mid_aligned}", "배점 기준": "위4 · 3일유지4 · 20선상승5 · 60선정배열5", "배점": 18, "확인배점": 18, "획득": f"+{s1}"},
-        {"항목": "② 볼린저 위치·워킹 %B (14)", "현재 수치": f"%B {pct:.1f}% · 상단상승 {upper_rising} · 워킹 {walk}", "배점 기준": "%B 위치(8) + 상단상승(3) + 워킹유지(3)", "배점": 14, "확인배점": 14, "획득": f"+{s2}"},
-        {"항목": "③ 변동성 압축·대칭확장 (13)", "현재 수치": f"최소상단폭 {base_gap:.2f}% · 120일백분위 {percentile:.1f}% · 대칭확장(악어입) {sym_expand}", "배점 기준": "압축응축(8) + 상향확장(3) + 하단동시확장(2)", "배점": 13, "확인배점": 13, "획득": f"+{s3}"},
-        {"항목": "④ 거래량·돌파·종가 (20)", "현재 수치": f"돌파 {fmt(cross_rv)}배 / 확인봉 {fmt(confirm_rv)}배 / 오늘 {rv:.2f}배 / 3일 {ratio:.2f}배 / 상승비중 {up_share:.0f}%", "배점 기준": "돌파4 · 확인봉6 · 3일4 · 상승비중3 · 종가3", "배점": 20, "확인배점": 20, "획득": f"+{s4}"},
-        {"항목": "⑤ 모멘텀 MACD·RSI (5)", "현재 수치": f"MACD히스토 {hist.iloc[-1]:.2f} (GC {gc}) · RSI {r:.1f}", "배점 기준": "MACD(3) + RSI건전구간(2)", "배점": 5, "확인배점": 5, "획득": f"+{s5}"},
-        {"항목": "⑥ 개별종목 상대강도 RS (5)", "현재 수치": "유니버스 집계 후 반영", "배점 기준": "20일 수익률 vs 추적유니버스 초과수익(+5/+2/0%p)", "배점": 5, "확인배점": 0, "획득": "집계 대기"},
-        {"항목": "⑦ 외인·기관 수급 (15)", "현재 수치": inv.get("수급상태", "수급 미확인"), "배점 기준": "거래량 대비 외인·기관 순매수 강도+지속일", "배점": 15, "확인배점": 15 if inv_ok else 0, "획득": f"+{s7_temp}" if inv_ok else "미확인 (환산 제외)"},
-        {"항목": "⑧ 섹터·미국 동력 (10)", "현재 수치": "국내 섹터 순환(6) + 검증된 신규 미국 세션(4)", "배점 기준": "국내 섹터(6) + 미국 시차 검증·미반영 세션(4)", "배점": 10, "확인배점": 0, "획득": "수급 집계 후 반영"},
-        {"항목": "⑨ 단기 과열 감점 (-15)", "현재 수치": f"20선 이격 {dist:+.2f}% / 5일 등락 {r5:+.2f}%", "배점 기준": "이격8%↑(-5)·12%↑(-10) / 5일15%↑(-5)", "배점": -15, "확인배점": "감점 항목", "획득": f"{s9_pen}" if s9_pen < 0 else "0"},
+        {"항목": "① 추세·이평선 구조 (20)", "현재 수치": f"20선위 {above} · 3일연속 {bool(above_series.tail(3).all())} · 20선상승 {rising} · 60선정배열 {mid_aligned}", "배점 기준": "위5 · 3일유지5 · 20선상승5 · 60선정배열5", "배점": 20, "확인배점": 20, "획득": f"+{s1}"},
+        {"항목": "② 볼린저·스퀴즈 통합 (10)", "현재 수치": f"%B {pct:.1f}% · 워킹 {walk} · 120일폭 {percentile:.1f}% · 악어입확장 {sym_expand}", "배점 기준": "%B·워킹(5) + 스퀴즈응축·악어입확장(5)", "배점": 10, "확인배점": 10, "획득": f"+{s2}"},
+        {"항목": "③ 거래량·돌파·종가 (15)", "현재 수치": f"돌파 {fmt(cross_rv)}배 / 확인봉 {fmt(confirm_rv)}배 / 3일 {ratio:.2f}배 / 상승비중 {up_share:.0f}%", "배점 기준": "돌파3 · 확인봉5 · 3일3 · 상승비중2 · 종가2", "배점": 15, "확인배점": 15, "획득": f"+{s3}"},
+        {"항목": "④ 거래대금·시총대비 매집 (15)", "현재 수치": mcap_disp, "배점 기준": "유동성(3) + 시총대비회전율(6) + 초기구간양봉매집(6)", "배점": 15, "확인배점": 15, "획득": f"+{s4}"},
+        {"항목": "⑤ 개별종목 상대강도 RS (5)", "현재 수치": "유니버스 집계 후 반영", "배점 기준": "20일 수익률 vs 추적유니버스 초과수익(+5/+2/0%p)", "배점": 5, "확인배점": 0, "획득": "집계 대기"},
+        {"항목": "⑥ 외인·기관 수급 (15)", "현재 수치": inv.get("수급상태", "수급 미확인"), "배점 기준": "거래량 대비 외인·기관 순매수 강도+지속일", "배점": 15, "확인배점": 15 if inv_ok else 0, "획득": f"+{s6_temp}" if inv_ok else "미확인 (환산 제외)"},
+        {"항목": "⑦ 미국·국내 섹터 통합연계 (20)", "현재 수치": "미국 선행·검증연계(12, 미장마감후 반영) + 국내 섹터(8)", "배점 기준": "미국 선행 12점(미장마감후·검증통과) + 국내 섹터 8점", "배점": 20, "확인배점": 0, "획득": "수급·미장 집계 후 반영"},
+        {"항목": "⑧ 단기 과열 감점 (-15)", "현재 수치": f"20선 이격 {dist:+.2f}% / 5일 등락 {r5:+.2f}% / RSI {r:.1f}", "배점 기준": "이격8%↑(-5)·12%↑(-10) / 5일15%↑(-5)", "배점": -15, "확인배점": "감점 항목", "획득": f"{s8_pen}" if s8_pen < 0 else "0"},
     ]
 
     chart = pd.DataFrame({
@@ -533,7 +611,17 @@ def score_kr_history(item, df, inv=None, source="test", history_len=30):
     metrics = {
         "섹터": sector, "종목코드": ticker, "종목명": name, "현재가": int(now),
         "1일등락_%": round(r1, 2), "5일등락_%": round(r5, 2), "20일등락_%": round(r20, 2),
-        "거래대금_억": round(now * v.iloc[-1] / 1e8, 1),
+        "거래대금_억": round(turn_1d, 1),
+        "시총_억": mcap_eok, "시총규모": mcap_tier,
+        "시총대비대금1일_%": turn_mcap_1d,
+        "시총대비대금3일최대_%": turn_mcap_3d_max,
+        "시총대비대금3일누적_%": turn_mcap_3d_sum,
+        "시총대비기준_%": base_th,
+        "거래대금3일배수": round(turn_ratio, 2),
+        "거래대금상승비중_%": round(turn_up_share, 1),
+        "거래대금매집점수15": s4,
+        "매집패턴": accum_label,
+        "매집포착": bool(accum_detected),
         "20일선위": "O" if above else "X", "60일선정배열": "O" if mid_aligned else "X",
         "20일선이격_%": round(dist, 2), "상단이격_%": round(gap, 2),
         "돌파경과일": age, "볼린저_%B": round(pct, 1) if nonflat else None,
@@ -553,12 +641,12 @@ def score_kr_history(item, df, inv=None, source="test", history_len=30):
         "거래량대기이유": volume_wait_reason,
         "확인봉거래량배수": confirm_rv,
         "가격패턴충족": bool(above and rising and near and confirm_age is not None and not reject and not over and (walk or confirm_age <= 3)),
-        "기술점수70": tech_70, "기술점수75": tech_70, "기술환산점수": tech_100,
+        "기술점수60": tech_60, "기술점수70": tech_60, "기술점수75": tech_60, "기술환산점수": tech_100,
         "개별RS점수5": None, "종목RS20_%p": None, "종목RS5_%p": None, "종목RS등급": "미확인",
-        "수급점수15": s7_temp if inv_ok else None, "섹터점수10": None, "과열감점": s9_pen,
-        "점수체계버전": "V8.6_SINGLE_100", "점수커버리지_점": 70,
-        "점수커버리지_%": 70.0, "점수기준범위": "기술 70/70 기준 임시 환산 (RS·수급·섹터 반영 전)",
-        "점수확인범위": "기술 70/70 · 개별RS·수급·섹터·미국은 집계 후 반영",
+        "수급점수15": s6_temp if inv_ok else None, "섹터점수20": None, "섹터점수10": None, "과열감점": s8_pen,
+        "점수체계버전": "V8.6.1_SINGLE_100", "점수커버리지_점": 60,
+        "점수커버리지_%": 60.0, "점수기준범위": "기술·자금 60/60 기준 임시 환산 (RS·수급·섹터 반영 전)",
+        "점수확인범위": "기술·자금 60/60 · 개별RS·수급·미국·국내 섹터연계는 집계 후 반영",
         "패턴점수": prelim_score, "상태분류": status, "점수상세": details,
         "데이터상태": "가격 정상 / 수급 원천 확인" if inv_ok else "가격 정상 / 수급 미확인",
         "기준일": df.index[-1].strftime("%Y-%m-%d"), "가격출처": source,
@@ -569,7 +657,7 @@ def score_kr_history(item, df, inv=None, source="test", history_len=30):
 
 
 def backtest_history(item, df, cost_pct=0.33, min_score=65, max_gap=5, horizons=(1, 3, 5, 10)):
-    """기술 패턴(70점 환산 + 과열감점 + 리스크필터) 기반 단기 스윙 검증 & 1R 배수 기록."""
+    """기술·자금 패턴(60점 환산 + 과열감점 + 리스크필터) 기반 단기 스윙 검증 & 1R 배수 기록."""
     df = df.sort_index()
     df = df[~df.index.duplicated(keep="last")]
     out = []
@@ -597,7 +685,6 @@ def backtest_history(item, df, cost_pct=0.33, min_score=65, max_gap=5, horizons=
             skipped += 1
             continue
 
-        # 초기 설정 손절폭(1R, %) — 최소 1.0% 하한
         raw_stop_pct = abs(float(r.get("손절_%") or 3.0))
         risk_1r_pct = max(1.0, raw_stop_pct)
         row = {
@@ -641,7 +728,6 @@ def summarize_backtest(rows, horizons=(1, 3, 5, 10)):
         losses_r = r_vals[r_vals <= 0]
         avg_win_r = float(wins_r.mean()) if len(wins_r) else 0.0
         avg_loss_r = float(abs(losses_r.mean())) if len(losses_r) else 1.0
-        # p_BE = AvgLoss / (AvgWin + AvgLoss)
         be_win_pct = (avg_loss_r / (avg_win_r + avg_loss_r) * 100.0) if (avg_win_r + avg_loss_r) > 0 else None
         expectancy_r = float(r_vals.mean()) if len(r_vals) else None
         net_r = float(r_vals.sum()) if len(r_vals) else None
