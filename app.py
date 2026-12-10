@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.5.0 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
+Korea Quant V8.6.0 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
 """
 import html
 from urllib.parse import urlparse
@@ -9,10 +9,10 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
-from v5_cloud_scanner import run_cloud_scan, KR_UNIVERSE, parse_universe_csv, run_backtest
+from v5_cloud_scanner import run_cloud_scan, fetch_all_news_bundle, KR_UNIVERSE, parse_universe_csv, run_backtest, calculate_position_size
 
 st.set_page_config(
-    page_title="Korea Quant V8.5.0",
+    page_title="Korea Quant V8.6.0",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -77,9 +77,14 @@ st.markdown(
 )
 
 
+@st.cache_data(ttl=900, show_spinner=False)
+def get_cached_news_v860() -> dict:
+    return fetch_all_news_bundle()
+
+
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v850(universe) -> dict:
-    return run_cloud_scan(universe)
+def get_cached_scan_v860(universe, news_bundle: dict) -> dict:
+    return run_cloud_scan(universe, news_bundle=news_bundle)
 
 
 @st.cache_data(ttl=3600, show_spinner=False, max_entries=6)
@@ -139,7 +144,8 @@ def render_score_detail(row: pd.Series) -> None:
             total = row.get("타깃종합점수")
         total_text = f"{float(total):.1f}/100점" if total is not None and pd.notna(total) else "미산정"
         st.caption(
-            f"최종 점수 **{total_text}** · 기술 {_fmt_part(row.get('기술점수75'), 75)} · "
+            f"최종 점수 **{total_text}** · 기술 {_fmt_part(row.get('기술점수70', row.get('기술점수75')), 70)} · "
+            f"개별RS {_fmt_part(row.get('개별RS점수5'), 5)} · "
             f"개별수급 {_fmt_part(row.get('수급점수15'), 15)} · 섹터·미국 {_fmt_part(row.get('섹터점수10'), 10)} "
             f"(확인 {row.get('섹터점수확인배점', 0)}/10) · 과열 감점 {_safe_int(row.get('과열감점'), 0)}점"
         )
@@ -183,7 +189,7 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
         st.warning("차트 데이터에 날짜 또는 종가가 없습니다.")
         return
 
-    for col in ("open", "high", "low", "close", "volume", "ma20", "bb_up", "bb_lo"):
+    for col in ("open", "high", "low", "close", "volume", "ma20", "bb_up", "bb_lo", "avwap"):
         if col in cdf.columns:
             cdf[col] = pd.to_numeric(cdf[col], errors="coerce")
 
@@ -200,6 +206,14 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     k3.metric("20일선", f"{int(ma20_value):,}원" if pd.notna(ma20_value) else "-")
     pct_b = row.get("볼린저_%B")
     k4.metric("볼린저 %B", f"{float(pct_b):.1f}%" if pd.notna(pct_b) else "-")
+
+    show_avwap = False
+    if "avwap" in cdf.columns and cdf["avwap"].notna().any():
+        av_lbl = row.get("AVWAP기준일") or "기준봉"
+        av_p = _safe_int(row.get("AVWAP현재가"))
+        av_g = _safe_float(row.get("AVWAP이격_%"))
+        av_hint = f" ({av_lbl} · {av_p:,}원 / 이격 {av_g:+.1f}%)" if av_p is not None and av_g is not None else f" ({av_lbl})"
+        show_avwap = st.checkbox(f"📌 AVWAP 표시{av_hint}", value=False, key=f"{key_prefix}_avwap_{code}")
 
     fig = make_subplots(
         rows=2, cols=1, shared_xaxes=True,
@@ -233,6 +247,11 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
         fig.add_trace(go.Scatter(
             x=cdf["date"], y=cdf["bb_lo"], mode="lines", name="볼린저 하단",
             line=dict(color="#8b929a", width=1.2, dash="dot"),
+        ), row=1, col=1)
+    if show_avwap and "avwap" in cdf.columns and cdf["avwap"].notna().any():
+        fig.add_trace(go.Scatter(
+            x=cdf["date"], y=cdf["avwap"], mode="lines", name="AVWAP(기준봉)",
+            line=dict(color="#7e57c2", width=2.0, dash="dashdot"),
         ), row=1, col=1)
 
     for field, label, color, dash in (
@@ -276,11 +295,19 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     st.plotly_chart(fig, use_container_width=True, key=f"{key_prefix}_{code}")
 
 
-st.markdown("### 📡 Korea Quant V8.5.0 Cloud")
+st.markdown("### 📡 Korea Quant V8.6.0 Cloud")
 st.caption("단일 100점 체계 · 확인된 데이터만 반영 · 부분 데이터는 확인 범위와 함께 표시")
 
 universe = tuple(KR_UNIVERSE)
 with st.sidebar:
+    st.header("⚖️ ATR 포지션 사이징")
+    st.caption("종목별 손절폭(ATR)에 맞춰 계좌 리스크를 균등하게 제어합니다.")
+    capital_man = st.number_input("총 투자금 (만 원)", min_value=100, max_value=500000, value=5000, step=500)
+    risk_pct_cfg = st.slider("1회 허용 리스크 (%)", min_value=0.25, max_value=3.0, value=1.0, step=0.25)
+    max_weight_cfg = st.slider("단일종목 최대 비중 (%)", min_value=10, max_value=50, value=25, step=5)
+    capital_krw = float(capital_man) * 10000.0
+    st.caption(f"1회 허용 손실: **{int(round(capital_krw * risk_pct_cfg / 100.0)):,}원** · 종목 상한 {int(round(capital_man * max_weight_cfg / 100.0)):,}만 원")
+    st.divider()
     st.header("관심종목 확장")
     st.caption(f"기본 {len(KR_UNIVERSE)}종목 + 추가 최대 45종목 CSV 업로드")
     st.download_button("추가 종목 CSV 양식", data="섹터,종목코드,시장,종목명\n".encode("utf-8-sig"), file_name="universe_template.csv", mime="text/csv")
@@ -292,24 +319,44 @@ with st.sidebar:
         except Exception as exc:
             st.error(f"추가 목록 미적용: {exc}")
 
-col_btn, col_info = st.columns([1.15, 1.85])
-with col_btn:
-    if st.button("🔄 지금 다시 스캔", use_container_width=True, type="primary"):
-        get_cached_scan_v850.clear()
+col_btn1, col_btn2, col_info = st.columns([1.05, 0.75, 1.7])
+with col_btn1:
+    if st.button("🔄 시세·점수 재스캔", use_container_width=True, type="primary"):
+        get_cached_scan_v860.clear()
+        st.rerun()
+with col_btn2:
+    if st.button("📰 뉴스 갱신", use_container_width=True):
+        get_cached_news_v860.clear()
+        get_cached_scan_v860.clear()
         st.rerun()
 
-with st.spinner(f"{len(universe)}종목 단일 100점 정밀 채점·수급·메인뉴스 스캔 중..."):
-    data = get_cached_scan_v850(universe)
+with st.spinner("뉴스 번들 확인 중 (15분 독립 캐시)..."):
+    news_bundle = get_cached_news_v860()
+with st.spinner(f"{len(universe)}종목 단일 100점 정밀 채점·수급·연계 스캔 중..."):
+    data = get_cached_scan_v860(universe, news_bundle)
 
 with col_info:
-    st.caption(f"업데이트: {data.get('updated_at', '-')}\n\n☁️ V8.5.0 · 19섹터 종목 정비 · 미국→한국 연계 순위(1~19위)·점수(100점) 도입 · 단일 100점 만점")
+    st.caption(
+        f"시세: {data.get('updated_at', '-')} · 뉴스: {data.get('news_updated_at', '-')}\n\n"
+        "☁️ V8.6.0 · 7모듈 고속분리 · ATR사이징 · 호가비용 · 개별RS · E(R) · AVWAP"
+    )
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
 corr = data.get("correlation", {})
+regime = data.get("market_regime", {}) or {}
+ma20_ok = regime.get("20일선상회종목수", "-")
+ma20_tot = regime.get("20일선평가종목수", "-")
+ma20_pct = regime.get("20일선상회비율_%")
+ma20_txt = f"{ma20_ok}/{ma20_tot} ({ma20_pct:.1f}% · {regime.get('시장체력판정', '-')})" if ma20_pct is not None else "미확인"
+vix_move = regime.get("일일기대변동폭_%")
+vix_move_txt = f"VIX÷16 기대변동 ±{vix_move:.2f}%" if vix_move is not None else "VIX÷16 미확인"
+univ20 = regime.get("유니버스20일평균_%")
+univ20_txt = f"유니버스 20일평균 {univ20:+.1f}%" if univ20 is not None else ""
 st.markdown(
     f'<div class="signal-box {sig_cls}">{_esc(sig)}<br>'
-    f'<span style="font-size:0.79rem;font-weight:500;">🔗 20일 NQ=F vs KOSPI 참고 상관: {_esc(corr.get("상관계수_20일", "-"))} ({_esc(corr.get("동조화판정", ""))})</span></div>',
+    f'<span style="font-size:0.79rem;font-weight:500;">📊 시장 체력(20일선 상회): <b>{_esc(ma20_txt)}</b> · {_esc(vix_move_txt)}{(" · " + _esc(univ20_txt)) if univ20_txt else ""}</span><br>'
+    f'<span style="font-size:0.77rem;font-weight:500;opacity:0.9;">🔗 20일 NQ=F vs KOSPI 참고 상관: {_esc(corr.get("상관계수_20일", "-"))} ({_esc(corr.get("동조화판정", ""))})</span></div>',
     unsafe_allow_html=True,
 )
 
@@ -392,7 +439,7 @@ elif not data.get("market_known"):
 
 coverage = data.get("coverage", {})
 with st.expander(f"ℹ️ 분석 상태 ({coverage.get('valid',len(df_kr))}/{coverage.get('total',len(df_all))}종목 · 수급 {coverage.get('investor',0)}종목)"):
-    st.caption("단일 100점 체계: 기술 75 + 개별수급 15 + 국내 섹터 순환 6 + 검증된 신규 미국 세션 4. 확인된 항목의 배점 합계를 분모로 100점 환산하며, 과열 감점은 별도 반영합니다. 미확인 항목은 0점으로 채우지 않습니다.")
+    st.caption("단일 100점 체계: 기술 70 + 개별RS 5 + 개별수급 15 + 국내 섹터 순환 6 + 검증된 신규 미국 세션 4. 확인된 항목의 배점 합계를 분모로 100점 환산하며, 과열 감점은 별도 반영합니다. 미확인 항목은 0점으로 채우지 않습니다.")
     if not failed.empty:
         st.dataframe(failed[["섹터", "종목명", "데이터상태"]], hide_index=True, use_container_width=True)
 
@@ -480,9 +527,12 @@ with tab_target:
             total_score = _safe_float(r.get("타깃종합점수"))
         total_text = f"{total_score:.1f}/100점" if total_score is not None else "미산정"
         penalty = _safe_int(r.get("과열감점"), 0)
+        rs20_v = _safe_float(r.get("종목RS20_%p"))
+        rs_txt = f"{rs20_v:+.1f}%p ({r.get('종목RS등급', '-')})" if rs20_v is not None else "미확인"
         breakdown = (
-            f"기술 {_fmt_part(r.get('기술점수75'), 75)} · 개별수급 {_fmt_part(r.get('수급점수15'), 15)} · "
-            f"섹터·미국 {_fmt_part(r.get('섹터점수10'), 10)} (확인 {r.get('섹터점수확인배점', 0)}/10) · 과열 {penalty}"
+            f"기술 {_fmt_part(r.get('기술점수70', r.get('기술점수75')), 70)} · 개별RS {_fmt_part(r.get('개별RS점수5'), 5)} · "
+            f"개별수급 {_fmt_part(r.get('수급점수15'), 15)} · 섹터·미국 {_fmt_part(r.get('섹터점수10'), 10)} "
+            f"(확인 {r.get('섹터점수확인배점', 0)}/10) · 과열 {penalty}"
         )
         pct_b = _safe_float(r.get("볼린저_%B"))
         vol_ratio = _safe_float(r.get("거래량배수"))
@@ -506,6 +556,17 @@ with tab_target:
             if link_rank_v is not None and link_score_v is not None
             else "미산정"
         )
+        pos_info = calculate_position_size(r.get("기준진입가"), stop_price, capital_krw, risk_pct_cfg, max_weight_cfg)
+        pos_text = (
+            f"권장 <b>{pos_info['권장주수']:,}주</b> ({pos_info['투입금액_원']//10000:,}만 · 비중 {pos_info['계좌비중_%']:.1f}%)"
+            if pos_info.get("가능") else "수량 미산정"
+        )
+        cost_warn_tags = []
+        if r.get("호가경계주의"):
+            cost_warn_tags.append(f"⚠️ 호가경계(1틱 {_safe_float(r.get('1틱비중_%'), 0.0):.2f}%)")
+        if r.get("비용비중경고"):
+            cost_warn_tags.append(f"⚠️ 비용/1R {_safe_float(r.get('비용대비1R비중_%'), 0.0):.0f}%")
+        cost_warn_html = (" · <span style='color:#d97706;font-weight:700;'>" + " ".join(cost_warn_tags) + "</span>") if cost_warn_tags else ""
 
         st.markdown(
             f"""
@@ -521,13 +582,12 @@ with tab_target:
                 <div class="card-meta">
                     배점: {breakdown}<br>
                     점수 범위: {_esc(coverage_text)}<br>
-                    20일선 <b>{_esc(r.get('20일선위'))}</b>({ma_text}) · 60일선 정배열 <b>{_esc(r.get('60일선정배열'))}</b> ·
-                    %B <b>{pct_text}</b> · 거래량 <b>{vol_text}</b> · 거래대금 {turnover:,}억<br>
+                    20일선 <b>{_esc(r.get('20일선위'))}</b>({ma_text}) · 60선정배열 <b>{_esc(r.get('60일선정배열'))}</b> ·
+                    %B <b>{pct_text}</b> · 거래량 <b>{vol_text}</b> · 대금 {turnover:,}억 · 20일RS <b>{_esc(rs_txt)}</b><br>
                     수급: <b>{_esc(r.get('수급상태상세', '수급 미확인'))}</b> · 미국연계: <b>{link_rank_text}</b> <span style='opacity:0.8;'>({_esc(r.get('연계등급', '-'))})</span>
                 </div>
                 <div class="card-plan">
-                    🛡️ 위험관리 참고: 손절 {stop_text} · 목표 1 {target_text} · 목표 2 {target2_text} · 손익비 {rr_text}
-                    <span style="color:#64748b;">(상세 기준은 아래 펼치기)</span>
+                    🛡️ 손절 {stop_text} · 목표1 {target_text} · 목표2 {target2_text} · 손익비 {rr_text} &nbsp;|&nbsp; ⚖️ {pos_text}{cost_warn_html}
                 </div>
             </div>
             """,
@@ -554,7 +614,23 @@ with tab_target:
                 p4.metric("목표 1 손익비", rr_text, str(r.get("리스크상태", "-")))
                 entry_price = _safe_int(r.get('기준진입가'))
                 atr_value = _safe_float(r.get('ATR14'))
-                st.caption(f"기준 진입가격: 최근 확정 종가 {f'{entry_price:,}원' if entry_price is not None else '미산정'} · ATR14 {atr_value if atr_value is not None else '-'}")
+                tick_w = _safe_int(r.get('호가단위_원'))
+                tick_p = _safe_float(r.get('1틱비중_%'))
+                est_c = _safe_float(r.get('예상왕복비용_%'))
+                c_1r = _safe_float(r.get('비용대비1R비중_%'))
+                st.caption(
+                    f"기준 진입가: {f'{entry_price:,}원' if entry_price is not None else '미산정'} · "
+                    f"ATR14: {atr_value if atr_value is not None else '-'} · "
+                    f"호가단위: {f'{tick_w:,}원({tick_p:.2f}%)' if tick_w is not None and tick_p is not None else '-'} · "
+                    f"예상왕복비용: {f'{est_c:.2f}% (1R 대비 {c_1r:.1f}%)' if est_c is not None and c_1r is not None else '-'}"
+                )
+                if pos_info.get("가능"):
+                    cap_note = " (단일종목 비중 상한 적용)" if pos_info.get("비중제한적용") else ""
+                    st.write(
+                        f"**⚖️ ATR 포지션 사이징 ({int(capital_man):,}만 원 · 리스크 {risk_pct_cfg:.2f}%):** "
+                        f"권장 **{pos_info['권장주수']:,}주** · 투입 약 **{pos_info['투입금액_원']:,}원** "
+                        f"(계좌 비중 **{pos_info['계좌비중_%']:.1f}%**) · 손절 시 예상손실 **{pos_info['예상손실_원']:,}원**{cap_note}"
+                    )
                 st.write(f"**손절 기준:** {r.get('손절기준', '-')} · 기준 지지선 {_safe_int(r.get('기준지지선'), 0):,}원" if _safe_int(r.get('기준지지선')) is not None else f"**손절 기준:** {r.get('손절기준', '-')}")
                 resistance_parts = []
                 for field, label in (("저항20일", "20일 고점"), ("저항60일", "60일 고점"), ("근접저항", "가까운 저항")):
@@ -759,10 +835,20 @@ with tab_supply:
                 "국내섹터최신성확인", "미국신규세션점수반영", "미국연계점수",
                 "최근한국후속반응", "최근매칭한국유니버스대비_%p", "순환단계", "수급확인"
             ]
-            st.dataframe(
-                sc_view[[c for c in sector_cols if c in sc_view.columns]],
-                hide_index=True, use_container_width=True,
-            )
+            sc_display = sc_view[[c for c in sector_cols if c in sc_view.columns]].copy()
+            if "섹터연계점수" in sc_display.columns:
+                sc_display["섹터연계점수"] = sc_display["섹터연계점수"].apply(
+                    lambda v: f"{float(v):.1f}" if (v is not None and pd.notna(v)) else "미장마감대기"
+                )
+            if "섹터연계순위" in sc_display.columns:
+                sc_display["섹터연계순위"] = sc_display["섹터연계순위"].apply(
+                    lambda v: f"{int(v)}위" if (v is not None and pd.notna(v)) else "-"
+                )
+            sc_display = sc_display.rename(columns={
+                "섹터연계점수": "장전신규연계(60점)",
+                "섹터연계순위": "장전연계순위",
+            })
+            st.dataframe(sc_display, hide_index=True, use_container_width=True)
             with st.expander("🔍 섹터 점수 세부 내역 및 순환매 상세"):
                 chosen = st.selectbox("섹터 선택", sc_view["섹터"].tolist(), key="supply_sector_detail")
                 rr = sc_view.loc[sc_view["섹터"] == chosen].iloc[0]
@@ -1009,12 +1095,12 @@ with tab_lab:
         )
 
     elif lab_mode == "🧪 단기 백테스트 (후순위)":
-        st.caption("신호일 확정 종가 평가 → 다음 거래일 시가 진입 → 1·3·5·10거래일 청산. 과거 투자자 수급·뉴스 스냅샷은 저장되어 있지 않으므로 기술 가격·거래량 점수만 검증합니다.")
+        st.caption("신호일 확정 종가 평가 → 다음 거래일 시가 진입 → 1·3·5·10거래일 청산 (2026 매도세·수수료·슬리피지 반영). 단순 승률 외 1R 기준 순기댓값 E(R), 누적 Net R, 손익분기 승률을 함께 계산합니다.")
         options = {r[1]: r for r in universe}
         with st.form("backtest_v82"):
             codes = st.multiselect("검증 종목 (최대 10개)", list(options), format_func=lambda k: f"{options[k][3]} ({k})", default=list(options)[:2], max_selections=10)
             threshold = st.slider("기술 패턴 환산 최소 점수 (100점 만점)", 0, 100, 70)
-            cost = st.number_input("왕복 비용 가정 (%)", min_value=0.0, max_value=5.0, value=0.3, step=0.05)
+            cost = st.number_input("왕복 비용 가정 (%) — 2026 국내 저비용 기준 0.33%", min_value=0.0, max_value=5.0, value=0.33, step=0.05)
             gap = st.number_input("다음날 최대 허용 갭 상승 (%)", min_value=0.0, max_value=20.0, value=5.0, step=0.5)
             submit = st.form_submit_button("백테스트 실행", use_container_width=True)
         if submit and codes:
