@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.3 — Scoring, Market-Cap Accumulation, Risk & Backtest Engine
+Korea Quant V8.6.4 — Scoring, Market-Cap Accumulation, Risk & Backtest Engine
 세부 배점 (100점 체계):
   ① 추세·이평선 구조 (20)
   ② 볼린저·스퀴즈 통합 (10)
@@ -147,7 +147,7 @@ def unavailable(item, reason):
         "예상왕복비용_%": None, "비용대비1R비중_%": None, "비용비중경고": False,
         "AVWAP기준일": None, "AVWAP현재가": None, "AVWAP이격_%": None,
         "손절폭경고": True, "리스크상태": "산정 불가", "리스크설명": reason,
-        "점수체계버전": "V8.6.3_SINGLE_100", "섹터점수확인배점": 0,
+        "점수체계버전": "V8.6.4_SINGLE_100", "섹터점수확인배점": 0,
         "점수커버리지_점": 0, "점수커버리지_%": 0.0,
         "점수기준범위": "산정 불가", "점수확인범위": "가격 데이터 미확인",
         "데이터상태": reason, "점수상세": [],
@@ -345,7 +345,7 @@ def _compute_anchored_vwap(high, low, close, volume, anchor_idx: int) -> pd.Seri
 
 
 def score_kr_history(item, df, inv=None, source="test", history_len=30):
-    """V8.6.3 단일 100점 정밀 채점 엔진:
+    """V8.6.4 단일 100점 정밀 채점 엔진:
     ① 추세 20 + ② 볼린저·스퀴즈 10 + ③ 거래량 15 + ④ 거래대금·시총대비 매집 15 (= 기본 60점)
     + ⑤ 개별RS 5 + ⑥ 개별수급 15 + ⑦ 미국·국내 섹터 통합연계 20 (미국12[미장마감후]+국내8)
     + ⑧ 단기 과열 감점 (0 ~ -15점).
@@ -654,7 +654,7 @@ def score_kr_history(item, df, inv=None, source="test", history_len=30):
         "기술점수60": tech_60, "기술점수70": tech_60, "기술점수75": tech_60, "기술환산점수": tech_100,
         "개별RS점수5": None, "종목RS20_%p": None, "종목RS5_%p": None, "종목RS등급": "미확인",
         "수급점수15": s6_temp if inv_ok else None, "섹터점수20": None, "섹터점수10": None, "과열감점": s8_pen,
-        "점수체계버전": "V8.6.3_SINGLE_100", "점수커버리지_점": 60,
+        "점수체계버전": "V8.6.4_SINGLE_100", "점수커버리지_점": 60,
         "점수커버리지_%": 60.0, "점수기준범위": "기술·자금 60/60 기준 임시 환산 (RS·수급·섹터 반영 전)",
         "점수확인범위": "기술·자금 60/60 · 개별RS·수급·미국·국내 섹터연계는 집계 후 반영",
         "패턴점수": prelim_score, "상태분류": status, "점수상세": details,

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.3 — Data Fetcher Module
+Korea Quant V8.6.4 — Data Fetcher Module
 HTTP Keep-Alive 세션 풀링, 미국 시세·이력 단일 통합 수집(중복 호출 80+건 제거),
 네이버 일봉·5중 수급 API, 미국 정규장·조기폐장 캘린더.
 안정화된 수집 레이어로 평소에는 수정할 필요가 없습니다.

@@ -1,5 +1,7 @@
-...........................                                              [100%]
-27 passed in 8.78s
+V8.6.4 offline validation
+...............................                                          [100%]
+31 passed in 12.16s
 
-Python compile: PASS (11 .py files).
-Live HTTP / Streamlit browser / actual investment returns: NOT TESTED.
+Python compileall: PASS (13 .py files)
+Streamlit runtime: NOT TESTED (not installed)
+Live APIs / actual market returns: NOT TESTED

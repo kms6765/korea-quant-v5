@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.3 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
+Korea Quant V8.6.4 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
 """
 import html
 from urllib.parse import urlparse
@@ -13,7 +13,7 @@ from v5_cloud_scanner import run_cloud_scan, fetch_all_news_bundle, KR_UNIVERSE,
 from delay_engine import compare_technical_trades
 
 st.set_page_config(
-    page_title="Korea Quant V8.6.3",
+    page_title="Korea Quant V8.6.4",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -79,12 +79,12 @@ st.markdown(
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def get_cached_news_v863() -> dict:
+def get_cached_news_v864() -> dict:
     return fetch_all_news_bundle()
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v863(universe, news_bundle: dict) -> dict:
+def get_cached_scan_v864(universe, news_bundle: dict) -> dict:
     return run_cloud_scan(universe, news_bundle=news_bundle)
 
 
@@ -226,9 +226,10 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     d3.metric("상태", delay.get("시차신호상태") or "미확인")
     st.caption(f"잠정점수: {delay.get('시차잠정점수') if delay.get('시차잠정점수') is not None else '-'} · 미반영 관찰 강도: {delay.get('시차관찰점수') if delay.get('시차관찰점수') is not None else '-'} · 워크포워드: {delay.get('시차워크포워드통과구간', 0)}/{delay.get('시차워크포워드유효구간', 0)} (잠정·관찰은 종목 배점 제외)")
     st.caption(f"관찰 기준일: {delay.get('시차관찰기준일') or '-'} · 신호: {delay.get('시차신호시각') or '-'} · 미국 배점 12점 이내 적용. 100점은 상승 확률이 아닙니다.")
+    st.caption(f"연구용 추세: {delay.get('흐름추세상태') or '-'} · 미국 추세점수 {delay.get('흐름미국추세점수')} · 미반영 점수 {delay.get('흐름미반영점수')} (배점 제외)")
     fig = make_subplots(
-        rows=3, cols=1, shared_xaxes=True,
-        vertical_spacing=0.045, row_heights=[0.60, 0.18, 0.22],
+        rows=4, cols=1, shared_xaxes=True,
+        vertical_spacing=0.035, row_heights=[0.50, 0.15, 0.17, 0.18],
     )
 
     if {"open", "high", "low", "close"}.issubset(cdf.columns):
@@ -293,12 +294,15 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     dh = pd.DataFrame(delay.get("시차이력", []))
     if not dh.empty and "시차관찰기준일" in dh:
         dh = dh.set_index("시차관찰기준일").reindex(cdf["date"].astype(str).tolist())
-        for field, label, color in (("시차미국강도", "미국 섹터 강도", "#d97706"), ("시차선행점수", "검증 시차점수", "#7c3aed"), ("시차관찰점수", "미반영 관찰 강도", "#0d9488")):
+        for field, label, color in (("시차미국강도", "미국 섹터 강도", "#d97706"), ("시차선행점수", "검증 시차점수", "#7c3aed"), ("시차관찰점수", "기존 관찰 강도", "#0d9488"), ("흐름미국추세점수", "미국 중기 추세(연구)", "#b45309"), ("흐름미반영점수", "격차 점수(연구)", "#0891b2")):
             if field in dh:
                 fig.add_trace(go.Scatter(x=cdf["date"], y=pd.to_numeric(dh[field], errors="coerce").tolist(),
                     name=label, mode="lines+markers", connectgaps=False, line=dict(color=color, width=2), marker=dict(size=4)), row=3, col=1)
+        for field, label, color in (("흐름미국5일상대_%p", "미국 5일 상대강도", "#d97706"), ("흐름한국5일상대_%p", "한국 직전 5일 상대강도", "#3979c6")):
+            if field in dh:
+                fig.add_trace(go.Scatter(x=cdf["date"], y=pd.to_numeric(dh[field], errors="coerce").tolist(), name=label, mode="lines", connectgaps=False, line=dict(color=color,width=2)), row=4,col=1)
     fig.update_layout(
-        height=680,
+        height=840,
         margin=dict(l=6, r=6, t=34, b=6),
         title=dict(text=f"{row.get('종목명', code)} ({code})", x=0.01, xanchor="left", font=dict(size=15)),
         xaxis_rangeslider_visible=False,
@@ -313,11 +317,13 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
     fig.update_yaxes(tickformat="~s", showgrid=True, gridcolor="#f2f2f2", row=2, col=1)
     fig.update_xaxes(type="category", nticks=9, showgrid=False, row=3, col=1)
     fig.update_yaxes(range=[0, 100], title_text="선행점수", gridcolor="#eeeeee", row=3, col=1)
+    fig.update_xaxes(type="category", nticks=9, showgrid=False, row=4, col=1)
+    fig.update_yaxes(title_text="5일 상대 %p", zeroline=True, gridcolor="#eeeeee", row=4, col=1)
     st.plotly_chart(fig, use_container_width=True, key=f"{key_prefix}_{code}")
     st.caption("하단선은 각 과거 거래일 개장 전에 산출 가능한 값만 표시합니다. 검증 부족·반영 완료·신호 만료 시 점수선은 공백입니다. 현재 관심종목 구성 기준의 탐색 결과입니다.")
 
 
-st.markdown("### 📡 Korea Quant V8.6.3 Cloud")
+st.markdown("### 📡 Korea Quant V8.6.4 Cloud")
 st.caption("단일 100점 체계 · 확인된 데이터만 반영 · 부분 데이터는 확인 범위와 함께 표시")
 
 universe = tuple(KR_UNIVERSE)
@@ -344,23 +350,23 @@ with st.sidebar:
 col_btn1, col_btn2, col_info = st.columns([1.05, 0.75, 1.7])
 with col_btn1:
     if st.button("🔄 시세·점수 재스캔", use_container_width=True, type="primary"):
-        get_cached_scan_v863.clear()
+        get_cached_scan_v864.clear()
         st.rerun()
 with col_btn2:
     if st.button("📰 뉴스 갱신", use_container_width=True):
-        get_cached_news_v863.clear()
-        get_cached_scan_v863.clear()
+        get_cached_news_v864.clear()
+        get_cached_scan_v864.clear()
         st.rerun()
 
 with st.spinner("뉴스 번들 확인 중 (15분 독립 캐시)..."):
-    news_bundle = get_cached_news_v863()
+    news_bundle = get_cached_news_v864()
 with st.spinner(f"{len(universe)}종목 단일 100점 정밀 채점·수급·연계 스캔 중..."):
-    data = get_cached_scan_v863(universe, news_bundle)
+    data = get_cached_scan_v864(universe, news_bundle)
 
 with col_info:
     st.caption(
         f"시세: {data.get('updated_at', '-')} · 뉴스: {data.get('news_updated_at', '-')}\n\n"
-        "☁️ V8.6.3 · 미국·국내 섹터 통합연계(미국12[유효시차]+국내8) · 시총대비 매집 패턴 · 9모듈 분리"
+        "☁️ V8.6.4 · 미국·국내 섹터 통합연계(미국12[유효시차]+국내8) · 시총대비 매집 패턴 · 10모듈 분리"
     )
 
 sig = data.get("index_signal", "")
@@ -957,18 +963,23 @@ with tab_supply:
             st.caption("1일차=미국 신호 이후 첫 한국 거래일. 학습 구간에서 한 시차를 선택하고 이후 검증 및 워크포워드 2구간 이상에서 확인. 이미 국내 반응이 발생한 신호는 제외합니다.")
             delay_table = pd.DataFrame([{"섹터": k, **{f: v.get(f) for f in ("시차선행점수", "시차유효일", "시차경과일", "시차검증통과", "시차점수반영", "시차검증개선_pp", "시차신호상태", "시차관찰기준일", "시차잠정점수", "시차관찰점수", "시차추세지속일", "시차갱신유형", "시차장기표본수", "시차기본검증통과", "시차워크포워드유효구간", "시차워크포워드통과구간", "시차미국20일상대_%p", "ETF구성상태", "ETF가중표본수", "ETF가중1일_%", "ETF가중5일_%", "ETF가격20일_%", "ETF가격비중커버리지_%")}} for k,v in delay_map.items()])
             st.dataframe(delay_table.sort_values("시차선행점수", ascending=False, na_position="last"), hide_index=True, use_container_width=True)
+            flow_cols = ["흐름미국추세점수","흐름추세상태","흐름미국5일상대_%p","흐름한국5일상대_%p","흐름격차Z","흐름미반영점수","흐름누적선택기간","흐름누적검증통과","흐름지연선택기간","흐름지연검증통과","흐름누적통과구간","흐름지연통과구간","흐름배점반영"]
+            st.markdown("**신규 연구: 중기 추세 · 누적/지연 후속 반응**")
+            st.caption("첫날 미반영 이후는 첫날 강세 기준 미충족 시 2일차부터의 종가 수익률입니다. 0.2%p 비용 가정·워크포워드 검증. 기존에 검토한 기간을 재사용하므로 신규 점수는 실제 배점 제외.")
+            st.dataframe(pd.DataFrame([{"섹터":k, **{f:v.get(f) for f in flow_cols}} for k,v in delay_map.items()]),hide_index=True,use_container_width=True)
             all_rows = []
             for sector, info in delay_map.items():
                 base = {"섹터":sector, **{k:info.get(k) for k in ("시차검증통과","시차유효일","시차신호상태","시차장기표본수","시차선행점수","시차잠정점수","시차관찰점수","ETF구성상태","ETF가중표본수")}}
+                base.update({f:info.get(f) for f in flow_cols})
                 all_rows.append({**base,"유형":"요약"})
                 for item in info.get("시차일별검증", []):
                     for part in ("학습","검증"):
                         all_rows.append({**base,"유형":"정확시차","시차":item["시차"],"구간":part,**item[part]})
-                for key, label in (("시차누적검증","누적반응"),("시차워크포워드","워크포워드")):
+                for key, label in (("시차누적검증","누적반응"),("시차워크포워드","워크포워드"),("흐름검증상세","흐름연구")):
                     all_rows.extend({**base,"유형":label,**r} for r in info.get(key,[]))
-            st.download_button("전체 섹터 통합 시차 검증 CSV", pd.DataFrame(all_rows).to_csv(index=False).encode("utf-8-sig"), "lead_lag_all_v863.csv", "text/csv")
+            st.download_button("전체 섹터 통합 시차 검증 CSV", pd.DataFrame(all_rows).to_csv(index=False).encode("utf-8-sig"), "lead_lag_all_v864.csv", "text/csv")
             st.caption("ETF 구성 이력 CSV가 있으면 미국 소재 기업의 비중가중 강도를 별도 관찰합니다. ETF 관찰값은 종목 배점에 미반영합니다.")
-            delay_sector = st.selectbox("정확 시차 검증 상세 섹터", list(delay_map), key="delay_sector_v863")
+            delay_sector = st.selectbox("정확 시차 검증 상세 섹터", list(delay_map), key="delay_sector_v864")
             selected_delay = delay_map[delay_sector]
             rows_delay = []
             for item in selected_delay.get("시차일별검증", []):
@@ -982,6 +993,8 @@ with tab_supply:
                 st.info("정확 시차 검증에 필요한 데이터가 부족합니다.")
             st.markdown("**누적 후속 반응 (진단용)**")
             st.dataframe(pd.DataFrame(selected_delay.get("시차누적검증", [])), hide_index=True, use_container_width=True)
+            st.markdown("**신규 연구: 누적 및 첫날 미반영 이후 검증**")
+            st.dataframe(pd.DataFrame(selected_delay.get("흐름검증상세", [])),hide_index=True,use_container_width=True)
             st.markdown("**워크포워드 검증 (순차 평가)**")
             st.dataframe(pd.DataFrame(selected_delay.get("시차워크포워드", [])), hide_index=True, use_container_width=True)
         if leaders.empty:
@@ -1156,7 +1169,7 @@ with tab_lab:
             st.download_button(
                 "진단 문제 목록 CSV",
                 issues.to_csv(index=False).encode("utf-8-sig"),
-                "korea_quant_v863_issues.csv",
+                "korea_quant_v864_issues.csv",
                 "text/csv",
                 use_container_width=True,
             )
@@ -1164,7 +1177,7 @@ with tab_lab:
             st.download_button(
                 "영역별 진단 CSV",
                 categories.to_csv(index=False).encode("utf-8-sig"),
-                "korea_quant_v863_data_health.csv",
+                "korea_quant_v864_data_health.csv",
                 "text/csv",
                 use_container_width=True,
             )

@@ -4,9 +4,10 @@ Fixed exploratory thresholds, not a calibrated probability or a profit backtest.
 import numpy as np
 import pandas as pd
 import exchange_calendars as xc
+from flow_research import FIELDS as FLOW_FIELDS, trend_series, gap_history, validate_windows
 
 LAGS = range(1, 6)
-FIELDS = ('시차선행점수','시차검증통과','시차점수반영','시차유효일','시차경과일','시차신호상태','시차신호시각','시차관찰기준일','시차검증개선_pp','시차미국강도','시차국내누적초과_%p','시차직전국내기준일','시차잠정점수','시차관찰점수','시차추세지속일','시차갱신유형','시차워크포워드통과','시차워크포워드유효구간','시차워크포워드통과구간','시차장기표본수','시차미국20일상대_%p','시차기본검증통과')
+FIELDS = ('시차선행점수','시차검증통과','시차점수반영','시차유효일','시차경과일','시차신호상태','시차신호시각','시차관찰기준일','시차검증개선_pp','시차미국강도','시차국내누적초과_%p','시차직전국내기준일','시차잠정점수','시차관찰점수','시차추세지속일','시차갱신유형','시차워크포워드통과','시차워크포워드유효구간','시차워크포워드통과구간','시차장기표본수','시차미국20일상대_%p','시차기본검증통과') + FLOW_FIELDS
 
 
 def _utc(t):
@@ -104,7 +105,7 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
     known US closes and earlier KR responses; a missing bar never shortens lag.
     """
     empty = dict.fromkeys(FIELDS)
-    empty.update({'시차검증통과': False, '시차점수반영': False, '시차신호상태': '데이터 부족', '시차이력': [], '시차일별검증': [], '시차누적검증': [], '시차워크포워드': []})
+    empty.update({'시차검증통과': False, '시차점수반영': False, '시차신호상태': '데이터 부족', '시차이력': [], '시차일별검증': [], '시차누적검증': [], '시차워크포워드': [], '흐름검증상세': [], '흐름배점반영':False})
     if us.empty or len(kr) < 2 or len(market) < 2:
         return empty
     now = _utc(asof)
@@ -180,6 +181,8 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
     ret[~valid_kr] = np.nan; ex[~valid_kr] = np.nan
     age = np.zeros(len(days), dtype=int); eligible = np.zeros(len(days), dtype=bool); neutral = eligible.copy()
     states = []
+    trend, trend_state = trend_series(rel,absolute,b1,b3,b5)
+    us5 = np.full(len(days),np.nan)
     for i, op in enumerate(opens):
         cutoff = min(op, now)
         j = u.index.searchsorted(cutoff, side='left')-1
@@ -190,6 +193,9 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
         states.append(state)
         if j < 0 or expected_j < 0 or u.index[j] != closes_us[expected_j] or not known.iloc[j]:
             continue
+        us5[i] = rel[5].iloc[j]
+        state['흐름미국추세점수'] = round(float(trend.iloc[j]),1) if pd.notna(trend.iloc[j]) else None
+        state['흐름추세상태'] = trend_state.iloc[j] if pd.notna(trend_state.iloc[j]) else None
         state['시차미국강도'] = round(float(strength.iloc[j]/45*100),1)
         state['시차추세지속일'] = int(streak.iloc[j])
         state['시차미국20일상대_%p'] = round(float(rel[20].iloc[j]),3) if pd.notna(rel[20].iloc[j]) else None
@@ -224,6 +230,7 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
         eligible[i] = True
         state['시차신호상태'] = '미반영 관찰'
         state['_momentum'] = float(strength.iloc[event])
+    gaps = gap_history(us5,ret,bm)
     history = []
     for i, state in enumerate(states):
         # A historical decision is computed as it was before that day's KRX open.
@@ -247,6 +254,10 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
         if eligible[i]:
             status = ('유효 시차 도달' if age[i]==lag else '후속 시차 대기') if active else ('유효 시차 경과' if passed else '미검증 관찰')
         row = {k:v for k,v in state.items() if not k.startswith('_')}
+        row.update(gaps[i]); row['흐름배점반영']=False
+        # Missing latest US or KR session must not produce a gap signal.
+        if not np.isfinite(us5[i]) or i==0 or not valid_kr[i-1]:
+            row['흐름미반영점수']=None
         row.update({'시차잠정점수':None,'시차관찰점수':round(float(state['_momentum']/45*100),1) if eligible[i] else None,
                     '시차기본검증통과':base_pass,'시차워크포워드통과':wf_pass,'시차워크포워드유효구간':evaluable,'시차워크포워드통과구간':successful,
                     '시차장기표본수':int(np.isfinite(ret[:i]).sum()),'시차선행점수':score,'시차검증통과':passed,'시차점수반영':active,'시차유효일':lag,
@@ -270,6 +281,8 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
                 fold['검증시작일']=str(days[a].date()) if a<b else None
                 fold['검증종료일']=str(days[b-1].date()) if a<b else None
             row['시차누적검증'] = _cumulative_diagnostics(age,eligible,neutral,ret,bm,i)
+            research, detail = validate_windows(age,eligible,neutral,hit,ret,bm,i,coverage_ok,_metrics,_pass)
+            row.update(research); row['흐름검증상세']=detail
             return row
         # For charts, show historical scores only if the preceding completed bar existed.
         if i==0 or not valid_kr[i-1]:

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.3 Cloud Orchestrator — 9모듈 분리 & 고속 병렬 스캔 지휘자
+Korea Quant V8.6.4 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
 - 미국 시세+5년이력 단일 호출 통합 (Yahoo HTTP 요청 약 50% 절감)
 - HTTP Keep-Alive 연결 풀링 + 독립 뉴스 캐시(news_bundle) 연동
 - 시장 국면 브레드스(91종목 중 20일선 상회 비율) & VIX÷16 일일 기대변동폭 계산
@@ -276,7 +276,7 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         asof=datetime.now(KST),
     )
     return {
-        "version": "V8.6.3 Cloud · 미국·국내 섹터 통합연계(미국 시차60%/국내40%) · 시총대비 매집 패턴",
+        "version": "V8.6.4 Cloud · 미국·국내 섹터 통합연계(미국 시차60%/국내40%) · 시총대비 매집 패턴",
         "data_quality": data_quality,
         "market_regime": market_regime,
         "us_market_status": us_session_status,
