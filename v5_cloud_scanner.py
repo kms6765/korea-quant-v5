@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V9.1.0 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
+Korea Quant V9.2.0 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
 - 미국 시세+5년이력 단일 호출 통합 (Yahoo HTTP 요청 약 50% 절감)
 - HTTP Keep-Alive 연결 풀링 + 독립 뉴스 캐시(news_bundle) 연동
 - 시장 국면 브레드스(91종목 중 20일선 상회 비율) & VIX÷16 일일 기대변동폭 계산
@@ -360,15 +360,17 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
     append_pattern_quality(data_quality,kr_rows,pattern_rows,pattern_status)
     from backtest_research import build_backtest, append_backtest_quality
     try:
-        backtest = build_backtest(pattern_ohlcv,regime_calendar,etf_pairs,asof)
+        backtest = build_backtest(pattern_ohlcv,regime_calendar,etf_pairs,asof,optimization=True)
     except Exception as exc:
         backtest={"backtest_status":f"연구 처리 실패: {type(exc).__name__}: {str(exc)[:160]}"}
     append_backtest_quality(data_quality,backtest)
+    from optimization_research import append_optimization_quality
+    append_optimization_quality(data_quality,backtest)
     return {
         **backtest,
         "pattern_rows":pattern_rows,"pattern_summary":pattern_summary,"pattern_status":pattern_status,"pattern_ohlcv":pattern_ohlcv,
         "integration_stats":integration_stats,"integration_pairs":integration_pairs,"integration_current":integration_current,"supply_observations":supply_observations,"integration_status":integration_status,
-        "version": "V9.1.0 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
+        "version": "V9.2.0 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
         "data_quality": data_quality,
         "etf_research":etf_research,"etf_comparison":etf_comparison,"etf_pairs":etf_pairs,
         "etf_holdings":etf_holdings,"etf_collection":etf_collection,"etf_archive":etf_archive,"etf_archive_status":etf_archive_status,

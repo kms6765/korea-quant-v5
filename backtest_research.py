@@ -149,10 +149,12 @@ def benchmark_curve(days,bars,start,end):
         curve[day]=sum(weights[c]*last[c] for c in cohort)
     return curve,len(cohort),missing
 
-def simulate(days,bars,candidates,strategy,mode,part,start,end):
+def simulate(days,bars,candidates,strategy,mode,part,start,end,hold_days=None,with_benchmark=True):
+    hold=HOLD[strategy] if hold_days is None else int(hold_days)
+    if hold<1:raise ValueError("hold_days must be positive")
     ix={d:i for i,d in enumerate(days)}; dates=days[start:end+1]
     cash=float(CAPITAL); positions={}; trades=[]; curve=[]; decisions=[]
-    bench,bn,bmiss=benchmark_curve(days,bars,start,end)
+    bench,bn,bmiss=benchmark_curve(days,bars,start,end) if with_benchmark else ({},0,0)
     selected=[x for x in candidates if x["전략"]==strategy and start<=ix[x["신호일"]] and ix[x["진입예정일"]]<=end]
     byday={}
     for x in selected:byday.setdefault(x["진입예정일"],[]).append(x)
@@ -161,7 +163,7 @@ def simulate(days,bars,candidates,strategy,mode,part,start,end):
         # Do not reuse proceeds of today's exits; avoid assumed intraday sequencing.
         for x in sorted(byday.get(day,[]),key=lambda q:q["종목코드"]):
             code=x["종목코드"]; reason=None
-            if i+HOLD[strategy]-1>end:reason="구간종료 근접"
+            if i+hold-1>end:reason="구간종료 근접"
             elif mode==MODES[1] and x["미국동시강세"] is not True:reason="미국 신호 미확인/미충족"
             elif code in positions:reason="중복보유"
             elif len(positions)>=SLOTS:reason="보유한도"
@@ -177,7 +179,7 @@ def simulate(days,bars,candidates,strategy,mode,part,start,end):
             if reason is not None:
                 decisions.append({"전략":strategy,"방식":mode,"구간":part,"종목코드":code,"신호일":x["신호일"],"진입예정일":day,"판정":reason});continue
             debit=qty*price*(1+fee);cash-=debit
-            positions[code]={**x,"entry":price,"qty":qty,"fee":fee,"debit":debit,"day":day,"expiry":i+HOLD[strategy]-1,"last":price,"rr":rr}
+            positions[code]={**x,"entry":price,"qty":qty,"fee":fee,"debit":debit,"day":day,"expiry":i+hold-1,"last":price,"rr":rr}
             decisions.append({"전략":strategy,"방식":mode,"구간":part,"종목코드":code,"신호일":x["신호일"],"진입예정일":day,"판정":"가상체결"})
         for code,p in list(positions.items()):
             bar=bars[code].loc[day,FIELDS].to_numpy(float)
@@ -196,7 +198,7 @@ def simulate(days,bars,candidates,strategy,mode,part,start,end):
     summary={"전략":strategy,"방식":mode,"구간":part,"시작일":dates[0],"종료일":dates[-1],"위험통과신호":len(selected),"체결수":sum(x["판정"]=="가상체결" for x in decisions),"청산수":len(trades),"미청산수":len(positions),"승률_%":float((net>0).mean()*100) if len(net) else None,"평균순수익률_%":float(net.mean()) if len(net) else None,"평균이익_%":float(net[net>0].mean()) if (net>0).any() else None,"평균손실_%":float(net[net<0].mean()) if (net<0).any() else None,"PF":float(pnl[pnl>0].sum()/-pnl[pnl<0].sum()) if (pnl<0).any() else None,"포트폴리오수익률_%":float((eq[-1]/CAPITAL-1)*100),"MDD_%":float(dd.min()*100),"평균종가보유비중_%":float(np.mean([x["보유비중_%"] for x in curve])),"기준선종목수":bn,"기준선누락종목일":bmiss,"비용전기준선수익률_%":(bench[dates[-1]]/CAPITAL-1)*100 if bench else None,"표본상태":"탐색적 비교" if len(net)>=30 and not positions else ("미청산 있음" if positions else "청산 30건 미만")}
     return summary,trades,curve,decisions
 
-def build_backtest(ohlcv,regime_calendar,etf_pairs,asof):
+def build_backtest(ohlcv,regime_calendar,etf_pairs,asof,optimization=False):
     days,bars,plans,candidates,diag=build_inputs(ohlcv,regime_calendar,etf_pairs,asof)
     split=int(len(days)*.7)
     summaries=[];trades=[];curves=[];decisions=[]
@@ -206,7 +208,14 @@ def build_backtest(ohlcv,regime_calendar,etf_pairs,asof):
                 a,b,c,d=simulate(days,bars,candidates,typ,mode,part,start,end)
                 summaries.append(a);trades.extend(b);curves.extend(c);decisions.extend(d)
     diag.update({"분할기준일":days[split],"패턴신호":len(plans),"위험통과":len(candidates),"비용가정":"0.23%+진입가 1틱, 절반씩 양방향","자금가정":"1억원, 최초자본 10%/종목, 최대10종목, 전략별 독립","범위":"가격 패턴+구조 위험+선택적 미국 동시강세; 과거 수급/매크로/뉴스/종합점수 미검증","편향":"현재 유니버스·기존 연구기간, 생존편향 및 공급원 수정 가능성","기준선":"구간 첫날 유효 시가 종목 동일비중 매수·보유, 비용 전, 누락 종가 직전 평가 유지; 노출 차이 주의","진입가정":"다음날 시가 조건부 체결 가정; 유효 OHLCV 봉만, 시가 체결 보장 없음","연속봉":"144개 연속 유효 OHLCV 요구 (현행 스캔보다 보수적); 달력 누락봉 대체 안 함"})
-    return {"backtest_summary":summaries,"backtest_trades":trades,"backtest_equity":curves,"backtest_decisions":decisions,"backtest_signals":plans,"backtest_diagnostics":[diag],"backtest_status":"탐색적 가격 기반 백테스트 · 실전 수익 검증 아님"}
+    extra={}
+    if optimization:
+        try:
+            from optimization_research import optimize
+            extra=optimize(days,bars,plans,etf_pairs)
+        except Exception as exc:
+            extra={"optimization_status":f"연구 처리 실패: {type(exc).__name__}: {str(exc)[:160]}"}
+    return {**extra,"backtest_summary":summaries,"backtest_trades":trades,"backtest_equity":curves,"backtest_decisions":decisions,"backtest_signals":plans,"backtest_diagnostics":[diag],"backtest_status":"탐색적 가격 기반 백테스트 · 실전 수익 검증 아님"}
 
 def append_backtest_quality(q,data):
     n=len(data.get("backtest_summary",[]))

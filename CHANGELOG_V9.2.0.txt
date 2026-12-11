@@ -1,0 +1,4 @@
+- Preserve V9.1 baseline and live entry/ranking; add independent 80-configuration research.
+- Fixed gross 2R and ATR stop hypotheses, alternate holding period, all five US filters.
+- Three chronological development subwindows, expanding prior-window selection, previous final-window replay.
+- Backtest-tab detail, review export, structure quality checks; no automatic deployment of candidate rules.

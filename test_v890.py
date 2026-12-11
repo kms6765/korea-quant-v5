@@ -35,7 +35,7 @@ def test_current_no_score_change_and_same_session():
     e['ETF기준시각']='2026-12-10 06:00 KST'; a,s=current_integration([r],{'000001':b},[l],[e],{},'2026-12-11 05:00Z'); assert a[0]['동시강세'] is None
 
 def test_export_and_quality():
-    z=ZipFile(BytesIO(build_zip({'integration_stats':[],'integration_pairs':[],'integration_current':[],'supply_observations':[],'integration_status':'연구 전용'}))); assert z.testzip() is None and 'integration_stats_v910.csv' in z.namelist() and 'supply_observations_v910.csv' in z.namelist(); q=append_integration_quality({},[],[],[],'연구 처리 실패'); assert q['요약']['WARN']==3
+    z=ZipFile(BytesIO(build_zip({'integration_stats':[],'integration_pairs':[],'integration_current':[],'supply_observations':[],'integration_status':'연구 전용'}))); assert z.testzip() is None and 'integration_stats_v920.csv' in z.namelist() and 'supply_observations_v920.csv' in z.namelist(); q=append_integration_quality({},[],[],[],'연구 처리 실패'); assert q['요약']['WARN']==3
 
 
 def test_d1_retains_original_common_sample_without_regime():
