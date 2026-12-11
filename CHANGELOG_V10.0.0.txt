@@ -1,0 +1,6 @@
+- V10.0.0 release contract and export identity.
+- Explicit storage configuration/authentication/read/checkpoint/initialization status and ledger counts; missing != zero.
+- Authenticated paper tab review download, ledger digest and archive consistency checks.
+- Read-only operational audit, source snapshot code and score comparison, separate operational and profit evidence.
+- Fixed seven accounts and all ranking, risk, research and trading policies retained.
+- No new dependency or live broker integration.

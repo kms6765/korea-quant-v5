@@ -1,11 +1,11 @@
 """Deployment identity checks; no strategy changes."""
-import hashlib,json,re
+import hashlib,json,re,csv
 from pathlib import Path
 from io import BytesIO
 from zipfile import ZipFile,BadZipFile
-RELEASE='V9.7.0'
-SUFFIX='v970'
-REVIEW_NAME='Korea_Quant_V970_Review.zip'
+RELEASE='V10.0.0'
+SUFFIX='v1000'
+REVIEW_NAME='Korea_Quant_V1000_Review.zip'
 ROOT=Path(__file__).resolve().parent
 class ReleaseError(RuntimeError):pass
 
@@ -14,10 +14,10 @@ def fingerprint(path):
 
 def verify_disk(root=ROOT):
     root=Path(root)
-    try: spec=json.loads((root/'release_manifest_v970.json').read_text(encoding='utf-8'))
-    except (OSError,ValueError) as exc:raise ReleaseError('release_manifest_v970.json 누락/오류 · 전체 소스 재업로드') from exc
+    try: spec=json.loads((root/'release_manifest_v1000.json').read_text(encoding='utf-8'))
+    except (OSError,ValueError) as exc:raise ReleaseError('release_manifest_v1000.json 누락/오류 · 전체 소스 재업로드') from exc
     if spec.get('release')!=RELEASE or not isinstance(spec.get('files'),dict):raise ReleaseError('릴리스 명세 불일치')
-    required={'app.py','v5_cloud_scanner.py','export_bundle.py','ledger_store.py','release_contract.py','scheduled_checkpoint.py','requirements.txt','rank_research.py','staged_research.py','decision_overview.py'}
+    required={'app.py','v5_cloud_scanner.py','export_bundle.py','ledger_store.py','release_contract.py','scheduled_checkpoint.py','requirements.txt','rank_research.py','staged_research.py','decision_overview.py','operations_audit.py'}
     if not required.issubset(spec['files']):raise ReleaseError('릴리스 명세 필수 파일 누락')
     bad=[]
     for name,expected in spec['files'].items():
@@ -42,7 +42,7 @@ def verify_review(raw,scan=None):
         with ZipFile(BytesIO(raw)) as z:
             names=z.namelist()
             if len(set(names))!=len(names) or z.testzip() is not None:raise ReleaseError('검증 ZIP 무결성 오류')
-            required={'manifest.txt','quant_snapshot.csv',f'persistence_status_{SUFFIX}.csv',f'korea_quant_{SUFFIX}_all_checks.csv',f'lead_lag_all_{SUFFIX}.csv','release_info.json'}
+            required={'manifest.txt','quant_snapshot.csv',f'persistence_status_{SUFFIX}.csv',f'korea_quant_{SUFFIX}_all_checks.csv',f'lead_lag_all_{SUFFIX}.csv','release_info.json',f'operations_audit_{SUFFIX}.csv'}
             missing=required-set(names)
             if missing:raise ReleaseError('검증 ZIP 필수 파일 누락: '+', '.join(sorted(missing)))
             bad=[n for n in names if (m:=re.search(r'_(v\d+)(?:_|\.)',n)) and m.group(1)!=SUFFIX]
@@ -51,5 +51,12 @@ def verify_review(raw,scan=None):
             info=json.loads(z.read('release_info.json'))
             if manifest.get('version')!=RELEASE or any(info.get(k)!=RELEASE for k in ('release','scanner_release','exporter_release')):raise ReleaseError('검증 ZIP 내부 릴리스 불일치')
             if info.get('scan')!=manifest.get('scan') or (scan is not None and manifest.get('scan')!=str(scan)):raise ReleaseError('검증 ZIP 스캔 시각 불일치')
+            records=list(csv.DictReader(z.read(f'persistence_status_{SUFFIX}.csv').decode('utf-8-sig').splitlines()))
+            if len(records)!=1:raise ReleaseError('저장 상태 행 개수 오류')
+            p=records[0];ledger=f'forward_ledger_{SUFFIX}.json'
+            if '인증완료' in p:
+                if ledger in names:
+                    if p.get('인증완료')!='True' or p.get('계좌초기화')!='True' or p.get('원장SHA256')!=hashlib.sha256(z.read(ledger)).hexdigest():raise ReleaseError('검증 ZIP 원장 인증/해시 불일치')
+                elif p.get('계좌초기화')=='True':raise ReleaseError('검증 ZIP 원장 누락')
     except (BadZipFile,KeyError,ValueError,UnicodeError) as exc:raise ReleaseError('검증 ZIP 읽기 오류') from exc
     return True

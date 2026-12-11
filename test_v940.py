@@ -79,4 +79,4 @@ def test_missing_bar_atomic_and_new_scan_recovery(tmp_path):
 def test_export_persistent_state():
     s=new_state(START);z=ZipFile(BytesIO(build_zip({'forward_state':s,'forward_summary':summary(s),'persistence_status':[{'상태':'저장 완료'}]})))
     assert z.testzip() is None
-    for n in ('persistence_status_v970.csv','forward_ledger_v970.json','forward_stock_observations_v970.csv','forward_etf_observations_v970.csv'):assert n in z.namelist()
+    for n in ('persistence_status_v1000.csv','forward_ledger_v1000.json','forward_stock_observations_v1000.csv','forward_etf_observations_v1000.csv'):assert n in z.namelist()

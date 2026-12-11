@@ -43,7 +43,7 @@ def test_empty_research_and_export():
     assert len(out['optimization_comparison'])==80 and len(out['optimization_folds'])==240
     assert len(out['optimization_walkforward'])==8 and len(out['optimization_replay'])==4
     assert not any(x['선정가능'] for x in out['optimization_comparison'])
-    z=ZipFile(BytesIO(build_zip(out)));assert z.testzip() is None and 'optimization_walkforward_v970.csv' in z.namelist()
+    z=ZipFile(BytesIO(build_zip(out)));assert z.testzip() is None and 'optimization_walkforward_v1000.csv' in z.namelist()
 
 def test_holding_override():
     days,f,base=_fixture(); f.loc[:,['open','high','low','close']]=[10000,10100,9900,10000]

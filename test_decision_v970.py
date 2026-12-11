@@ -29,4 +29,4 @@ def test_missing_signal_and_quality():
 def test_decision_export_and_release():
     s,p,e,f=fixtures();d=build_decision_overview([s],p,[e],[f],{},False,True,'PASS');raw=build_verified_review({**d,'release_id':RELEASE,'version':RELEASE+' Cloud','updated_at':'now','persistence_status':[{'상태':'저장소 인증 필요'}]});assert verify_review(raw);assert 'decision_overview.py' in verify_disk()['files']
     with ZipFile(BytesIO(raw)) as z:
-        assert 'decision_rows_v970.csv' in z.namelist() and 'decision_summary_v970.csv' in z.namelist() and 'forward_ledger_v970.json' not in z.namelist()
+        assert 'decision_rows_v1000.csv' in z.namelist() and 'decision_summary_v1000.csv' in z.namelist() and 'forward_ledger_v1000.json' not in z.namelist()
