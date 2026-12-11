@@ -1,0 +1,5 @@
+- Market regime calendar based on prior completed KR session; research-only comparisons by regime.
+- Simple home adds one line; separate Market Regime tab.
+- ETF current metadata identity checks and bounded short history enrichment; raw archive unchanged.
+- iShares quoted header handling and clearer parsing errors; issuer header aliases.
+- Diagnostic export adds five research files; existing 100-point ranking unchanged.

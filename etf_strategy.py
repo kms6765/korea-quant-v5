@@ -38,7 +38,8 @@ def _validate(rows, now):
     return f.to_dict('records')
 
 def parse_ishares(etf, text, now, source):
-    lines=text.lstrip('\ufeff').splitlines(); start=next(i for i,s in enumerate(lines) if s.startswith('Ticker,') and 'Weight (%)' in s)
+    lines=text.lstrip('\ufeff').splitlines(); start=next((i for i,line in enumerate(lines) if re.match(r'^\s*"?Ticker"?\s*,',line,re.I) and 'Weight (%)' in line),None)
+    if start is None: raise ValueError('iShares CSV 헤더 미확인 · HTML/리디렉션 또는 형식 변경')
     # Provider header carries holdings as-of, not publication time.
     day=None
     for line in lines[:start]:
@@ -60,9 +61,9 @@ def parse_first_trust(etf, text, now, source):
         d=pd.to_datetime(m.group(1),errors='coerce'); day=None if pd.isna(d) else str(d.date())
     for f in tables:
         if isinstance(f.columns,pd.MultiIndex): f.columns=[' '.join(map(str,c)) for c in f.columns]
-        cols={str(c).lower().strip():c for c in f.columns}
-        ticker=next((c for k,c in cols.items() if k in ('ticker','symbol','identifier')),None)
-        weight=next((c for k,c in cols.items() if '% of net assets' in k or '% of fund' in k or 'weight' in k or '% of portfolio' in k or 'net assets (%)' in k),None)
+        cols={re.sub(r'\s+',' ',str(c).lower()).strip():c for c in f.columns}
+        ticker=next((c for k,c in cols.items() if k in ('ticker','symbol','identifier','ticker symbol','security identifier')),None)
+        weight=next((c for k,c in cols.items() if '% of net assets' in k or '% of fund' in k or 'weight' in k or '% of portfolio' in k or 'net assets (%)' in k or 'portfolio weight' in k or '% of total' in k),None)
         name=next((c for k,c in cols.items() if 'name' in k or 'holding' in k or 'security' in k),None)
         if ticker is None or weight is None: continue
         for _,r in f.iterrows():
@@ -240,7 +241,9 @@ def compare_historical(etf, sector, histories, kr, benchmark, asof):
 def build_etf_research(links,histories,live_histories,quotes,holdings,kr_rows,charts,asof,extra_histories=None):
     from linkage_engine import _build_us_sector_basket_series,_build_kr_universe_benchmark,_build_sector_kr_return_series
     end=expected_us_close(asof); quote_map={q.get('티커'):q for q in quotes}; out=[]; all_stats=[]; pairs=[]; bench,_,_= _build_kr_universe_benchmark(charts)
-    prices={**live_histories,**(extra_histories or {})}
+    prices=dict(live_histories)
+    for symbol,h in (extra_histories or {}).items():
+        prices[symbol]=_series(prices.get(symbol)).combine_first(_series(h)).sort_index()
     idx=pd.DatetimeIndex(xc.get_calendar('XNYS').schedule.loc[(end-pd.Timedelta(days=45)).date():end.date(),'close']) if end is not None else pd.DatetimeIndex([],tz='UTC')
     for link in links:
         sec=link['섹터']; etf=US_SECTOR_CONFIG.get(sec,{}).get('etf',('',))[0]; e=_series(live_histories.get(etf)).reindex(idx); spy=_series(live_histories.get('SPY')).reindex(idx)
