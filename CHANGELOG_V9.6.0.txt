@@ -1,0 +1,6 @@
+- 단계별 6개 연구 방식, 3개 동점 정책, TOP5/10/20, 시장 국면별 비교.
+- 현금 슬롯 및 공통후보 결과 결측 처리.
+- 기존 점수/계좌/진입 정책 변경 없음.
+- 릴리스 및 export version V9.6.0, 해시 검증에 staged_research.py 추가.
+- 162 pytest passed, 1 existing Pandas warning. Actual V950 export replay: 8879 observations, 5616 daily policy rows, 540 summary rows, 624 matched baseline rows.
+- No live Streamlit/API/DB test, no independent future return validation.

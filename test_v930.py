@@ -57,5 +57,5 @@ def test_us_filter_preopen_only():
 
 def test_export():
     s=new_state(START);z=ZipFile(BytesIO(build_zip({'forward_state':s,'forward_summary':summary(s)})))
-    assert 'forward_ledger_v950.json' in z.namelist() and 'forward_summary_v950.csv' in z.namelist() and z.testzip() is None
-    assert load_state(z.read('forward_ledger_v950.json'))==s
+    assert 'forward_ledger_v960.json' in z.namelist() and 'forward_summary_v960.csv' in z.namelist() and z.testzip() is None
+    assert load_state(z.read('forward_ledger_v960.json'))==s
