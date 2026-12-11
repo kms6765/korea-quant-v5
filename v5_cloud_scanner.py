@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.11 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
+Korea Quant V8.7.0 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
 - 미국 시세+5년이력 단일 호출 통합 (Yahoo HTTP 요청 약 50% 절감)
 - HTTP Keep-Alive 연결 풀링 + 독립 뉴스 캐시(news_bundle) 연동
 - 시장 국면 브레드스(91종목 중 20일선 상회 비율) & VIX÷16 일일 기대변동폭 계산
@@ -10,7 +10,9 @@ from copy import deepcopy
 from score_policy import apply_flow_policy, apply_fixed_rank_basis
 from freshness import session_diagnostic, macro_diagnostics, expected_us_close, fmt, latest_valid
 from entry_review import review_entry
-from live_close import apply_live_overlay, PROVISIONAL
+from live_close import apply_live_overlay, quote_overlay, PROVISIONAL
+from etf_strategy import collect_holdings, archive_observations, extra_holdings_symbols, build_etf_research, append_etf_quality
+from data_fetcher import fetch_us_history
 from etf_engine import load_holdings, holdings_symbols, etf_observation
 from datetime import datetime
 
@@ -85,6 +87,7 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
 
     with ThreadPoolExecutor(max_workers=12) as ex:
         fut_night = ex.submit(fetch_kospi_night_futures)
+        fut_etf = ex.submit(collect_holdings, [cfg["etf"][0] for cfg in US_SECTOR_CONFIG.values()])
         fut_news = ex.submit(fetch_all_news_bundle) if news_bundle is None else None
 
         # 단일 호출로 시세 + 5년이력을 동시에 가져와 Yahoo 호출 수 절반 감축
@@ -116,6 +119,15 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         kr_results = [f.result() for f in fut_kr_items]
         night_row = fut_night.result()
         resolved_news = news_bundle if news_bundle is not None else fut_news.result()
+        try: etf_holdings, etf_collection = fut_etf.result()
+        except Exception as exc:
+            etf_holdings=[]; etf_collection=[{"ETF":cfg["etf"][0],"구성수집상태":"미수집","상세":f"ETF 연구 수집 실패: {type(exc).__name__}: {str(exc)[:120]}"} for cfg in US_SECTOR_CONFIG.values()]
+        etf_extra = {sym: ex.submit(fetch_us_history,sym) for sym in extra_holdings_symbols(etf_holdings,histories)}
+        etf_extra_histories={}
+        for sym,f in etf_extra.items():
+            try: etf_extra_histories[sym]=f.result()
+            except Exception: pass # missing member is counted in price coverage
+    etf_archive, etf_archive_status=archive_observations(etf_holdings)
 
     kr_main_rows = resolved_news.get("kr_main_news", [])
     us_news_rows = resolved_news.get("us_news", [])
@@ -244,6 +256,11 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         members=['SPY']+[sym for sym,_ in US_SECTOR_CONFIG.get(link.get('섹터'),{}).get('leaders',[])]
         link['미국종가수집출처']=' · '.join(f'{sym}: {quote_sources.get(sym) or "미기록"}' for sym in members)
         link.update(etf_observation(SECTOR_TO_US_ETF.get(link["섹터"], ""), holdings, histories, holdings_status))
+    live_etf_histories,_,_=quote_overlay(histories,us_rows,asof)
+    try:
+        etf_research, etf_comparison, etf_pairs = build_etf_research(links,histories,live_etf_histories,us_rows,etf_holdings,kr_rows,charts_map,asof,etf_extra_histories)
+    except Exception as exc:
+        etf_research=[{"섹터":lk["섹터"],"ETF":SECTOR_TO_US_ETF.get(lk["섹터"]),"ETF연구배점반영":False,"ETF연구상태":f"연구 처리 실패: {type(exc).__name__}: {str(exc)[:160]}"} for lk in links]; etf_comparison=[]; etf_pairs=[]
     us_sector_leaders = build_us_sector_leaders(histories, links)
     us_leader_map = {row.get("섹터"): row for row in us_sector_leaders}
     for link in links:
@@ -313,9 +330,12 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         news_diagnostics=news_diagnostics,
         asof=datetime.now(KST),
     )
+    append_etf_quality(data_quality,etf_research,etf_collection,etf_archive_status)
     return {
-        "version": "V8.6.11 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
+        "version": "V8.7.0 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
         "data_quality": data_quality,
+        "etf_research":etf_research,"etf_comparison":etf_comparison,"etf_pairs":etf_pairs,
+        "etf_holdings":etf_holdings,"etf_collection":etf_collection,"etf_archive":etf_archive,"etf_archive_status":etf_archive_status,
         "market_regime": market_regime,
         "us_freshness": freshness_rows,
         "us_expected_close": fmt(expected_us_close(asof)),

@@ -1,4 +1,4 @@
-"""Single-scan, reproducible diagnostics export (no network). V8.6.11."""
+"""Single-scan, reproducible diagnostics export (no network). V8.7.0."""
 from io import BytesIO
 from zipfile import ZipFile, ZIP_DEFLATED
 import pandas as pd
@@ -64,19 +64,22 @@ def build_zip(data):
     comparison=append_reason_column(snapshot.reindex(columns=comparison_cols), REASON_FIELDS)
     frames={
         'quant_snapshot.csv':snapshot,
-        'lead_lag_all_v8611.csv':pd.DataFrame(lead_rows(data.get('us_links',[]))),
-        'korea_quant_v8611_issues.csv':issues,
-        'korea_quant_v8611_all_checks.csv':checks,
-        'score_comparison_v8611.csv':comparison,
+        'lead_lag_all_v870.csv':pd.DataFrame(lead_rows(data.get('us_links',[]))),
+        'korea_quant_v870_issues.csv':issues,
+        'korea_quant_v870_all_checks.csv':checks,
+        'score_comparison_v870.csv':comparison,
     }
-    if 'us_freshness' in data: frames['us_ticker_freshness_v8611.csv']=pd.DataFrame(data['us_freshness'])
-    if 'macro_checks' in data: frames['market_risk_v8611.csv']=pd.DataFrame(data['macro_checks'])
+    if 'us_freshness' in data: frames['us_ticker_freshness_v870.csv']=pd.DataFrame(data['us_freshness'])
+    if 'macro_checks' in data: frames['market_risk_v870.csv']=pd.DataFrame(data['macro_checks'])
+    for key in ("etf_research","etf_comparison","etf_pairs","etf_holdings","etf_collection","etf_archive"):
+        if key in data: frames[f"{key}_v870.csv"]=pd.DataFrame(data[key])
     out=BytesIO()
     with ZipFile(out,'w',ZIP_DEFLATED) as z:
         for name,frame in frames.items():
             z.writestr(name,frame.to_csv(index=False).encode('utf-8-sig'))
         z.writestr('manifest.txt',(
-            f"version=V8.6.11\nscan={data.get('updated_at')}\n"
+            f"version=V8.7.0\nscan={data.get('updated_at')}\n"
+            "ETF research is comparison only; current holdings observation never backfilled. ETF archive local; export for durable backup. Historical comparison is close-to-close excess return, not executable P&L.\n"
             "Experimental flow ranking; no profit validation.\nRecovered close returns may use raw daily closes or regular-session final 1-minute prices corroborated with Yahoo close-time quotes; see source and observation time in freshness CSV. Same provider, not an independent exchange confirmation.\n"
             "Quote-only same-provider corroborated close may contribute current 5+3 base with explicit provisional quality; no historical research, lag bonus or home entry. Provider daily/minute-confirmed history remains separate.\nFixed 100-point candidate ranking; normalized score retained separately. Stale US base score is reference only. Existing stop/target unchanged. Conditional price ceiling is not an order price.\n"
             "Current target score: US sector 12 + domestic sector 8; legacy 60/40 and 100-point linkage columns are comparison-only.\n"

@@ -1,0 +1,7 @@
+- 신규 etf_strategy.py: 공급원별 구성 수집/관측 누적/추세·확산·거래량/동일시점 과거 연구/통합 진단.
+- data_fetcher.py: ETF 일봉 거래량 관측(추가 요청 없음).
+- v5_cloud_scanner.py: 제한된 추가 구성 가격 요청, 연구 분리, 수집 및 처리 실패 격리.
+- app.py: ETF 연구 탭, 상세 표 및 관측 이력 다운로드. 기존 홈 유지.
+- export_bundle.py: ETF 연구/비교/공통표본/구성/수집/누적 이력 6개 CSV 추가.
+- requirements: lxml, openpyxl 추가.
+- 기존 점수 및 진입 로직 유지; 릴리스 라벨 및 CSV 파일명 갱신.

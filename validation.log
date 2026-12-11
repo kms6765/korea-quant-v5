@@ -1,5 +1,6 @@
-........................................................................ [ 84%]
-.............                                                            [100%]
-85 passed in 13.79s
-Python compile: 27/27 PASS
-Replay: 69/69 quote-only candidates, 12 daily/minute inputs preserved, 19/19 sectors, 91/91 stock propagation with SYNTHETIC historical returns and domestic eligibility; actual latest quote data only. No historical mutation. Real network/browser untested.
+........................................................................ [ 75%]
+........................                                                 [100%]
+96 passed, 1 warning in 15.49s
+
+Python compile: 29/29 PASS
+Actual Cloud browser and live provider requests: NOT RUN

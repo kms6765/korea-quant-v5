@@ -16,7 +16,7 @@ import requests
 import exchange_calendars as xc
 from requests.adapters import HTTPAdapter
 
-from universe import HEADERS, KST
+from universe import HEADERS, KST, US_SECTOR_CONFIG
 
 _NAVER_SEMAPHORE = threading.Semaphore(5)
 _THREAD_LOCAL = threading.local()
@@ -298,8 +298,9 @@ def fetch_us_chart_bundle(item: tuple) -> tuple[dict, pd.Series]:
     expected = expected_us_close(now) if sym != 'NQ=F' else None
     history = pd.Series(dtype=float, index=pd.DatetimeIndex([], tz='UTC'))
     quote = {"섹터": sec, "티커": sym, "명칭": nm, "현재가": None, "등락률_%": None, "상태": "ERR(조회실패)"}
-    notes=[]; observations=[]
+    notes=[]; observations=[]; volume_obs={}
     def get(host, span):
+        nonlocal volume_obs
         url=f"https://{host}.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&"
         if span=='explicit':
             # Do not rely on a relative range/cache boundary at the end of the US day.
@@ -312,6 +313,10 @@ def fetch_us_chart_bundle(item: tuple) -> tuple[dict, pd.Series]:
         response.raise_for_status()
         result=response.json()['chart']['result'][0]
         if expected is not None:
+            if sym in {cfg['etf'][0] for cfg in US_SECTOR_CONFIG.values()}:
+                from etf_strategy import daily_volume_observation
+                candidate=daily_volume_observation(result,now)
+                if candidate.get('ETF거래량') is not None and (not volume_obs or candidate.get('ETF거래량20일배수') is not None): volume_obs=candidate
             observations.append(daily_observation(result,expected,events_requested=True))
         return result
     try:
@@ -380,6 +385,7 @@ def fetch_us_chart_bundle(item: tuple) -> tuple[dict, pd.Series]:
         quote['원본응답별상태']=' | '.join(f"봉={o['원본마지막봉일']}·일반={o['원본최신일봉종가']}·수정={o['원본최신수정종가']}" for o in observations)
     else: quote['이력재수집상태']='선물 별도 참고'
     quote['이력수집상세']=' | '.join(notes) or '정상'
+    quote.update(volume_obs)
     return quote,history
 
 

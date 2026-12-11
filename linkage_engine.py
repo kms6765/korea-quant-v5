@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.11 — Unified US·KR Sector Linkage (US 60% / KR 40%) & Data Quality Module
+Korea Quant V8.7.0 — Unified US·KR Sector Linkage (US 60% / KR 40%) & Data Quality Module
 섹터 순환매, 개별종목 상대강도(RS 5점), 미국→한국 연계 100점·순위,
 종목/섹터 수급 랭킹, 단일 100점 최종 합산, 통합 데이터 품질 진단.
 """
@@ -2410,7 +2410,7 @@ def build_integrated_data_quality(
         aligned_bad=[]
         flow_map={r['섹터']:r for r in us_links}
         for r in kr_rows:
-            if r.get('점수체계버전')!='V8.6.11_FLOW_100_EXPERIMENTAL' or not finite(r.get('기술점수60')): continue
+            if r.get('점수체계버전')!='V8.7.0_FLOW_100_EXPERIMENTAL' or not finite(r.get('기술점수60')): continue
             lk=flow_map.get(r['섹터'],{})
             expected=lk.get('미국흐름배점12') if str(r.get('기준일'))==str(lk.get('미국흐름기준일')) else None
             actual=r.get('미국섹터배점12')
