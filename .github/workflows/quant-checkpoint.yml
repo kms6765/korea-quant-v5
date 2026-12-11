@@ -1,0 +1,117 @@
+name: Korea Quant - automatic paper checkpoint
+'on':
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'check = read only; scan = collect and settle'
+        required: true
+        default: check
+        type: choice
+        options:
+          - check
+          - scan
+  schedule:
+    - cron: '30 22 * * 0-4' # KST Mon-Fri 07:30
+    - cron: '15 7 * * 1-5'  # KST Mon-Fri 16:15
+    - cron: '30 9 * * 1-5'  # KST Mon-Fri 18:30
+permissions:
+  contents: read
+concurrency:
+  group: quant-paper-checkpoint
+  cancel-in-progress: false
+jobs:
+  checkpoint:
+    if: github.event_name == 'workflow_dispatch' || vars.QUANT_AUTOMATION_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Check remote ledger and optionally scan
+        env:
+          QUANT_SUPABASE_URL: ${{ secrets.QUANT_SUPABASE_URL }}
+          QUANT_SUPABASE_KEY: ${{ secrets.QUANT_SUPABASE_KEY }}
+          QUANT_RUN_MODE: ${{ github.event_name == 'schedule' && 'scan' || inputs.mode }}
+          QUANT_CRON: ${{ github.event.schedule }}
+        run: |
+          python - <<'PY'
+          import os, sys
+          import pandas as pd
+          import exchange_calendars as xc
+          import ledger_store, v5_cloud_scanner, export_bundle, scheduled_checkpoint
+          from forward_research import dump_state
+          from release_contract import verify_disk, verify_modules
+
+          def check_remote():
+              cfg = ledger_store.config()
+              if not cfg.get('QUANT_SUPABASE_URL') or not cfg.get('QUANT_SUPABASE_KEY'):
+                  raise ledger_store.StoreError('remote secrets missing')
+              store = ledger_store.open_store(cfg)
+              if not isinstance(store, ledger_store.SupabaseStore):
+                  raise ledger_store.StoreError('remote only')
+              rev, state = store.read()
+              if state is None:
+                  raise ledger_store.StoreError('restore existing ledger in Streamlit first')
+              size = len(dump_state(state))
+              print(f'remote OK; revision={rev}; accounts={len(state["accounts"])}; observations={len(state["observations"])}; ledger_bytes={size}; last_settled={state.get("last_session")}')
+              if size >= 70_000_000:
+                  print('::warning::Ledger is nearing the 100 MB application limit; migrate observations before further growth.')
+              return rev, state
+
+          def window(now, cron):
+              cal = xc.get_calendar('XKRX')
+              day = now.tz_convert('Asia/Seoul').strftime('%Y-%m-%d')
+              if not cal.is_session(day):
+                  return 'closed', None
+              opening, closing = cal.session_open(day), cal.session_close(day)
+              if cron == '30 22 * * 0-4':
+                  if not opening - pd.Timedelta(hours=3) <= now < opening:
+                      return 'missed', opening
+                  return 'ready', opening
+              if cron in ('15 7 * * 1-5', '30 9 * * 1-5'):
+                  if not closing + pd.Timedelta(minutes=30) <= now:
+                      return 'missed', None
+              elif cron:
+                  raise ValueError('unexpected cron')
+              return 'ready', None
+
+          def main():
+              verify_disk()
+              verify_modules(ledger_store, v5_cloud_scanner, export_bundle)
+              mode = os.environ.get('QUANT_RUN_MODE')
+              if mode not in ('check', 'scan'):
+                  raise ValueError('invalid mode')
+              rev, state = check_remote()
+              if mode == 'check':
+                  print('Read-only preflight completed; no scan or write.')
+                  return
+              status, deadline = window(pd.Timestamp.now(tz='UTC'), os.environ.get('QUANT_CRON', ''))
+              if status == 'closed':
+                  print('KRX closed; no scan or write.')
+                  return
+              if status == 'missed':
+                  print('::error::Scheduled window missed; no retroactive entry.')
+                  raise RuntimeError('scheduled window missed')
+              scheduled_checkpoint.main()
+              new_rev, new_state = check_remote()
+              if new_rev <= rev:
+                  print('::error::No new committed revision; inspect the run.')
+                  raise RuntimeError('no new revision')
+              if deadline is not None and pd.Timestamp.now(tz='UTC') >= deadline:
+                  print('::error::Pre-open deadline passed during scan; inspect the persisted result. No retroactive entry permitted.')
+                  raise RuntimeError('pre-open deadline passed')
+              print('Checkpoint persisted. Zero trades/plans can be a valid result.')
+
+          try:
+              main()
+          except Exception as exc:
+              # Never dump credentials, remote response bodies, or account data into logs.
+              print('Checkpoint failed: ' + type(exc).__name__, file=sys.stderr)
+              sys.exit(1)
+          PY
