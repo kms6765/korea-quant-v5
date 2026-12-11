@@ -84,7 +84,7 @@ def test_kr_close_publication_buffer_and_resistance_not_fake():
 
 def test_new_diagnostics_export():
     z=ZipFile(BytesIO(build_zip({'kr_all':[],'us_freshness':[{'티커':'SPY'}],'macro_checks':[{'티커':'^VIX'}]})))
-    assert z.testzip() is None and 'us_ticker_freshness_v960.csv' in z.namelist() and 'market_risk_v960.csv' in z.namelist()
+    assert z.testzip() is None and 'us_ticker_freshness_v970.csv' in z.namelist() and 'market_risk_v970.csv' in z.namelist()
 
 
 def test_rss_429_classification_and_retry_after(monkeypatch):

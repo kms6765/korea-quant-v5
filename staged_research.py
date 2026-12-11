@@ -1,4 +1,4 @@
-"""V9.6.0 exploratory stage ranking, matched observations; no live rank or orders."""
+"""V9.7.0 exploratory stage ranking, matched observations; no live rank or orders."""
 import numpy as np
 import pandas as pd
 

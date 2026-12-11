@@ -2,7 +2,7 @@
 Single-record optimistic concurrency; no automatic fallback on remote errors.
 Never log credentials or HTTP response bodies. Existing V930 schema is preserved.
 """
-MODULE_RELEASE = 'V9.6.0'
+MODULE_RELEASE = 'V9.7.0'
 import json, os, sqlite3
 from contextlib import closing
 from pathlib import Path

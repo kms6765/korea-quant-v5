@@ -1,10 +1,10 @@
-........................................................................ [ 44%]
-........................................................................ [ 88%]
-..................                                                       [100%]
+........................................................................ [ 43%]
+........................................................................ [ 86%]
+.......................                                                  [100%]
 =============================== warnings summary ===============================
 test_etf_v870.py::test_archive_preserves_whole_changed_snapshot
-  /mnt/data/work960/V9.6.0/etf_strategy.py:150: FutureWarning: The behavior of DataFrame concatenation with empty or all-NA entries is deprecated. In a future version, this will no longer exclude empty or all-NA columns when determining the result dtypes. To retain the old behavior, exclude the relevant entries before the concat operation.
+  /mnt/data/work970/V9.6.0/etf_strategy.py:150: FutureWarning: The behavior of DataFrame concatenation with empty or all-NA entries is deprecated. In a future version, this will no longer exclude empty or all-NA columns when determining the result dtypes. To retain the old behavior, exclude the relevant entries before the concat operation.
     combined=pd.concat([old[COLS],new],ignore_index=True); combined['weight_pct']=pd.to_numeric(combined.weight_pct,errors='raise')
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-162 passed, 1 warning in 19.01s
+167 passed, 1 warning in 18.15s

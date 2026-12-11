@@ -13,8 +13,8 @@ def scan():
 def test_verified_export_locked_account():
     raw=build_verified_review(scan());assert verify_review(raw,scan()['updated_at'])
     with ZipFile(BytesIO(raw)) as z:
-        assert 'persistence_status_v960.csv' in z.namelist()
-        assert 'forward_ledger_v960.json' not in z.namelist()
+        assert 'persistence_status_v970.csv' in z.namelist()
+        assert 'forward_ledger_v970.json' not in z.namelist()
         assert json.loads(z.read('release_info.json'))['scanner_release']==RELEASE
 
 def test_old_scan_and_missing_storage_status():
@@ -33,7 +33,7 @@ def test_modules_and_file_manifest(tmp_path):
     verify_modules(export_bundle,ledger_store,v5_cloud_scanner)
     with pytest.raises(ReleaseError,match='export_bundle'):verify_modules(SimpleNamespace(__name__='export_bundle',MODULE_RELEASE='V9.3.0'))
     spec=verify_disk();root=Path(__file__).parent
-    (tmp_path/'release_manifest_v960.json').write_text(json.dumps(spec))
+    (tmp_path/'release_manifest_v970.json').write_text(json.dumps(spec))
     for name in spec['files']:(tmp_path/name).write_bytes((root/name).read_bytes())
     verify_disk(tmp_path)
     (tmp_path/'export_bundle.py').write_text('old module')
