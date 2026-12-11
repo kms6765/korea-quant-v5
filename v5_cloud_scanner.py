@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.9.0 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
+Korea Quant V9.0.0 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
 - 미국 시세+5년이력 단일 호출 통합 (Yahoo HTTP 요청 약 50% 절감)
 - HTTP Keep-Alive 연결 풀링 + 독립 뉴스 캐시(news_bundle) 연동
 - 시장 국면 브레드스(91종목 중 20일선 상회 비율) & VIX÷16 일일 기대변동폭 계산
@@ -349,9 +349,19 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         integration_stats=[]; integration_pairs=[]; integration_current=[]; supply_observations=[]
         integration_status=f"연구 처리 실패: {type(exc).__name__}: {str(exc)[:160]}"
     append_integration_quality(data_quality,integration_current,supply_observations,integration_stats,integration_status)
+    from pattern_strategy import build_pattern_research, append_pattern_quality, historical_ohlcv
+    try:
+        pattern_rows, pattern_summary = build_pattern_research(kr_rows,charts_map,supply_observations,integration_current,regime_current,asof,market_risk,market_known)
+        pattern_ohlcv=historical_ohlcv(kr_rows,charts_map)
+        pattern_status="연구 전용 · 실제 배점/기존 진입 판정 불변"
+    except Exception as exc:
+        pattern_rows=[]; pattern_summary=[]; pattern_ohlcv=[]
+        pattern_status=f"연구 처리 실패: {type(exc).__name__}: {str(exc)[:160]}"
+    append_pattern_quality(data_quality,kr_rows,pattern_rows,pattern_status)
     return {
+        "pattern_rows":pattern_rows,"pattern_summary":pattern_summary,"pattern_status":pattern_status,"pattern_ohlcv":pattern_ohlcv,
         "integration_stats":integration_stats,"integration_pairs":integration_pairs,"integration_current":integration_current,"supply_observations":supply_observations,"integration_status":integration_status,
-        "version": "V8.9.0 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
+        "version": "V9.0.0 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
         "data_quality": data_quality,
         "etf_research":etf_research,"etf_comparison":etf_comparison,"etf_pairs":etf_pairs,
         "etf_holdings":etf_holdings,"etf_collection":etf_collection,"etf_archive":etf_archive,"etf_archive_status":etf_archive_status,

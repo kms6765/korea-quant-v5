@@ -1,0 +1,1 @@
+V9.0.0: independent pattern research, OHLC alignment and structural risk, market/supply/data gates, dedicated tab, raw completed OHLCV export. Existing scoring and entry gate preserved.\n

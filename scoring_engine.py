@@ -177,7 +177,7 @@ def analyze_kr_item(item):
         row["장기일봉시작일"] = str(df.index[0].date())
         row["장기일봉목표충족"] = len(df) >= 750
         if chart and len(df) > 180:
-            older = [{"date": str(d.date()), "close": float(r["종가"]), "volume": float(r["거래량"])}
+            older = [{"date": str(d.date()), "open": float(r.get("시가",np.nan)), "high": float(r.get("고가",np.nan)), "low": float(r.get("저가",np.nan)), "close": float(r["종가"]), "volume": float(r["거래량"])}
                      for d, r in df.iloc[:-180].iterrows()]
             chart = older + chart
         return row, chart

@@ -1,7 +1,15 @@
-V8.9.0
-........................................................................ [ 65%]
-......................................                                   [100%]
-110 passed, 1 warning in 17.19s
-Python compile: 34/34 PASS
-V880 real review replay: 14649 D1, 76 statistics matched; 54770 overlapping observations, 3800 comparisons, 2044 computed.
-Live API / browser / P&L not verified.
+Final pytest run: 117 passed, 1 FutureWarning (ETF archive pandas concat), exit 0.
+36 Python files compiled successfully.
+Earlier regression failure on missing historical OHLC corrected; older absent values remain NaN.
+Actual V890 snapshot: 364 pattern evaluations; 2 matched; no raw OHLC in input, no live P&L.
+Actual integration statistical comparison: 3800/3800 matched (counts and mean improvement).
+No live Streamlit/API run.
+
+.............................................                            [100%]
+=============================== warnings summary ===============================
+test_etf_v870.py::test_archive_preserves_whole_changed_snapshot
+  /mnt/data/work900/V8.9.0/etf_strategy.py:150: FutureWarning: The behavior of DataFrame concatenation with empty or all-NA entries is deprecated. In a future version, this will no longer exclude empty or all-NA columns when determining the result dtypes. To retain the old behavior, exclude the relevant entries before the concat operation.
+    combined=pd.concat([old[COLS],new],ignore_index=True); combined['weight_pct']=pd.to_numeric(combined.weight_pct,errors='raise')
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+117 passed, 1 warning in 16.66s

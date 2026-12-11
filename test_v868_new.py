@@ -50,4 +50,4 @@ def test_export_new_fields():
     r=row();r.update(review_entry(r)); z=ZipFile(BytesIO(build_zip({'kr_all':[r]})))
     assert z.testzip() is None
     f=pd.read_csv(z.open('quant_snapshot.csv')); assert '비용차감손익비' in f and '홈진입후보' in f
-    assert 'score_comparison_v890.csv' in z.namelist()
+    assert 'score_comparison_v900.csv' in z.namelist()

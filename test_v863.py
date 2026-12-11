@@ -82,3 +82,8 @@ def test_long_history_keeps_technical_180(monkeypatch):
     monkeypatch.setattr(se,'score_kr_history',score)
     row,chart=se.analyze_kr_item(('반도체','1','.KS','test'))
     assert row['장기일봉수']==800 and len(chart)==800
+    assert np.isnan(chart[0]['open'])  # absent historical OHLC must remain missing
+    df['시가']=df['종가']; df['고가']=df['종가']+2; df['저가']=df['종가']-2
+    row,chart=se.analyze_kr_item(('반도체','1','.KS','test'))
+    assert chart[0]['open']==100 and chart[0]['high']==102 and chart[0]['low']==98
+

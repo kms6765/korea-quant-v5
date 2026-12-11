@@ -66,12 +66,12 @@ def test_export_bundle_has_reason_columns_and_v870_names():
                        'data_quality':{},'updated_at':'2026-12-10 19:00 KST'})
     z=ZipFile(BytesIO(payload))
     assert z.testzip() is None
-    assert 'lead_lag_all_v890.csv' in z.namelist()
-    assert 'korea_quant_v890_issues.csv' in z.namelist()
+    assert 'lead_lag_all_v900.csv' in z.namelist()
+    assert 'korea_quant_v900_issues.csv' in z.namelist()
     snap=pd.read_csv(z.open('quant_snapshot.csv'))
     assert '미산정 사유' in snap.columns
     assert '시차선행점수' in snap['미산정 사유'].iloc[0]
-    lead=pd.read_csv(z.open('lead_lag_all_v890.csv'))
+    lead=pd.read_csv(z.open('lead_lag_all_v900.csv'))
     assert '미산정 사유' in lead.columns
 
 
