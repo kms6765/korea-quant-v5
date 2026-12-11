@@ -1,0 +1,7 @@
+V8.6.11
+- live_close.py: current-only close quote overlay; no training or lag bonus.
+- us_close_repair.py: matching response count.
+- data_fetcher.py: final minute price and difference diagnostics; prior session close selection for equity/ETF quote change.
+- freshness.py, score_policy.py, linkage_engine.py, v5_cloud_scanner.py: source and quality propagation, candidate-only gating, diagnostics.
+- app.py, entry_review.py, export_bundle.py: quality labels, simple home, export.
+- test_v8611.py: 11 additional tests; 85 total passing.

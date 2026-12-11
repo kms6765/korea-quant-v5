@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.10 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
+Korea Quant V8.6.11 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
 - 미국 시세+5년이력 단일 호출 통합 (Yahoo HTTP 요청 약 50% 절감)
 - HTTP Keep-Alive 연결 풀링 + 독립 뉴스 캐시(news_bundle) 연동
 - 시장 국면 브레드스(91종목 중 20일선 상회 비율) & VIX÷16 일일 기대변동폭 계산
@@ -10,6 +10,7 @@ from copy import deepcopy
 from score_policy import apply_flow_policy, apply_fixed_rank_basis
 from freshness import session_diagnostic, macro_diagnostics, expected_us_close, fmt, latest_valid
 from entry_review import review_entry
+from live_close import apply_live_overlay, PROVISIONAL
 from etf_engine import load_holdings, holdings_symbols, etf_observation
 from datetime import datetime
 
@@ -237,6 +238,7 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
 
     asof=datetime.now(KST)
     links = build_us_links(kr_rows, charts_map, histories, asof=asof)
+    accepted_close, close_quality = apply_live_overlay(links, histories, us_rows, asof)
     quote_sources={r.get('티커'):r.get('일봉수익률출처') for r in us_rows}
     for link in links:
         members=['SPY']+[sym for sym,_ in US_SECTOR_CONFIG.get(link.get('섹터'),{}).get('leaders',[])]
@@ -263,6 +265,9 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
     market_reason=' · '.join(f"{r['티커']} {r['측정값']} ({r['기준']}) {r['상태']}" for r in macro_checks)
     us_quote_lookup={r['티커']:r for r in us_rows}
     freshness_rows=[session_diagnostic(sym,histories.get(sym),asof,us_quote_lookup.get(sym)) for sym in sorted(histories) if sym!='NQ=F']
+    for r in freshness_rows:
+        r['현재분석수익률출처']=close_quality.get(r['티커'],'미산정')
+        r['현재분석보완수익률_%']=accepted_close.get(r['티커'])
     legacy_rows = deepcopy(kr_rows)
     apply_integrated_ranking(legacy_rows, links, event_scores, market_risk, market_known)
     apply_flow_policy(kr_rows, links)
@@ -278,6 +283,8 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         r['국내가격시점']='확정 일봉 기준 (장중 가격 아님)'
         if r.get('홈진입후보') and (not pd.notna(r.get('미국섹터배점12'))):
             r.update({'홈진입후보':False,'진입검토상태':'미국 데이터 확인 대기','진입검토사유':'최신 미국 배점 미확인 · 이전 점수 참고만'})
+        if r.get('홈진입후보') and r.get('미국배점품질')==PROVISIONAL:
+            r.update({'홈진입후보':False,'진입검토상태':'미국 일봉 확인 대기','진입검토사유':'마감시세 보완은 관심순위 전용 · 공급원 일봉 확인 전 진입 보류'})
         prev = old[str(r['종목코드'])]
         r['기존통합점수'] = prev.get('통합점수')
         r['기존최종우선순위'] = prev.get('최종우선순위')
@@ -307,7 +314,7 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         asof=datetime.now(KST),
     )
     return {
-        "version": "V8.6.10 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
+        "version": "V8.6.11 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
         "data_quality": data_quality,
         "market_regime": market_regime,
         "us_freshness": freshness_rows,

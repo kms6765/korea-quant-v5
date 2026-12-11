@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.10 — Unified US·KR Sector Linkage (US 60% / KR 40%) & Data Quality Module
+Korea Quant V8.6.11 — Unified US·KR Sector Linkage (US 60% / KR 40%) & Data Quality Module
 섹터 순환매, 개별종목 상대강도(RS 5점), 미국→한국 연계 100점·순위,
 종목/섹터 수급 랭킹, 단일 100점 최종 합산, 통합 데이터 품질 진단.
 """
@@ -2398,17 +2398,19 @@ def build_integrated_data_quality(
     # Actual new flow score is independent of the legacy lag gate.
     flow_known = [r for r in us_links if finite(r.get('미국흐름배점12'))]
     if any(r.get('미국흐름상태') is not None for r in us_links):
-        add('미국 산업 흐름 후보','최근 확정 미국 종가 배점 확보',f'{len(flow_known)}/{len(us_links)}',f'{len(us_links)}/{len(us_links)}','PASS' if len(flow_known)==len(us_links) else 'WARN','최근 확정 미국 종가의 추세 5·확산 3·시차 최대 2; 예약 2는 0점','확정 거래일·SPY·대표기업 커버리지 확인')
+        add('미국 산업 흐름 후보','최신 미국 분석 배점 확보(일봉/마감시세 보완 분리)',f'{len(flow_known)}/{len(us_links)}',f'{len(us_links)}/{len(us_links)}','PASS' if len(flow_known)==len(us_links) else 'WARN','추세 5·확산 3·시차 최대 2; 마감시세 보완 시 시차 0, 예약 0','확정 거래일·SPY·대표기업 커버리지 확인')
         broken=[]
         for r in flow_known:
             vals=[r.get(k) for k in ('미국추세배점5','미국확산배점3','미국시차배점2','미국미반영예약2')]
-            if (not all(finite(v) and 0<=float(v)<=cap for v,cap in zip(vals,(5,3,2,0))) or abs(sum(float(v) for v in vals)-float(r['미국흐름배점12']))>.01 or not r.get('미국확정종가시각')):
+            if (not all(finite(v) and 0<=float(v)<=cap for v,cap in zip(vals,(5,3,2,0))) or abs(sum(float(v) for v in vals)-float(r['미국흐름배점12']))>.01 or not (r.get('미국확정종가시각') or (r.get('미국배점품질')=='마감시세 보완 · 일봉 확인 대기' and r.get('미국배점기준시각') and float(vals[2])==0))):
                 broken.append(r.get('섹터','-'))
         add('미국 산업 흐름 후보','신규 배점 구성 및 범위',len(broken),0,'FAIL' if broken else 'PASS',str(broken) if broken else '확인 가능한 배점 합산 일치','추세와 확산 중복·예약점·합산 확인')
+        provisional=[r for r in flow_known if r.get('미국배점품질')=='마감시세 보완 · 일봉 확인 대기']
+        add('미국 산업 흐름 후보','마감시세 보완 배점',f'{len(provisional)}/{len(us_links)}','별도 품질 표시','WARN' if provisional else 'PASS','현재 분석 5+3점만 사용 · 과거 검증·시차·진입 제외','일봉 갱신 후 재스캔')
         aligned_bad=[]
         flow_map={r['섹터']:r for r in us_links}
         for r in kr_rows:
-            if r.get('점수체계버전')!='V8.6.10_FLOW_100_EXPERIMENTAL' or not finite(r.get('기술점수60')): continue
+            if r.get('점수체계버전')!='V8.6.11_FLOW_100_EXPERIMENTAL' or not finite(r.get('기술점수60')): continue
             lk=flow_map.get(r['섹터'],{})
             expected=lk.get('미국흐름배점12') if str(r.get('기준일'))==str(lk.get('미국흐름기준일')) else None
             actual=r.get('미국섹터배점12')

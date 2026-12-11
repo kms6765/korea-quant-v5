@@ -1,4 +1,4 @@
-"""V8.6.10 experimental live ranking; original V8.6.4 scoring is retained separately.
+"""V8.6.11 experimental live ranking; original V8.6.4 scoring is retained separately.
 A known weak US market is not missing. Fixed 12-point allocation: 5 trend,
 3 breadth, 2 legacy validated active lag, 2 reserved (zero until independent validation).
 No claim of calibrated probability or profitable strategy.
@@ -7,7 +7,7 @@ import math
 import numpy as np
 from missing_reasons import lag_missing_reason
 
-FIELDS = ('미국확정종가시각','미국추세배점5','미국확산배점3','미국시차배점2','미국미반영예약2','미국흐름배점12','미국흐름상태','미국종가잠정','미국흐름기준일', *(f'미국흐름{h}일상대_%p' for h in (1,3,5,10,20)), *(f'미국흐름{h}일확산_%' for h in (1,3,5)))
+FIELDS = ('미국배점품질','미국배점기준시각','미국보완티커수','미국최신커버리지','미국보완사유','미국확정종가시각','미국추세배점5','미국확산배점3','미국시차배점2','미국미반영예약2','미국흐름배점12','미국흐름상태','미국종가잠정','미국흐름기준일', *(f'미국흐름{h}일상대_%p' for h in (1,3,5,10,20)), *(f'미국흐름{h}일확산_%' for h in (1,3,5)))
 
 def finite(v):
     try: return math.isfinite(float(v))
@@ -45,12 +45,14 @@ def apply_flow_policy(rows, links):
         row['기존미국배점미반영사유']=("기존 전략의 유효한 미국→한국 시차 신호가 현재 활성화되지 않아 기존 미국 배점이 없음: "+lag_missing_reason({**row, **link})) if not finite(legacy) else "기존 전략의 미국 배점 반영"
         row['기존타깃점수']=row.get('타깃종합점수')
         row['기존점수커버리지']=row.get('점수커버리지_점')
-        row['점수체계버전']='V8.6.10_FLOW_100_EXPERIMENTAL'
+        row['점수체계버전']='V8.6.11_FLOW_100_EXPERIMENTAL'
         # US close is valid for live ranking even if KR close is stale, but never
         # combine with stale stock technical inputs. Prior KR date = latest completed session.
         aligned=(row.get('기준일') is not None and str(row['기준일'])==str(link.get('미국흐름기준일')))
         new=link.get('미국흐름배점12') if aligned else None
-        if not aligned: row['미국흐름상태']='국내 종목 기준일 불일치 · 미반영'
+        if not aligned:
+            row['미국흐름상태']='국내 종목 기준일 불일치 · 미반영'
+            row['미국배점품질']='미산정 · 국내 기준일 불일치'
         provisional=bool(link.get('미국종가잠정'))
         row['미국종가적용상태']=("최근 확정 미국 종가 사용 · 다음 한국장 전 미국장 추가 종가 가능(잠정 적용)" if provisional else "최근 확정 미국 종가 사용 · 다음 갱신 대기")
         if not aligned:
@@ -63,9 +65,14 @@ def apply_flow_policy(rows, links):
             row['미국배점미반영사유']=(f"추세 {float(link.get('미국추세배점5') or 0):.2f}/5 + 확산 {float(link.get('미국확산배점3') or 0):.2f}/3 + 시차 {lag_part:.2f}/2 반영. 예약 2점은 독립 검증 전 0점. 시차 설명: {lag_why}")
         row['미국미반영예약2사유']="지연 반응의 독립 검증이 완료되지 않아 예약 2점은 현재 0점으로 유지"
         row['미국시차배점2사유']=lag_missing_reason({**row, **link}) if not finite(link.get('미국시차배점2')) or float(link.get('미국시차배점2') or 0) == 0 else "검증된 활성 시차 신호에 따라 일부 배점 반영"
+        if finite(new) and link.get('미국배점품질')=='마감시세 보완 · 일봉 확인 대기':
+            row['미국종가적용상태']=link['미국배점품질']
+            row['미국배점미반영사유']=str(link.get('미국보완사유'))+' · '+row['미국배점미반영사유']
+            row['미국시차배점2사유']='일봉 확인 전 시차 배점 제외'
         tech=row.get('기술점수60')
         if not finite(tech):
             row['미국섹터배점12']=None
+            row['미국배점품질']='미산정 · 기술점수 부족'
             row['미국배점미반영사유']="국내 기술점수 60점이 산출되지 않아 미국 산업 점수도 종목 종합점수에 연결하지 않음"
             row['국내섹터배점8사유']="국내 기술점수 60점이 미산정되어 섹터 점수도 종목 종합점수에 연결하지 않음"
             row['미국배점구성요약']="기술점수 미산정으로 종목 종합점수 연결 보류"
@@ -125,7 +132,7 @@ def compare_flow_trades(trades, universe, delay_map):
 
 
 def apply_fixed_rank_basis(rows, links):
-    """V8.6.10 fixed-denominator candidate ranking; retain prior normalized score.
+    """V8.6.11 fixed-denominator candidate ranking; retain prior normalized score.
     A missing component stays missing, not weak; ranking cannot gain points from its absence.
     """
     lookup={r['섹터']:r for r in links}

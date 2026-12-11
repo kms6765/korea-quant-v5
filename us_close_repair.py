@@ -90,10 +90,10 @@ def recover_latest(observations, expected, asof):
     for o in reversed(valid):
         if o['원본최신일봉종가'] is not None and (not o['_has_adj'] or o['원본직전수정종가'] is not None):
             r=(o['원본최신일봉종가']/o['원본직전일봉종가']-1)*100
-            return r,None,'일반 일봉 종가 복구 · 수정종가 누락/수익률 변환 보완',o
+            return r,None,'일반 일봉 종가 복구 · 수정종가 누락/수익률 변환 보완',{**o,'마감시세일치응답수':len(valid)}
     # Quote-only: require two responses; keep as reference, not a daily bar.
     if len(valid)>=2:
-        o=valid[-1]
+        o={**valid[-1], '마감시세일치응답수':len(valid)}
         return None,(o['마감시세원본']/o['원본직전일봉종가']-1)*100,'정규장 마감 시세 확인 · 일봉 미확인(참고 전용)',o
     return None,None,'일봉 종가 미확인 · 마감 시세 교차 확인 부족',last
 

@@ -1,6 +1,5 @@
-........................................................................ [ 97%]
-..                                                                       [100%]
-74 passed in 15.05s
-
-Compile: 25/25 PASS
-Mock Yahoo responses; live Cloud/API not run.
+........................................................................ [ 84%]
+.............                                                            [100%]
+85 passed in 13.79s
+Python compile: 27/27 PASS
+Replay: 69/69 quote-only candidates, 12 daily/minute inputs preserved, 19/19 sectors, 91/91 stock propagation with SYNTHETIC historical returns and domestic eligibility; actual latest quote data only. No historical mutation. Real network/browser untested.

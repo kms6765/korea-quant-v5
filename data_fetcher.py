@@ -228,6 +228,17 @@ def _parse_yahoo_quote_from_result(item: tuple, result: dict) -> dict:
     stamp = pd.to_datetime(meta.get("regularMarketTime"), unit="s", utc=True)
     if pd.isna(stamp) or not -pd.Timedelta(minutes=5) <= pd.Timestamp.now(tz="UTC") - stamp <= pd.Timedelta(days=4):
         raise ValueError("quote stale or undated")
+    if meta.get('instrumentType') in ('EQUITY','ETF'):
+        try:
+            day=stamp.tz_convert('America/New_York').normalize().tz_localize(None)
+            cal=xc.get_calendar('XNYS')
+            prior=cal.previous_session(day)
+            raw=(result.get('indicators',{}).get('quote') or [{}])[0].get('close') or []
+            for ts,value in zip(result.get('timestamp') or [],raw):
+                bar_day=pd.to_datetime(ts,unit='s',utc=True).tz_convert('America/New_York').normalize().tz_localize(None)
+                if bar_day==prior and value is not None and np.isfinite(value) and value>0:
+                    prev=float(value); break
+        except (ValueError,TypeError,KeyError): pass
     chg = (price - prev) / prev * 100.0
     return {
         "섹터": sec, "티커": sym, "명칭": nm,
@@ -339,6 +350,12 @@ def fetch_us_chart_bundle(item: tuple) -> tuple[dict, pd.Series]:
                     r.raise_for_status(); minute=r.json()['chart']['result'][0]
                     ok,minute_reason=corroborate_minute_close(minute,expected,obs)
                     quote['분봉교차확인']=minute_reason
+                    mq=(minute.get('indicators',{}).get('quote') or [{}])[0].get('close') or []
+                    for i,stamp in enumerate(minute.get('timestamp') or []):
+                        if stamp==int((expected-pd.Timedelta(minutes=1)).timestamp()) and i<len(mq):
+                            quote['정규장마지막분봉종가']=mq[i]
+                    if quote.get('정규장마지막분봉종가') is not None:
+                        quote['분봉마감가격차']=round(float(obs['마감시세원본'])-float(quote['정규장마지막분봉종가']),6)
                     if ok:
                         repair=reference
                         quote['최신누락상세']='정규 일봉 누락 · 정규장 마지막 1분봉과 마감 시세 대조 복구'

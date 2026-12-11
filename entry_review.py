@@ -84,6 +84,6 @@ def sector_overview(rows, links):
         cumulative=truth(link.get('흐름누적검증통과'))
         selected=number(link.get('흐름누적선택기간'))
         output.append({'섹터':sector,'미국 /12':us,'국내 /8':kr,'합계 /20':round(us+kr,2) if us is not None and kr is not None else None,
-            '미국 추세':link.get('흐름추세상태','미확인'),'누적 연구':f'{int(selected)}일 · 검증 통과' if cumulative and selected is not None else '미통과/미선정',
+            '미국 배점 품질':link.get('미국배점품질') or '미확인','미국 추세':link.get('흐름추세상태','미확인'),'누적 연구':f'{int(selected)}일 · 검증 통과' if cumulative and selected is not None else '미통과/미선정',
             '시차 상태':link.get('시차신호상태','미확인'),'국내 배점 상태':'확인' if kr is not None else '미산정/종목 간 불일치'})
-    return pd.DataFrame(output,columns=['섹터','미국 /12','국내 /8','합계 /20','미국 추세','누적 연구','시차 상태','국내 배점 상태'])
+    return pd.DataFrame(output,columns=['섹터','미국 /12','국내 /8','합계 /20','미국 배점 품질','미국 추세','누적 연구','시차 상태','국내 배점 상태'])
