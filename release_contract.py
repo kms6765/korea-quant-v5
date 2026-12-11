@@ -3,9 +3,9 @@ import hashlib,json,re
 from pathlib import Path
 from io import BytesIO
 from zipfile import ZipFile,BadZipFile
-RELEASE='V9.4.1'
-SUFFIX='v941'
-REVIEW_NAME='Korea_Quant_V941_Review.zip'
+RELEASE='V9.5.0'
+SUFFIX='v950'
+REVIEW_NAME='Korea_Quant_V950_Review.zip'
 ROOT=Path(__file__).resolve().parent
 class ReleaseError(RuntimeError):pass
 
@@ -14,10 +14,10 @@ def fingerprint(path):
 
 def verify_disk(root=ROOT):
     root=Path(root)
-    try: spec=json.loads((root/'release_manifest_v941.json').read_text(encoding='utf-8'))
-    except (OSError,ValueError) as exc:raise ReleaseError('release_manifest_v941.json 누락/오류 · 전체 소스 재업로드') from exc
+    try: spec=json.loads((root/'release_manifest_v950.json').read_text(encoding='utf-8'))
+    except (OSError,ValueError) as exc:raise ReleaseError('release_manifest_v950.json 누락/오류 · 전체 소스 재업로드') from exc
     if spec.get('release')!=RELEASE or not isinstance(spec.get('files'),dict):raise ReleaseError('릴리스 명세 불일치')
-    required={'app.py','v5_cloud_scanner.py','export_bundle.py','ledger_store.py','release_contract.py','scheduled_checkpoint.py','requirements.txt'}
+    required={'app.py','v5_cloud_scanner.py','export_bundle.py','ledger_store.py','release_contract.py','scheduled_checkpoint.py','requirements.txt','rank_research.py'}
     if not required.issubset(spec['files']):raise ReleaseError('릴리스 명세 필수 파일 누락')
     bad=[]
     for name,expected in spec['files'].items():

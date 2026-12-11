@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V9.4.1 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
+Korea Quant V9.5.0 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
 - 미국 시세+5년이력 단일 호출 통합 (Yahoo HTTP 요청 약 50% 절감)
 - HTTP Keep-Alive 연결 풀링 + 독립 뉴스 캐시(news_bundle) 연동
 - 시장 국면 브레드스(91종목 중 20일선 상회 비율) & VIX÷16 일일 기대변동폭 계산
 """
-MODULE_RELEASE = 'V9.4.1'
+MODULE_RELEASE = 'V9.5.0'
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from score_policy import apply_flow_policy, apply_fixed_rank_basis
@@ -367,12 +367,14 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
     append_backtest_quality(data_quality,backtest)
     from optimization_research import append_optimization_quality
     append_optimization_quality(data_quality,backtest)
+    from rank_research import build_rank_research
+    rank_study=build_rank_research(pattern_ohlcv,etf_pairs,df_kr.to_dict(orient="records"),asof)
     return {
-        **backtest,
+        **backtest, **rank_study,
         "pattern_rows":pattern_rows,"pattern_summary":pattern_summary,"pattern_status":pattern_status,"pattern_ohlcv":pattern_ohlcv,
         "integration_stats":integration_stats,"integration_pairs":integration_pairs,"integration_current":integration_current,"supply_observations":supply_observations,"integration_status":integration_status,
         "release_id": MODULE_RELEASE,
-        "version": "V9.4.1 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
+        "version": "V9.5.0 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
         "data_quality": data_quality,
         "etf_research":etf_research,"etf_comparison":etf_comparison,"etf_pairs":etf_pairs,
         "etf_holdings":etf_holdings,"etf_collection":etf_collection,"etf_archive":etf_archive,"etf_archive_status":etf_archive_status,

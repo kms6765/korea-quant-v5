@@ -1,16 +1,9 @@
-V9.4.1 local validation
-........................................................................ [ 46%]
-........................................................................ [ 93%]
-..........                                                               [100%]
-=============================== warnings summary ===============================
-test_etf_v870.py::test_archive_preserves_whole_changed_snapshot
-  /mnt/data/work941/V9.4.1/etf_strategy.py:150: FutureWarning: The behavior of DataFrame concatenation with empty or all-NA entries is deprecated. In a future version, this will no longer exclude empty or all-NA columns when determining the result dtypes. To retain the old behavior, exclude the relevant entries before the concat operation.
-    combined=pd.concat([old[COLS],new],ignore_index=True); combined['weight_pct']=pd.to_numeric(combined.weight_pct,errors='raise')
+ct_tool_v2-2.8.66/artifact_tool/rpc/client.py", line 175, in call
+artifact_tool.rpc.client.RemoteError: Element ordering requires an owning element collection.
+........................................................................ [ 45%]
+........................................................................ [ 91%]
+..............                                                           [100%]
 
--- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-154 passed, 1 warning in 18.04s
-
-Python compile 47/47 PASS
-Release file hashes 29/29 PASS
-Actual uploaded V940-named V930 ZIP blocked: 검증 ZIP 필수 파일 누락: korea_quant_v941_all_checks.csv, lead_lag_all_v941.csv, persistence_status_v941.csv, release_info.json
-First run: 3 expected export filename/count assertions needed updating; final pass. No score/strategy or ledger schema changes. No live Streamlit/Supabase verification.
+158 passed, 1 warning in 21.77s
+49 Python files compiled.
+Actual V941 replay: 8879 observations, 42 summary rows.
