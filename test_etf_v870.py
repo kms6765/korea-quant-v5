@@ -61,7 +61,7 @@ def test_research_current_overlay_not_historical_and_export():
     links=[{'섹터':'반도체','미국추세배점5':2}]; r,stats,pairs=build_etf_research(links,h,live,[],[],[],{},NOW)
     assert r[0]['ETF추세배점5']>0 and r[0]['ETF현재품질'].startswith('마감시세') and r[0]['ETF비교기초배점8'] is None and not r[0]['ETF연구배점반영'] and not stats and not pairs
     assert all(s.index[-1]==d[-2] for s in h.values()); assert links==[{'섹터':'반도체','미국추세배점5':2}]
-    z=ZipFile(BytesIO(build_zip({'etf_research':r,'etf_collection':[],'etf_archive':[]}))); assert 'etf_research_v940.csv' in z.namelist() and z.testzip() is None
+    z=ZipFile(BytesIO(build_zip({'etf_research':r,'etf_collection':[],'etf_archive':[]}))); assert 'etf_research_v941.csv' in z.namelist() and z.testzip() is None
 
 
 def test_spdr_percent_cell_and_global_x_partial():

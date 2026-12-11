@@ -1,15 +1,16 @@
-V9.4.0 local validation
-........................................................................ [ 48%]
-........................................................................ [ 96%]
-.....                                                                    [100%]
+V9.4.1 local validation
+........................................................................ [ 46%]
+........................................................................ [ 93%]
+..........                                                               [100%]
 =============================== warnings summary ===============================
 test_etf_v870.py::test_archive_preserves_whole_changed_snapshot
-  /mnt/data/work940/V9.4.0/etf_strategy.py:150: FutureWarning: The behavior of DataFrame concatenation with empty or all-NA entries is deprecated. In a future version, this will no longer exclude empty or all-NA columns when determining the result dtypes. To retain the old behavior, exclude the relevant entries before the concat operation.
+  /mnt/data/work941/V9.4.1/etf_strategy.py:150: FutureWarning: The behavior of DataFrame concatenation with empty or all-NA entries is deprecated. In a future version, this will no longer exclude empty or all-NA columns when determining the result dtypes. To retain the old behavior, exclude the relevant entries before the concat operation.
     combined=pd.concat([old[COLS],new],ignore_index=True); combined['weight_pct']=pd.to_numeric(combined.weight_pct,errors='raise')
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-149 passed, 1 warning in 18.04s
+154 passed, 1 warning in 18.04s
 
-Python compile: 45/45 PASS
-Actual V930 Review replay: 91 stock + 91 supply + 19 sector + 452 ETF observations; 0 plans, 0 trades; SQLite reopen and same scan dedup PASS; export PASS. News raw not available in review.
-Supabase simulated HTTP only; no live remote or Streamlit browser or scheduler execution.
+Python compile 47/47 PASS
+Release file hashes 29/29 PASS
+Actual uploaded V940-named V930 ZIP blocked: 검증 ZIP 필수 파일 누락: korea_quant_v941_all_checks.csv, lead_lag_all_v941.csv, persistence_status_v941.csv, release_info.json
+First run: 3 expected export filename/count assertions needed updating; final pass. No score/strategy or ledger schema changes. No live Streamlit/Supabase verification.

@@ -1,4 +1,7 @@
-"""Single-scan, reproducible diagnostics export (no network). V9.4.0."""
+"""Single-scan, reproducible diagnostics export (no network). V9.4.1."""
+MODULE_RELEASE = 'V9.4.1'
+import json
+from release_contract import RELEASE, validate_scan, verify_review, ReleaseError
 from io import BytesIO
 from zipfile import ZipFile, ZIP_DEFLATED
 import pandas as pd
@@ -38,6 +41,7 @@ def lead_rows(links):
 
 
 def build_zip(data):
+    if data.get("release_id") is not None:validate_scan(data)
     snapshot=pd.DataFrame(data.get('kr_all',[])).drop(columns=['점수상세'],errors='ignore')
     snapshot['스캔시각']=data.get('updated_at')
     snapshot=append_reason_column(snapshot, REASON_FIELDS)
@@ -64,39 +68,40 @@ def build_zip(data):
     comparison=append_reason_column(snapshot.reindex(columns=comparison_cols), REASON_FIELDS)
     frames={
         'quant_snapshot.csv':snapshot,
-        'lead_lag_all_v940.csv':pd.DataFrame(lead_rows(data.get('us_links',[]))),
-        'korea_quant_v940_issues.csv':issues,
-        'korea_quant_v940_all_checks.csv':checks,
-        'score_comparison_v940.csv':comparison,
+        'lead_lag_all_v941.csv':pd.DataFrame(lead_rows(data.get('us_links',[]))),
+        'korea_quant_v941_issues.csv':issues,
+        'korea_quant_v941_all_checks.csv':checks,
+        'score_comparison_v941.csv':comparison,
     }
-    if 'us_freshness' in data: frames['us_ticker_freshness_v940.csv']=pd.DataFrame(data['us_freshness'])
-    if 'macro_checks' in data: frames['market_risk_v940.csv']=pd.DataFrame(data['macro_checks'])
+    if 'us_freshness' in data: frames['us_ticker_freshness_v941.csv']=pd.DataFrame(data['us_freshness'])
+    if 'macro_checks' in data: frames['market_risk_v941.csv']=pd.DataFrame(data['macro_checks'])
     for key in ("etf_research","etf_comparison","etf_pairs","etf_holdings","etf_collection","etf_archive","etf_identity_checks","regime_stats","regime_pairs","regime_calendar","integration_stats","integration_pairs","integration_current","supply_observations","pattern_rows","pattern_summary","pattern_ohlcv"):
-        if key in data: frames[f"{key}_v940.csv"]=pd.DataFrame(data[key])
-    if 'regime_current' in data: frames['regime_current_v940.csv']=pd.DataFrame([data['regime_current']])
-    if "integration_status" in data: frames["integration_status_v940.csv"]=pd.DataFrame([{"상태":data["integration_status"]}])
-    if "pattern_status" in data: frames["pattern_status_v940.csv"]=pd.DataFrame([{"상태":data["pattern_status"]}])
+        if key in data: frames[f"{key}_v941.csv"]=pd.DataFrame(data[key])
+    if 'regime_current' in data: frames['regime_current_v941.csv']=pd.DataFrame([data['regime_current']])
+    if "integration_status" in data: frames["integration_status_v941.csv"]=pd.DataFrame([{"상태":data["integration_status"]}])
+    if "pattern_status" in data: frames["pattern_status_v941.csv"]=pd.DataFrame([{"상태":data["pattern_status"]}])
     for key in ("backtest_summary","backtest_trades","backtest_equity","backtest_decisions","backtest_signals","backtest_diagnostics"):
-        if key in data: frames[f"{key}_v940.csv"]=pd.DataFrame(data[key])
-    if "backtest_status" in data: frames["backtest_status_v940.csv"]=pd.DataFrame([{"상태":data["backtest_status"]}])
+        if key in data: frames[f"{key}_v941.csv"]=pd.DataFrame(data[key])
+    if "backtest_status" in data: frames["backtest_status_v941.csv"]=pd.DataFrame([{"상태":data["backtest_status"]}])
     for key in ("optimization_walkforward","optimization_folds","optimization_comparison","optimization_selection","optimization_replay","optimization_trades","optimization_equity","optimization_decisions"):
-        if key in data: frames[f"{key}_v940.csv"]=pd.DataFrame(data[key])
-    if "optimization_status" in data: frames["optimization_status_v940.csv"]=pd.DataFrame([{"상태":data["optimization_status"]}])
-    if "persistence_status" in data: frames["persistence_status_v940.csv"]=pd.DataFrame(data["persistence_status"])
+        if key in data: frames[f"{key}_v941.csv"]=pd.DataFrame(data[key])
+    if "optimization_status" in data: frames["optimization_status_v941.csv"]=pd.DataFrame([{"상태":data["optimization_status"]}])
+    if "persistence_status" in data: frames["persistence_status_v941.csv"]=pd.DataFrame(data["persistence_status"])
     state=data.get("forward_state")
     if state is not None:
         for key in ("plans","decisions","trades","equity","observations","supply","sector_observations","news_observations","stock_observations","etf_observations"):
-            frames[f"forward_{key}_v940.csv"]=pd.DataFrame(state.get(key,[]))
-        frames["forward_summary_v940.csv"]=pd.DataFrame(data.get("forward_summary",[]))
+            frames[f"forward_{key}_v941.csv"]=pd.DataFrame(state.get(key,[]))
+        frames["forward_summary_v941.csv"]=pd.DataFrame(data.get("forward_summary",[]))
     out=BytesIO()
     with ZipFile(out,'w',ZIP_DEFLATED) as z:
         for name,frame in frames.items():
             z.writestr(name,frame.to_csv(index=False).encode('utf-8-sig'))
         if state is not None:
             from forward_research import dump_state
-            z.writestr("forward_ledger_v940.json",dump_state(state))
+            z.writestr("forward_ledger_v941.json",dump_state(state))
+        z.writestr('release_info.json',json.dumps({'release':RELEASE,'scanner_release':data.get('release_id'),'exporter_release':MODULE_RELEASE,'scan':data.get('updated_at')},ensure_ascii=False))
         z.writestr('manifest.txt',(
-            f"version=V9.4.0\nscan={data.get('updated_at')}\n"
+            f"version=V9.4.1\nscan={data.get('updated_at')}\n"
             "Forward: fixed seven separate paper accounts; user checkpoint before next open; no retroactive plans; 30-minute close buffer; automatic checkpoint after explicit init; local SQLite or configured external Supabase; optional external runner, not automatically deployed; no broker. No historical supply reconstruction. Frozen V930 strategy IDs retained.\n"
             "Optimization: fixed 4 risk/exit policies x 5 US filters x 4 patterns; three chronological development subwindows; selected on development only; final 30% already observed, replay only; no live rank or orders. Fixed gross 2R is not observed resistance.\n"
             "Backtest: fixed four patterns with optional pre-open US joint strength; chronological 70/30, cash-constrained next-open conditional fills, same-bar stop first, cost assumptions, no historical supply/macro/news/full rank. Current universe and previously explored period. Research only.\n"
@@ -112,3 +117,11 @@ def build_zip(data):
             "미국종가잠정 means the next KRX session may receive a newer US close before its open; it does not mean the stored US close is unconfirmed.\n"
         ))
     return out.getvalue()
+
+
+def build_verified_review(data):
+    validate_scan(data)
+    if not data.get('persistence_status'):raise ReleaseError('저장소 상태 누락 · 새 스캔 필요')
+    raw=build_zip(data)
+    verify_review(raw,data['updated_at'])
+    return raw
