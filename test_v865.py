@@ -66,5 +66,5 @@ def test_comparison_same_preopen_date_and_export():
     base,strong,weak=compare_flow_trades([trade],u,h); assert len(base)==len(strong)==1 and not weak and strong[0]['1일순수익_%']==1.5
     z=ZipFile(BytesIO(build_zip({'kr_all':[trade],'us_links':[{'섹터':'반도체','미국흐름배점12':5}], 'data_quality':{},'updated_at':'2025-12-02'})))
     assert z.testzip() is None and len(z.namelist())==6
-    assert pd.read_csv(z.open('lead_lag_all_v900.csv'))['미국흐름배점12'].iloc[0]==5
-    assert '판정' in pd.read_csv(z.open('korea_quant_v900_issues.csv')).columns
+    assert pd.read_csv(z.open('lead_lag_all_v910.csv'))['미국흐름배점12'].iloc[0]==5
+    assert '판정' in pd.read_csv(z.open('korea_quant_v910_issues.csv')).columns

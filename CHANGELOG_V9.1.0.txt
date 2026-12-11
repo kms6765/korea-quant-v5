@@ -1,0 +1,1 @@
+Added backtest_research.py, separate backtest tab, actual trade/equity/signal/decision/diagnostic exports; no change to existing scores or entry gate. Updated regression assertions to V910 export names.
