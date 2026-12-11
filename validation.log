@@ -1,8 +1,6 @@
-V8.6.8 validation
-Base: V8.6.7 release + V867_UI_Hotfix/app.py
-Python compilation PASS (21/21)
-Pytest PASS (58 tests: 52 regression + 6 new; see test_v868_new.py)
-Home code data replay using Streamlit stand-in: PASS (uploaded V8.6.7 scan, 91 rows / 19 sectors; empty input also PASS)
-Snapshot 2026-12-10 22:00:21 KST replay: 81 risk condition not met; 10 pattern pending; 0 entry candidates; 86 reference ceilings; mean cost-adjusted RR 0.7264.
-Actual Streamlit runtime/browser, live API calls, profitability: NOT RUN / NOT VALIDATED.
-ETF automatic retrieval and regime-specific lead-lag not implemented.
+V8.6.9 offline validation
+...................................................................      [100%]
+67 passed in 14.22s
+Python compile: 23/23 PASS
+Actual prior snapshot replay: 91 rows; US missing 91; fixed mean 36.1956043956044; old mean 41.689010989011; structural net RR>=1.5: 16/91; no resistance: 5/91.
+No live network/Streamlit Cloud/profit validation.

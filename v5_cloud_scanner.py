@@ -1,13 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.8 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
+Korea Quant V8.6.9 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
 - 미국 시세+5년이력 단일 호출 통합 (Yahoo HTTP 요청 약 50% 절감)
 - HTTP Keep-Alive 연결 풀링 + 독립 뉴스 캐시(news_bundle) 연동
 - 시장 국면 브레드스(91종목 중 20일선 상회 비율) & VIX÷16 일일 기대변동폭 계산
 """
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from score_policy import apply_flow_policy
+from score_policy import apply_flow_policy, apply_fixed_rank_basis
+from freshness import session_diagnostic, macro_diagnostics, expected_us_close, fmt, latest_valid
 from entry_review import review_entry
 from etf_engine import load_holdings, holdings_symbols, etf_observation
 from datetime import datetime
@@ -233,7 +234,8 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         **rs_meta,
     }
 
-    links = build_us_links(kr_rows, charts_map, histories)
+    asof=datetime.now(KST)
+    links = build_us_links(kr_rows, charts_map, histories, asof=asof)
     for link in links:
         link.update(etf_observation(SECTOR_TO_US_ETF.get(link["섹터"], ""), holdings, histories, holdings_status))
     us_sector_leaders = build_us_sector_leaders(histories, links)
@@ -246,20 +248,30 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         delay_score = link.get("시차선행점수") if link.get("시차점수반영") else None
         link["미국연계점수25"] = round(float(delay_score) * .25, 1) if delay_score is not None else None
         link["미국연계점수60"] = round(float(delay_score) * .60, 1) if delay_score is not None else None
-    latest_us_close = max((series.index[-1] for series in histories.values() if series is not None and not series.empty), default=None)
+    latest_us_close = max((x for sym,series in histories.items() if sym != "NQ=F" and (x:=latest_valid(series,asof)) is not None), default=None)
     us_session_status = us_market_session_status(datetime.now(KST), latest_us_close)
     supply_stocks, supply_sectors = build_supply_rankings(kr_rows, charts_map, sector_ranking, rotation_meta, links)
     attach_supply_to_targets(kr_rows, supply_stocks)
     events, event_scores = build_event_signals(us_news_rows, list(kr_main_rows) + list(kr_policy_rows))
-    market_risk = (pd.notna(vix_val) and float(vix_val) >= 25) or (pd.notna(us_chg_map.get("NQ=F")) and nq_val <= -1.5) or (pd.notna(us_chg_map.get("KRW=X")) and krw_val >= 1)
-    market_known = all(pd.notna(x) for x in (vix_val, us_chg_map.get("NQ=F"), us_chg_map.get("KRW=X")))
+    macro_checks=macro_diagnostics(us_rows,asof)
+    market_risk=any(r['경보'] for r in macro_checks)
+    market_known=all(r['유효'] for r in macro_checks)
+    market_reason=' · '.join(f"{r['티커']} {r['측정값']} ({r['기준']}) {r['상태']}" for r in macro_checks)
+    us_quote_lookup={r['티커']:r for r in us_rows}
+    freshness_rows=[session_diagnostic(sym,histories.get(sym),asof,us_quote_lookup.get(sym)) for sym in sorted(histories) if sym!='NQ=F']
     legacy_rows = deepcopy(kr_rows)
     apply_integrated_ranking(legacy_rows, links, event_scores, market_risk, market_known)
     apply_flow_policy(kr_rows, links)
+    apply_fixed_rank_basis(kr_rows, links)
     apply_integrated_ranking(kr_rows, links, event_scores, market_risk, market_known)
     old = {str(r['종목코드']):r for r in legacy_rows}
     for r in kr_rows:
         r.update(review_entry(r, market_risk, market_known))
+        r['시장위험근거']=market_reason
+        r['확인범위환산통합점수']=round(max(0,min(100,float(r['확인범위환산점수'])+float(r.get('뉴스정책가감점') or 0))),1) if pd.notna(r.get('확인범위환산점수')) else None
+        r['국내가격시점']='확정 일봉 기준 (장중 가격 아님)'
+        if r.get('홈진입후보') and (not pd.notna(r.get('미국섹터배점12'))):
+            r.update({'홈진입후보':False,'진입검토상태':'미국 데이터 확인 대기','진입검토사유':'최신 미국 배점 미확인 · 이전 점수 참고만'})
         prev = old[str(r['종목코드'])]
         r['기존통합점수'] = prev.get('통합점수')
         r['기존최종우선순위'] = prev.get('최종우선순위')
@@ -289,9 +301,13 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         asof=datetime.now(KST),
     )
     return {
-        "version": "V8.6.8 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
+        "version": "V8.6.9 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
         "data_quality": data_quality,
         "market_regime": market_regime,
+        "us_freshness": freshness_rows,
+        "us_expected_close": fmt(expected_us_close(asof)),
+        "macro_checks": macro_checks,
+        "market_risk_reason": market_reason,
         "us_market_status": us_session_status,
         "supply_stocks": supply_stocks, "supply_sectors": supply_sectors,
         "us_links": links, "us_sector_leaders": us_sector_leaders, "events": events, "event_scores": event_scores,

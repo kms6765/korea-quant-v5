@@ -21,7 +21,8 @@ def review_entry(row, market_risk=False, market_known=True):
     p,s,t,a,c=(number(row.get(k)) for k in ('기준진입가','손절가','목표가','ATR14','예상왕복비용_%'))
     out={'진입검토상태':'미산정','진입검토사유':'가격·손절·목표·ATR·비용 입력 부족 또는 가격 순서 오류',
          '비용차감손익비':None,'진입위험_ATR':None,'구조저항기준가격상한':None,
-         '가격상한사유':'현재가보다 높은 20/60일 저항 또는 위험 입력 미확인', '홈진입후보':False}
+         '가격상한사유':'현재가보다 높은 20/60일 저항 또는 위험 입력 미확인', '홈진입후보':False,
+         '순1.5R필요가격':None,'실제저항순손익비':None,'구조손익비상태':'미산정 · 가격 입력 부족'}
     if any(v is None for v in (p,s,t,a,c)) or not (0<s<p<t and a>0 and 0<=c<100):
         return out
     risk=p-s; cost=p*c/100
@@ -31,6 +32,16 @@ def review_entry(row, market_risk=False, market_known=True):
     # For fixed stop s and target resistance h, (h-p-p*c)/(p-s+p*c)>=1.5.
     # Also require <=8% gross risk and <=3 ATR. Never change the existing stop.
     h=number(row.get('근접저항'))
+    out['순1.5R필요가격']=math.ceil(p+1.5*risk+2.5*cost)
+    out['구조손익비상태']='미산정 · 실제 과거 저항 없음'
+    if h is not None and h>p:
+        net=(h-p-cost)/(risk+cost)
+        out['실제저항순손익비']=round(net,3)
+        out['구조손익비상태']='순1.5R 산술 충족 · 실제 저항 도달 미검증' if net>=1.5 else '실제 저항 기준 순1.5R 미달'
+    if rr<1.5:
+        out['기존목표순손익비사유']='기존 1차 목표는 총손익비 최대 1.5R · 비용 차감 후 1.5R 미달 가능'
+    else:
+        out['기존목표순손익비사유']='기존 1차 목표 순1.5R 충족' 
     if h is not None and h>p:
         ceiling=min(s/.92,s+3*a,(h+1.5*s)/(2.5*(1+c/100)))
         if math.floor(ceiling)>s:

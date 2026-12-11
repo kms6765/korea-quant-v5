@@ -8,6 +8,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from html import unescape as html_unescape
 import re
+import threading
+import time
+from email.utils import parsedate_to_datetime
 import urllib.parse
 import xml.etree.ElementTree as ET
 
@@ -154,7 +157,7 @@ def fetch_naver_finance_main_news(limit: int = 15) -> list[dict]:
                 rows.diagnostics = diagnostics
                 return rows
         except Exception as exc:
-            diagnostics.append(_news_diag("Naver Finance API", url.split("/")[3], "REQUEST_OR_PARSE_ERROR", detail=f"{type(exc).__name__}: {exc}"))
+            diagnostics.append(_news_diag("Naver Finance API", url.split("/")[3], rss_error_state(exc), detail=f"{type(exc).__name__}: {exc}"))
 
     try:
         r = http_get("https://finance.naver.com/news/mainnews.naver", timeout=(3, 5))
@@ -205,7 +208,7 @@ def fetch_naver_finance_main_news(limit: int = 15) -> list[dict]:
                 detail=f"HTTP {r.status_code}"
             ))
     except Exception as exc:
-        diagnostics.append(_news_diag("Naver Finance HTML", "mainnews.naver", "REQUEST_OR_PARSE_ERROR", detail=f"{type(exc).__name__}: {exc}"))
+        diagnostics.append(_news_diag("Naver Finance HTML", "mainnews.naver", rss_error_state(exc), detail=f"{type(exc).__name__}: {exc}"))
     rows.diagnostics = diagnostics
     return rows
 
@@ -218,7 +221,7 @@ def fetch_kr_main_news() -> list[dict]:
     for cat, query in KR_MAIN_QUERIES:
         url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=ko&gl=KR&ceid=KR:ko"
         try:
-            response = http_get(url, timeout=(3, 6))
+            response = rss_get(url, timeout=(3, 6))
             response.raise_for_status()
             root = ET.fromstring(response.content)
             items = root.findall(".//item")[:10]
@@ -258,15 +261,43 @@ def fetch_kr_main_news() -> list[dict]:
                 detail=f"HTTP {response.status_code}"
             ))
         except Exception as exc:
-            rows.diagnostics.append(_news_diag("Google News KR RSS", query, "REQUEST_OR_PARSE_ERROR", detail=f"{type(exc).__name__}: {exc}"))
+            rows.diagnostics.append(_news_diag("Google News KR RSS", query, rss_error_state(exc), detail=f"{type(exc).__name__}: {exc}"))
     return rows
+
+_RSS_LOCK=threading.Lock()
+_RSS_NEXT=0.0
+
+
+def rss_get(url, timeout=(3,6)):
+    global _RSS_NEXT
+    for attempt in range(2):
+        with _RSS_LOCK:
+            time.sleep(max(0,_RSS_NEXT-time.monotonic()))
+            _RSS_NEXT=time.monotonic()+0.75
+        response=http_get(url,timeout=timeout)
+        if response.status_code!=429 or attempt: return response
+        raw=response.headers.get('Retry-After','1')
+        try: delay=max(1.,float(raw))
+        except (TypeError,ValueError):
+            try: delay=max(1.,parsedate_to_datetime(raw).timestamp()-time.time())
+            except Exception: delay=1.
+        # Do not hold a scan for a long upstream rate-limit window.
+        if delay>5: return response
+        with _RSS_LOCK: _RSS_NEXT=max(_RSS_NEXT,time.monotonic()+delay)
+    return response
+
+
+def rss_error_state(exc):
+    response=getattr(exc,'response',None)
+    return 'RATE_LIMITED' if response is not None and response.status_code==429 else 'REQUEST_OR_PARSE_ERROR'
+
 
 def fetch_us_news(item: tuple) -> list[dict]:
     sector, query = item
     url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=en-US&gl=US&ceid=US:en"
     rows = NewsRows()
     try:
-        response = http_get(url, timeout=(3, 6))
+        response = rss_get(url, timeout=(3, 6))
         response.raise_for_status()
         root = ET.fromstring(response.content)
         items = root.findall(".//item")[:10]
@@ -307,7 +338,7 @@ def fetch_us_news(item: tuple) -> list[dict]:
             detail=f"HTTP {response.status_code}"
         )]
     except Exception as exc:
-        rows.diagnostics = [_news_diag("Google News US RSS", query, "REQUEST_OR_PARSE_ERROR", detail=f"{type(exc).__name__}: {exc}")]
+        rows.diagnostics = [_news_diag("Google News US RSS", query, rss_error_state(exc), detail=f"{type(exc).__name__}: {exc}")]
     return rows
 
 
@@ -316,7 +347,7 @@ def fetch_kr_policy_news(item: tuple) -> list[dict]:
     url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=ko&gl=KR&ceid=KR:ko"
     rows = NewsRows()
     try:
-        response = http_get(url, timeout=(3, 6))
+        response = rss_get(url, timeout=(3, 6))
         response.raise_for_status()
         root = ET.fromstring(response.content)
         items = root.findall(".//item")[:10]
@@ -353,7 +384,7 @@ def fetch_kr_policy_news(item: tuple) -> list[dict]:
             detail=f"HTTP {response.status_code}"
         )]
     except Exception as exc:
-        rows.diagnostics = [_news_diag("Google News KR Policy RSS", query, "REQUEST_OR_PARSE_ERROR", detail=f"{type(exc).__name__}: {exc}")]
+        rows.diagnostics = [_news_diag("Google News KR Policy RSS", query, rss_error_state(exc), detail=f"{type(exc).__name__}: {exc}")]
     return rows
 
 

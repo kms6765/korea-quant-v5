@@ -1,4 +1,4 @@
-"""Single-scan, reproducible diagnostics export (no network). V8.6.8."""
+"""Single-scan, reproducible diagnostics export (no network). V8.6.9."""
 from io import BytesIO
 from zipfile import ZipFile, ZIP_DEFLATED
 import pandas as pd
@@ -26,7 +26,7 @@ def lead_rows(links):
         base={'섹터':info.get('섹터'),**{k:info.get(k) for k in (
             '시차검증통과','시차유효일','시차신호상태','시차장기표본수','시차선행점수','시차잠정점수','시차관찰점수',
             '시차선행점수사유','시차잠정점수사유','시차관찰점수사유','시차유효일사유',
-            'ETF구성상태','ETF가중분석사유','ETF가중표본수','미국연계검증','미국선행검증사유','미국검증강세개선_pp','미국검증평균한국초과수익개선_pp',*FLOW_COLS,*FIELDS)}}
+            'ETF구성상태','ETF가중분석사유','ETF가중표본수','미국연계검증','미국선행검증사유','미국검증강세개선_pp','미국검증평균한국초과수익개선_pp',*FLOW_COLS,*FIELDS,'미국예상확정종가시각','미국참고종가시각','미국참고기초배점8','미국최신성사유')}}
         rows.append({**base,'유형':'요약'})
         for r in info.get('시차일별검증',[]):
             for part in ('학습','검증'):
@@ -60,23 +60,25 @@ def build_zip(data):
     comparison_cols=['섹터','종목코드','종목명','기준일','미국확정종가시각','미국종가잠정','미국종가적용상태',
         '미국추세배점5','미국확산배점3','미국시차배점2','미국미반영예약2','미국섹터배점12','미국배점미반영사유','국내섹터배점8','국내섹터배점8사유',
         '기존미국배점12','기존미국배점미반영사유','기존통합점수','통합점수','신규기존점수차','기존최종우선순위',
-        '최종우선순위','점수커버리지_점','기존점수커버리지','미국흐름상태','위험주의','진입검토상태','진입검토사유','비용차감손익비','진입위험_ATR','구조저항기준가격상한','가격상한사유','홈진입후보']
+        '최종우선순위','점수커버리지_점','기존점수커버리지','미국흐름상태','위험주의','진입검토상태','진입검토사유','비용차감손익비','진입위험_ATR','구조저항기준가격상한','가격상한사유','홈진입후보','고정원점수100','확인범위환산점수','확인범위환산통합점수','미국예상확정종가시각','미국참고종가시각','미국참고기초배점8','미국최신성사유','시장위험근거','실제저항순손익비','순1.5R필요가격','구조손익비상태']
     comparison=append_reason_column(snapshot.reindex(columns=comparison_cols), REASON_FIELDS)
     frames={
         'quant_snapshot.csv':snapshot,
-        'lead_lag_all_v868.csv':pd.DataFrame(lead_rows(data.get('us_links',[]))),
-        'korea_quant_v868_issues.csv':issues,
-        'korea_quant_v868_all_checks.csv':checks,
-        'score_comparison_v868.csv':comparison,
+        'lead_lag_all_v869.csv':pd.DataFrame(lead_rows(data.get('us_links',[]))),
+        'korea_quant_v869_issues.csv':issues,
+        'korea_quant_v869_all_checks.csv':checks,
+        'score_comparison_v869.csv':comparison,
     }
+    if 'us_freshness' in data: frames['us_ticker_freshness_v869.csv']=pd.DataFrame(data['us_freshness'])
+    if 'macro_checks' in data: frames['market_risk_v869.csv']=pd.DataFrame(data['macro_checks'])
     out=BytesIO()
     with ZipFile(out,'w',ZIP_DEFLATED) as z:
         for name,frame in frames.items():
             z.writestr(name,frame.to_csv(index=False).encode('utf-8-sig'))
         z.writestr('manifest.txt',(
-            f"version=V8.6.8\nscan={data.get('updated_at')}\n"
+            f"version=V8.6.9\nscan={data.get('updated_at')}\n"
             "Experimental flow ranking; no profit validation.\n"
-            "Entry review is a separate conservative filter; existing score and stop/target unchanged. Conditional price ceiling is not an order price.\n"
+            "Fixed 100-point candidate ranking; normalized score retained separately. Stale US base score is reference only. Existing stop/target unchanged. Conditional price ceiling is not an order price.\n"
             "Current target score: US sector 12 + domestic sector 8; legacy 60/40 and 100-point linkage columns are comparison-only.\n"
             "Missing numeric values are retained as blanks in machine-readable columns; see '미산정 사유'. Legacy columns unused by current scoring are labeled '구형·현행 미사용' in UI.\n"
             "Gap score 0 is a measured zero with a specific state/reason; blank means the required inputs or regression sample are unavailable.\n"

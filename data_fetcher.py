@@ -154,6 +154,12 @@ def completed_daily_bars(df, now=None):
     df = df.copy()
     df.index = idx.normalize()
     df = df[~df.index.duplicated(keep="last")].sort_index()
+    try:
+        schedule=xc.get_calendar('XKRX').schedule.loc[(today-pd.Timedelta(days=20)):today]
+        complete=schedule.loc[schedule['close']+pd.Timedelta(minutes=30)<=pd.Timestamp(now).tz_convert('UTC')]
+        if len(complete): return df.loc[df.index<=pd.Timestamp(complete.index[-1]).tz_localize(None)]
+    except Exception:
+        pass
     return df.loc[df.index < today] if now.hour < 16 else df.loc[df.index <= today]
 
 
@@ -273,22 +279,49 @@ def fetch_us_history(symbol: str) -> pd.Series:
 
 
 def fetch_us_chart_bundle(item: tuple) -> tuple[dict, pd.Series]:
-    """단일 Yahoo 5년 호출로 현재가 시세와 5년 일별 수익률을 동시 추출 (속도 최적화)."""
+    """One long history request; targeted retry only for missing NYSE close.
+    Both endpoints are Yahoo, not independent confirmation. Never fill a missing return.
+    """
+    from freshness import expected_us_close, latest_valid
     sec, sym, nm = item
-    empty_hist = pd.Series(dtype=float, index=pd.DatetimeIndex([], tz="UTC"))
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range=5y"
+    now = pd.Timestamp.now(tz='UTC')
+    history = pd.Series(dtype=float, index=pd.DatetimeIndex([], tz='UTC'))
+    quote = {"섹터": sec, "티커": sym, "명칭": nm, "현재가": None, "등락률_%": None, "상태": "ERR(조회실패)"}
+    notes=[]
+    def get(host, span):
+        url=f"https://{host}.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range={span}"
+        response=http_get(url, timeout=(3,7), headers={**HEADERS,'Cache-Control':'no-cache'})
+        response.raise_for_status()
+        return response.json()['chart']['result'][0]
     try:
-        resp = http_get(url, timeout=(3, 7))
-        resp.raise_for_status()
-        result = resp.json()["chart"]["result"][0]
-        hist = _parse_us_history_from_result(result)
-        try:
-            quote = _parse_yahoo_quote_from_result(item, result)
-        except Exception as exc:
-            quote = {"섹터": sec, "티커": sym, "명칭": nm, "현재가": None, "등락률_%": None, "상태": f"ERR({type(exc).__name__})"}
-        return quote, hist
-    except Exception as exc:
-        return {"섹터": sec, "티커": sym, "명칭": nm, "현재가": None, "등락률_%": None, "상태": f"ERR({type(exc).__name__})"}, empty_hist
+        result=get('query1','5y')
+        history=_parse_us_history_from_result(result)
+        try: quote=_parse_yahoo_quote_from_result(item,result)
+        except Exception as exc: notes.append('시세:'+type(exc).__name__)
+    except Exception as exc: notes.append('5년:'+type(exc).__name__+':'+str(exc)[:160])
+    # NQ futures are not NYSE equity daily bars; no equity-session retry for them.
+    if sym != 'NQ=F':
+        expected=expected_us_close(now)
+        if latest_valid(history,now)!=expected:
+            for host,span in [('query2','3mo'),('query1','3mo')]:
+                try:
+                    result=get(host,span); short=_parse_us_history_from_result(result)
+                    # The overlapping prior return series may be revised (splits/dividends).
+                    # Only append new dated returns, not overwrite the historical training sample.
+                    if not short.empty:
+                        history=history.combine_first(short).sort_index()
+                    try:
+                        q=_parse_yahoo_quote_from_result(item,result)
+                        if pd.Timestamp(q['시세시각']) >= pd.Timestamp(quote.get('시세시각') or '1970-01-01T00:00Z'): quote=q
+                    except Exception: pass
+                    notes.append(host+': '+('최신 확보' if latest_valid(history,now)==expected else '최신 누락'))
+                    if latest_valid(history,now)==expected: break
+                except Exception as exc: notes.append(host+':'+type(exc).__name__+':'+str(exc)[:160])
+            quote['이력재수집상태']='재수집 성공' if latest_valid(history,now)==expected else '재수집 후 최신 누락'
+        else: quote['이력재수집상태']='최초 요청 최신 확보'
+    else: quote['이력재수집상태']='선물 별도 참고'
+    quote['이력수집상세']=' | '.join(notes) or '정상'
+    return quote,history
 
 
 def fetch_naver_ohlcv(ticker: str, count: int = 800) -> pd.DataFrame | None:

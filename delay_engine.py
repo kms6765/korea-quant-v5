@@ -191,7 +191,7 @@ def build_delayed_linkage(us, kr, breadth, market, asof, coverage_ok=True):
     days = pd.DatetimeIndex(ks.index).tz_localize(None)
     opens = pd.DatetimeIndex(ks['open'])
     closes = pd.DatetimeIndex(ks['close'])
-    pending = np.flatnonzero(closes > now)
+    pending = np.flatnonzero(closes + pd.Timedelta(minutes=30) > now)
     if not len(pending):
         return empty
     live = int(pending[0])

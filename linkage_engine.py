@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.8 — Unified US·KR Sector Linkage (US 60% / KR 40%) & Data Quality Module
+Korea Quant V8.6.9 — Unified US·KR Sector Linkage (US 60% / KR 40%) & Data Quality Module
 섹터 순환매, 개별종목 상대강도(RS 5점), 미국→한국 연계 100점·순위,
 종목/섹터 수급 랭킹, 단일 100점 최종 합산, 통합 데이터 품질 진단.
 """
@@ -13,6 +13,7 @@ import pandas as pd
 from data_fetcher import _as_ns_datetime_index, us_market_session_status
 from universe import KST, PRIORITY_RANK, SECTOR_TO_US_ETF, US_SECTOR_CONFIG, US_WATCHLIST
 from delay_engine import build_delayed_linkage, FIELDS as DELAY_FIELDS
+from freshness import sector_reference, expected_us_close, fmt
 from missing_reasons import lag_missing_reason
 import exchange_calendars as xc
 
@@ -1254,6 +1255,11 @@ def build_us_links(kr_rows, charts, histories, asof=None):
         delay = build_delayed_linkage(us_basket, kr, kr_breadth, kr_market_returns, asof_utc,
                                       coverage_ok=bool(kr_meta.get("커버리지통과", False)))
 
+        delay.update(sector_reference(us_basket,asof_utc))
+        if delay.get('미국흐름배점12') is None and delay.get('미국참고종가시각') != delay.get('미국예상확정종가시각'):
+            delay['미국흐름상태']='미산정 · '+delay['미국최신성사유']
+            if delay.get('시차신호상태')=='미국 데이터 미확인':
+                delay['시차선행점수사유']=delay['미국최신성사유']
         sector_cfg = US_SECTOR_CONFIG.get(sector, {})
         symbols = [symbol for symbol, _ in sector_cfg.get("leaders", [])]
         if not symbols:
@@ -2281,6 +2287,12 @@ def build_integrated_data_quality(
         add("미국 가격 데이터", "미국 이력 최신성 초과", len(history_stale), 0, "WARN",
             ", ".join(history_stale[:15]), "주말·공휴일·조기폐장 여부와 마지막 정규장 종가를 대조")
 
+    expected_close=expected_us_close(now)
+    exact_ok=[k for k,v in history_ok.items() if v==expected_close]
+    delayed=sorted(expected_history_symbols-set(exact_ok))
+    add('미국 가격 데이터','최신 NYSE 확정 거래일 일치',f'{len(exact_ok)}/{len(expected_history_symbols)}',f'{len(expected_history_symbols)}/{len(expected_history_symbols)}',
+        'PASS' if not delayed else 'WARN',f'기대 {fmt(expected_close)} · 지연/누락 {", ".join(delayed)}','미국 티커별 최신성 CSV 확인; 과거 종가는 참고 전용')
+
     # 4) US sector leader board and US->KR historical link validation.
     leaders = list(us_sector_leaders or [])
     leader_map = {str(row.get("섹터")): row for row in leaders}
@@ -2396,7 +2408,7 @@ def build_integrated_data_quality(
         aligned_bad=[]
         flow_map={r['섹터']:r for r in us_links}
         for r in kr_rows:
-            if r.get('점수체계버전')!='V8.6.8_FLOW_100_EXPERIMENTAL' or not finite(r.get('기술점수60')): continue
+            if r.get('점수체계버전')!='V8.6.9_FLOW_100_EXPERIMENTAL' or not finite(r.get('기술점수60')): continue
             lk=flow_map.get(r['섹터'],{})
             expected=lk.get('미국흐름배점12') if str(r.get('기준일'))==str(lk.get('미국흐름기준일')) else None
             actual=r.get('미국섹터배점12')
@@ -2486,7 +2498,7 @@ def build_integrated_data_quality(
             if finite(row.get("섹터점수20")):
                 raw_points += float(row.get("섹터점수20"))
             penalty = float(row.get("과열감점") or 0)
-            expected_base = float(np.clip(raw_points / float(coverage) * 100.0 + penalty, 0, 100))
+            expected_base = float(np.clip(raw_points / (100.0 if row.get("고정100점적용") else float(coverage)) * 100.0 + penalty, 0, 100))
             if abs(expected_base - float(target_base)) > 0.11:
                 base_formula_bad.append(code)
 
@@ -2526,7 +2538,7 @@ def build_integrated_data_quality(
     add("타깃 점수", "기본 종합점수 산식", len(base_formula_bad), 0,
         "FAIL" if base_formula_bad else "PASS",
         f"산식 불일치 종목: {', '.join(base_formula_bad[:10]) if base_formula_bad else '없음'}",
-        "타깃종합점수 = clip((기술+개별RS+확인 수급+확인 섹터)/커버리지×100 + 과열감점)")
+        "타깃종합점수 = 고정100점 적용 시 확인 원점수 + 과열감점; 기존 전략은 커버리지 환산")
     add("타깃 점수", "최종 점수 범위", len(final_score_bad), 0,
         "FAIL" if final_score_bad else "PASS",
         f"0~100 범위 초과: {', '.join(final_score_bad[:10]) if final_score_bad else '없음'}",

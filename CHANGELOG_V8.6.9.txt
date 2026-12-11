@@ -1,0 +1,6 @@
+- Add freshness.py, session-aligned US history retry and ticker provenance.
+- Separate stale base reference from live sector scores and fixed ranking basis from normalized comparison.
+- Add macro risk inputs and timestamp diagnostics, KRX publication buffer.
+- Add resistance-based net reward/risk and arithmetic 1.5R required price; preserve trade-plan formulas.
+- Add bounded RSS rate-limit retry and explicit RATE_LIMITED status.
+- Preserve simple home, chart, and historical research gates. Add diagnostics export.
