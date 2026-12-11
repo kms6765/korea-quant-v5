@@ -1,3 +1,7 @@
-........................................................................ [ 69%]
-...............................                                          [100%]
-103 passed, 1 warning in 15.96s
+V8.9.0
+........................................................................ [ 65%]
+......................................                                   [100%]
+110 passed, 1 warning in 17.19s
+Python compile: 34/34 PASS
+V880 real review replay: 14649 D1, 76 statistics matched; 54770 overlapping observations, 3800 comparisons, 2044 computed.
+Live API / browser / P&L not verified.

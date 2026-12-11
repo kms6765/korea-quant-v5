@@ -444,7 +444,7 @@ def missing_investor(reason="수급조회대기", source="-", **diagnostics):
     base = {
         "수급상태": reason, "수급점수": None, "수급방향": None,
         "외인3일": None, "기관3일": None, "순매수일수": None,
-        "외인1일": None, "기관1일": None, "외인5일": None, "기관5일": None,
+        "외인1일": None, "기관1일": None, "외인5일": None, "기관5일": None, "외인10일": None, "기관10일": None,
         "외인순매수일수": None, "기관순매수일수": None,
         "수급기준일": None, "수급일자목록": None,
         "수급지연거래일": None, "수급출처": source,
@@ -795,6 +795,9 @@ def fetch_naver_investor_3d(ticker: str, dates) -> dict:
             o5 = sum(merged[k]["기관"] for k in keys5)
         else:
             f5 = o5 = None
+        keys10 = price_keys[last_idx-9:last_idx+1] if last_idx >= 9 else []
+        f10 = sum(merged[k]["외인"] for k in keys10) if len(keys10)==10 and all(k in merged and _complete_investor_row(merged[k]) for k in keys10) else None
+        o10 = sum(merged[k]["기관"] for k in keys10) if f10 is not None else None
         used_dates = keys3
         used_sources = sorted({src for k in used_dates for src in merged[k].get("출처", [])})
         source_used = " + ".join(used_sources) if used_sources else source_used
@@ -805,7 +808,7 @@ def fetch_naver_investor_3d(ticker: str, dates) -> dict:
             "수급방향": direction,
             "외인3일": fs, "기관3일": os, "순매수일수": positive_days,
             "외인1일": f3_rows[-1], "기관1일": o3_rows[-1],
-            "외인5일": f5, "기관5일": o5,
+            "외인5일": f5, "기관5일": o5, "외인10일": f10, "기관10일": o10,
             "외인순매수일수": sum(x > 0 for x in f3_rows),
             "기관순매수일수": sum(x > 0 for x in o3_rows),
             "수급기준일": pd.Timestamp(keys3[-1]).strftime("%Y-%m-%d"),

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.8.0 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
+Korea Quant V8.9.0 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
 - 미국 시세+5년이력 단일 호출 통합 (Yahoo HTTP 요청 약 50% 절감)
 - HTTP Keep-Alive 연결 풀링 + 독립 뉴스 캐시(news_bundle) 연동
 - 시장 국면 브레드스(91종목 중 20일선 상회 비율) & VIX÷16 일일 기대변동폭 계산
@@ -340,8 +340,18 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
     append_etf_quality(data_quality,etf_research,etf_collection,etf_archive_status)
     from regime_research import append_regime_quality
     append_regime_quality(data_quality,regime_current,regime_stats,regime_pairs)
+    from integration_research import response_research, current_integration, append_integration_quality
+    try:
+        integration_stats, integration_pairs = response_research(regime_pairs,regime_calendar)
+        integration_current, supply_observations = current_integration(kr_rows,charts_map,links,etf_research,regime_current,asof)
+        integration_status = "연구 전용 · 과거 수급 미결합"
+    except Exception as exc:
+        integration_stats=[]; integration_pairs=[]; integration_current=[]; supply_observations=[]
+        integration_status=f"연구 처리 실패: {type(exc).__name__}: {str(exc)[:160]}"
+    append_integration_quality(data_quality,integration_current,supply_observations,integration_stats,integration_status)
     return {
-        "version": "V8.8.0 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
+        "integration_stats":integration_stats,"integration_pairs":integration_pairs,"integration_current":integration_current,"supply_observations":supply_observations,"integration_status":integration_status,
+        "version": "V8.9.0 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
         "data_quality": data_quality,
         "etf_research":etf_research,"etf_comparison":etf_comparison,"etf_pairs":etf_pairs,
         "etf_holdings":etf_holdings,"etf_collection":etf_collection,"etf_archive":etf_archive,"etf_archive_status":etf_archive_status,

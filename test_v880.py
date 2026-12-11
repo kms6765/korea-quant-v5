@@ -48,4 +48,4 @@ def test_budget_and_quoted_csv_header():
     assert len(parse_ishares('SOXX',s,NOW,'official'))==1
 
 def test_regime_export_schema():
-    b=build_zip({'regime_current':{'시장국면':'상승'},'regime_stats':[],'regime_pairs':[],'regime_calendar':[],'etf_identity_checks':[]}); z=ZipFile(BytesIO(b)); assert z.testzip() is None and 'regime_current_v880.csv' in z.namelist() and 'etf_identity_checks_v880.csv' in z.namelist()
+    b=build_zip({'regime_current':{'시장국면':'상승'},'regime_stats':[],'regime_pairs':[],'regime_calendar':[],'etf_identity_checks':[]}); z=ZipFile(BytesIO(b)); assert z.testzip() is None and 'regime_current_v890.csv' in z.namelist() and 'etf_identity_checks_v890.csv' in z.namelist()

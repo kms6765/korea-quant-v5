@@ -1,4 +1,4 @@
-"""Single-scan, reproducible diagnostics export (no network). V8.8.0."""
+"""Single-scan, reproducible diagnostics export (no network). V8.9.0."""
 from io import BytesIO
 from zipfile import ZipFile, ZIP_DEFLATED
 import pandas as pd
@@ -64,23 +64,25 @@ def build_zip(data):
     comparison=append_reason_column(snapshot.reindex(columns=comparison_cols), REASON_FIELDS)
     frames={
         'quant_snapshot.csv':snapshot,
-        'lead_lag_all_v880.csv':pd.DataFrame(lead_rows(data.get('us_links',[]))),
-        'korea_quant_v880_issues.csv':issues,
-        'korea_quant_v880_all_checks.csv':checks,
-        'score_comparison_v880.csv':comparison,
+        'lead_lag_all_v890.csv':pd.DataFrame(lead_rows(data.get('us_links',[]))),
+        'korea_quant_v890_issues.csv':issues,
+        'korea_quant_v890_all_checks.csv':checks,
+        'score_comparison_v890.csv':comparison,
     }
-    if 'us_freshness' in data: frames['us_ticker_freshness_v880.csv']=pd.DataFrame(data['us_freshness'])
-    if 'macro_checks' in data: frames['market_risk_v880.csv']=pd.DataFrame(data['macro_checks'])
-    for key in ("etf_research","etf_comparison","etf_pairs","etf_holdings","etf_collection","etf_archive","etf_identity_checks","regime_stats","regime_pairs","regime_calendar"):
-        if key in data: frames[f"{key}_v880.csv"]=pd.DataFrame(data[key])
-    if 'regime_current' in data: frames['regime_current_v880.csv']=pd.DataFrame([data['regime_current']])
+    if 'us_freshness' in data: frames['us_ticker_freshness_v890.csv']=pd.DataFrame(data['us_freshness'])
+    if 'macro_checks' in data: frames['market_risk_v890.csv']=pd.DataFrame(data['macro_checks'])
+    for key in ("etf_research","etf_comparison","etf_pairs","etf_holdings","etf_collection","etf_archive","etf_identity_checks","regime_stats","regime_pairs","regime_calendar","integration_stats","integration_pairs","integration_current","supply_observations"):
+        if key in data: frames[f"{key}_v890.csv"]=pd.DataFrame(data[key])
+    if 'regime_current' in data: frames['regime_current_v890.csv']=pd.DataFrame([data['regime_current']])
+    if "integration_status" in data: frames["integration_status_v890.csv"]=pd.DataFrame([{"상태":data["integration_status"]}])
     out=BytesIO()
     with ZipFile(out,'w',ZIP_DEFLATED) as z:
         for name,frame in frames.items():
             z.writestr(name,frame.to_csv(index=False).encode('utf-8-sig'))
         z.writestr('manifest.txt',(
-            f"version=V8.8.0\nscan={data.get('updated_at')}\n"
+            f"version=V8.9.0\nscan={data.get('updated_at')}\n"
             "ETF research is comparison only; current holdings observation never backfilled. ETF archive local; export for durable backup. Historical comparison is close-to-close excess return, not executable P&L.\n"
+            "Integration research: D1 and D1-D3/D5 summed daily excess; delayed D2-D3/D5 conditional on D1 <= 0, split boundaries excluded, overlapping samples, no historical supply, no rank input. Current supply observation only; archive exports for forward testing.\n"
             "Market regime research: prior completed KRX session, current watchlist benchmark, exploratory only, no rank input. ETF identity metadata checks current observation only.\n"
             "Experimental flow ranking; no profit validation.\nRecovered close returns may use raw daily closes or regular-session final 1-minute prices corroborated with Yahoo close-time quotes; see source and observation time in freshness CSV. Same provider, not an independent exchange confirmation.\n"
             "Quote-only same-provider corroborated close may contribute current 5+3 base with explicit provisional quality; no historical research, lag bonus or home entry. Provider daily/minute-confirmed history remains separate.\nFixed 100-point candidate ranking; normalized score retained separately. Stale US base score is reference only. Existing stop/target unchanged. Conditional price ceiling is not an order price.\n"
