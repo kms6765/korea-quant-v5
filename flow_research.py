@@ -1,4 +1,4 @@
-"""V8.6.9 exploratory sector trend and delayed cumulative outcomes.
+"""V8.6.10 exploratory sector trend and delayed cumulative outcomes.
 Not connected to production scoring; previously inspected history is exploratory.
 All signals are pre-open, outcomes use completed KR close-to-close bars.
 """

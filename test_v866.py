@@ -57,21 +57,21 @@ def test_score_policy_explains_legacy_and_reserved_points():
     assert "추세" in row['미국시차배점2사유']
     assert "다음 한국장 전" in row['미국종가적용상태']
     assert "기존 전략" in row['기존미국배점미반영사유']
-    assert row['점수체계버전']=='V8.6.9_FLOW_100_EXPERIMENTAL'
+    assert row['점수체계버전']=='V8.6.10_FLOW_100_EXPERIMENTAL'
 
 
-def test_export_bundle_has_reason_columns_and_v869_names():
+def test_export_bundle_has_reason_columns_and_v8610_names():
     payload=build_zip({'kr_all':[{'종목명':'테스트','시차선행점수':None,'시차신호상태':'관찰 만료'}],
                        'us_links':[{'섹터':'반도체','시차신호상태':'미국 추세 약화','시차선행점수':None}],
                        'data_quality':{},'updated_at':'2026-12-10 19:00 KST'})
     z=ZipFile(BytesIO(payload))
     assert z.testzip() is None
-    assert 'lead_lag_all_v869.csv' in z.namelist()
-    assert 'korea_quant_v869_issues.csv' in z.namelist()
+    assert 'lead_lag_all_v8610.csv' in z.namelist()
+    assert 'korea_quant_v8610_issues.csv' in z.namelist()
     snap=pd.read_csv(z.open('quant_snapshot.csv'))
     assert '미산정 사유' in snap.columns
     assert '시차선행점수' in snap['미산정 사유'].iloc[0]
-    lead=pd.read_csv(z.open('lead_lag_all_v869.csv'))
+    lead=pd.read_csv(z.open('lead_lag_all_v8610.csv'))
     assert '미산정 사유' in lead.columns
 
 

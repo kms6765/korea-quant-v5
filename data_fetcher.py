@@ -279,37 +279,42 @@ def fetch_us_history(symbol: str) -> pd.Series:
 
 
 def fetch_us_chart_bundle(item: tuple) -> tuple[dict, pd.Series]:
-    """One long history request; targeted retry only for missing NYSE close.
-    Both endpoints are Yahoo, not independent confirmation. Never fill a missing return.
-    """
+    """Long history + explicit session retry; distinguish raw/adjusted/quote data."""
     from freshness import expected_us_close, latest_valid
+    from us_close_repair import daily_observation, recover_latest, corroborate_minute_close
     sec, sym, nm = item
     now = pd.Timestamp.now(tz='UTC')
+    expected = expected_us_close(now) if sym != 'NQ=F' else None
     history = pd.Series(dtype=float, index=pd.DatetimeIndex([], tz='UTC'))
     quote = {"섹터": sec, "티커": sym, "명칭": nm, "현재가": None, "등락률_%": None, "상태": "ERR(조회실패)"}
-    notes=[]
+    notes=[]; observations=[]
     def get(host, span):
-        url=f"https://{host}.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range={span}"
-        response=http_get(url, timeout=(3,7), headers={**HEADERS,'Cache-Control':'no-cache'})
+        url=f"https://{host}.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&"
+        if span=='explicit':
+            # Do not rely on a relative range/cache boundary at the end of the US day.
+            p1=int((expected-pd.Timedelta(days=10)).timestamp()); p2=int(now.timestamp())+1
+            url+=f'period1={p1}&period2={p2}'
+        else: url+=f'range={span}'
+        url+='&includePrePost=false&events=div%2Csplits%2CcapitalGains&includeAdjustedClose=true'
+        headers={k:v for k,v in HEADERS.items() if k.lower()!='referer'}
+        response=http_get(url,timeout=(3,7),headers={**headers,'Referer':'https://finance.yahoo.com/','Cache-Control':'no-cache','Pragma':'no-cache'})
         response.raise_for_status()
-        return response.json()['chart']['result'][0]
+        result=response.json()['chart']['result'][0]
+        if expected is not None:
+            observations.append(daily_observation(result,expected,events_requested=True))
+        return result
     try:
         result=get('query1','5y')
         history=_parse_us_history_from_result(result)
         try: quote=_parse_yahoo_quote_from_result(item,result)
         except Exception as exc: notes.append('시세:'+type(exc).__name__)
     except Exception as exc: notes.append('5년:'+type(exc).__name__+':'+str(exc)[:160])
-    # NQ futures are not NYSE equity daily bars; no equity-session retry for them.
-    if sym != 'NQ=F':
-        expected=expected_us_close(now)
+    if expected is not None:
         if latest_valid(history,now)!=expected:
-            for host,span in [('query2','3mo'),('query1','3mo')]:
+            for host,span in [('query2','explicit'),('query1','explicit')]:
                 try:
                     result=get(host,span); short=_parse_us_history_from_result(result)
-                    # The overlapping prior return series may be revised (splits/dividends).
-                    # Only append new dated returns, not overwrite the historical training sample.
-                    if not short.empty:
-                        history=history.combine_first(short).sort_index()
+                    if not short.empty: history=history.combine_first(short).sort_index()
                     try:
                         q=_parse_yahoo_quote_from_result(item,result)
                         if pd.Timestamp(q['시세시각']) >= pd.Timestamp(quote.get('시세시각') or '1970-01-01T00:00Z'): quote=q
@@ -319,6 +324,43 @@ def fetch_us_chart_bundle(item: tuple) -> tuple[dict, pd.Series]:
                 except Exception as exc: notes.append(host+':'+type(exc).__name__+':'+str(exc)[:160])
             quote['이력재수집상태']='재수집 성공' if latest_valid(history,now)==expected else '재수집 후 최신 누락'
         else: quote['이력재수집상태']='최초 요청 최신 확보'
+        quote['일봉수익률출처']='정규 일봉 수익률' if latest_valid(history,now)==expected else '미확보'
+        if latest_valid(history,now)!=expected:
+            repair,reference,reason,obs=recover_latest(observations,expected,now)
+            quote['최신누락상세']=reason
+            quote['마감시세참고수익률_%']=reference
+            if repair is None and reference is not None:
+                # The quote alone cannot replace a daily bar. Recover only if the
+                # last regular-session minute independently matches it within Yahoo.
+                try:
+                    p1=int((expected-pd.Timedelta(minutes=15)).timestamp()); p2=int(expected.timestamp())
+                    url=f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1m&period1={p1}&period2={p2}&includePrePost=false"
+                    r=http_get(url,timeout=(3,7),headers={**{k:v for k,v in HEADERS.items() if k.lower()!='referer'},'Referer':'https://finance.yahoo.com/','Cache-Control':'no-cache'})
+                    r.raise_for_status(); minute=r.json()['chart']['result'][0]
+                    ok,minute_reason=corroborate_minute_close(minute,expected,obs)
+                    quote['분봉교차확인']=minute_reason
+                    if ok:
+                        repair=reference
+                        quote['최신누락상세']='정규 일봉 누락 · 정규장 마지막 1분봉과 마감 시세 대조 복구'
+                except Exception as exc: quote['분봉교차확인']='분봉 요청 실패: '+type(exc).__name__+': '+str(exc)[:120]
+            if repair is not None:
+                history.loc[expected]=repair; history=history.sort_index()
+                quote['이력재수집상태']='일반 종가 보완 성공'
+                quote['일봉수익률출처']=('정규장 마지막 1분봉 보완 · 마감 시세 일치(공식 일봉 미수신)' if reference is not None else '일반 일봉 종가 보완 (기업행사 확인·정규장 마감 시세 일치)')
+                if reference is not None: quote['이력재수집상태']='분봉 마감가 보완 성공'
+                # Long-range chartPreviousClose is not yesterday's close.
+                # Match the regular close and use the verified raw return.
+                if quote.get('현재가') is not None and obs.get('마감시세원본') is not None and abs(float(quote['현재가'])-float(obs['마감시세원본'])) <= .01:
+                    quote['등락률_%']=round(repair,2)
+            elif reference is not None:
+                quote['일봉수익률출처']='정규장 마감 시세만 확보 · 참고 전용'
+        else:
+            obs=observations[-1] if observations else {}
+            quote['최신누락상세']='해당 없음'
+        quote.update({k:v for k,v in obs.items() if not k.startswith('_')})
+        quote['원본응답수']=len(observations)
+        quote['수집확인시각']=str(pd.Timestamp.now(tz='UTC').tz_convert(KST))
+        quote['원본응답별상태']=' | '.join(f"봉={o['원본마지막봉일']}·일반={o['원본최신일봉종가']}·수정={o['원본최신수정종가']}" for o in observations)
     else: quote['이력재수집상태']='선물 별도 참고'
     quote['이력수집상세']=' | '.join(notes) or '정상'
     return quote,history

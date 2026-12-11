@@ -37,7 +37,7 @@ def session_diagnostic(symbol, history, asof, quote=None):
     status = '최신 확정 종가 확보' if latest is not None and latest == expected else ('최신 종가 누락' if latest is not None else '이력 미확보')
     quote = quote or {}
     return {'티커':symbol,'예상미국확정종가':fmt(expected),'수집미국확정종가':fmt(latest),'이력표본수':n,'최신성상태':status,
-            '시세시각':quote.get('시세시각'),'재수집상태':quote.get('이력재수집상태','미기록'),'수집상세':quote.get('이력수집상세','')}
+            '시세시각':quote.get('시세시각'),'재수집상태':quote.get('이력재수집상태','미기록'),'수집상세':quote.get('이력수집상세',''), **{k:quote.get(k) for k in ('일봉수익률출처','최신누락상세','원본마지막봉일','원본최신봉존재','원본최신일봉종가','원본최신수정종가','원본직전일봉종가','원본직전수정종가','마감시세원본','마감시세시각','마감시세확인','기업행사조회요청','기업행사주의','마감시세참고수익률_%','원본응답수','원본응답별상태','분봉교차확인','수집확인시각')}}
 
 
 def sector_reference(basket, asof):

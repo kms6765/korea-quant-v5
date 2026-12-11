@@ -92,7 +92,7 @@ def test_current_domestic_sector_score_reason_is_written():
     assert "예약 2점" in row["미국배점미반영사유"]
 
 
-def test_v869_export_names_and_manifest():
+def test_v8610_export_names_and_manifest():
     payload = build_zip({
         "kr_all": [{
             "종목명": "테스트",
@@ -113,8 +113,8 @@ def test_v869_export_names_and_manifest():
     })
     z = ZipFile(BytesIO(payload))
     assert z.testzip() is None
-    assert "lead_lag_all_v869.csv" in z.namelist()
-    assert "korea_quant_v869_issues.csv" in z.namelist()
+    assert "lead_lag_all_v8610.csv" in z.namelist()
+    assert "korea_quant_v8610_issues.csv" in z.namelist()
     snap = pd.read_csv(z.open("quant_snapshot.csv"))
     assert "미산정 사유" in snap.columns
     assert "구형 비교용" in snap.loc[0, "미산정 사유"]

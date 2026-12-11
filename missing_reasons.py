@@ -1,4 +1,4 @@
-"""V8.6.9 human-readable explanations for unavailable/withheld values.
+"""V8.6.10 human-readable explanations for unavailable/withheld values.
 
 This module is presentation/diagnostic only. It never changes score calculations.
 """
@@ -8,7 +8,7 @@ import math
 import pandas as pd
 
 # These fields are retained only for backward-compatible comparison/export.
-# V8.6.9 live target scoring uses US 12 + domestic sector 8, not legacy 60/40.
+# V8.6.10 live target scoring uses US 12 + domestic sector 8, not legacy 60/40.
 LEGACY_FIELDS = {
     "미국연계점수", "미국선행연계점수60", "국내섹터점수40", "섹터연계점수",
     "섹터연계순위", "수급연계점수", "수급연계순위", "수급연계구분",
@@ -87,7 +87,7 @@ def missing_reason(field: str, row) -> str:
     status = str(_get(row, "시차신호상태", "")).strip()
     if field in LEGACY_FIELDS:
         return (
-            "구형 비교용 필드입니다. V8.6.9 현행 종목 점수에는 사용하지 않습니다. "
+            "구형 비교용 필드입니다. V8.6.10 현행 종목 점수에는 사용하지 않습니다. "
             "현재 기준은 미국 산업 12점 + 국내 섹터 8점이며, 구형 60/40·100점 연계표는 참고용으로만 확인하세요."
         )
     if field == "국내섹터배점8":

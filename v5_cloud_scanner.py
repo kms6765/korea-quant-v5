@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V8.6.9 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
+Korea Quant V8.6.10 Cloud Orchestrator — 10모듈 분리 & 고속 병렬 스캔 지휘자
 - 미국 시세+5년이력 단일 호출 통합 (Yahoo HTTP 요청 약 50% 절감)
 - HTTP Keep-Alive 연결 풀링 + 독립 뉴스 캐시(news_bundle) 연동
 - 시장 국면 브레드스(91종목 중 20일선 상회 비율) & VIX÷16 일일 기대변동폭 계산
@@ -110,7 +110,8 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
                 us_rows.append(fut.result())
 
         for sym, fut in extra_tasks:
-            _, histories[sym] = fut.result()
+            extra_quote, histories[sym] = fut.result()
+            us_rows.append(extra_quote)
         kr_results = [f.result() for f in fut_kr_items]
         night_row = fut_night.result()
         resolved_news = news_bundle if news_bundle is not None else fut_news.result()
@@ -236,7 +237,10 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
 
     asof=datetime.now(KST)
     links = build_us_links(kr_rows, charts_map, histories, asof=asof)
+    quote_sources={r.get('티커'):r.get('일봉수익률출처') for r in us_rows}
     for link in links:
+        members=['SPY']+[sym for sym,_ in US_SECTOR_CONFIG.get(link.get('섹터'),{}).get('leaders',[])]
+        link['미국종가수집출처']=' · '.join(f'{sym}: {quote_sources.get(sym) or "미기록"}' for sym in members)
         link.update(etf_observation(SECTOR_TO_US_ETF.get(link["섹터"], ""), holdings, histories, holdings_status))
     us_sector_leaders = build_us_sector_leaders(histories, links)
     us_leader_map = {row.get("섹터"): row for row in us_sector_leaders}
@@ -263,6 +267,8 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
     apply_integrated_ranking(legacy_rows, links, event_scores, market_risk, market_known)
     apply_flow_policy(kr_rows, links)
     apply_fixed_rank_basis(kr_rows, links)
+    source_by_sector={r.get("섹터"):r.get("미국종가수집출처") for r in links}
+    for row in kr_rows: row["미국종가수집출처"]=source_by_sector.get(row.get("섹터"))
     apply_integrated_ranking(kr_rows, links, event_scores, market_risk, market_known)
     old = {str(r['종목코드']):r for r in legacy_rows}
     for r in kr_rows:
@@ -301,7 +307,7 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         asof=datetime.now(KST),
     )
     return {
-        "version": "V8.6.9 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
+        "version": "V8.6.10 Cloud · 미국·국내 섹터 통합연계(미국 흐름 후보 12점 · 기존 전략 비교) · 시총대비 매집 패턴",
         "data_quality": data_quality,
         "market_regime": market_regime,
         "us_freshness": freshness_rows,

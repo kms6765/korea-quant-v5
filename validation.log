@@ -1,6 +1,6 @@
-V8.6.9 offline validation
-...................................................................      [100%]
-67 passed in 14.22s
-Python compile: 23/23 PASS
-Actual prior snapshot replay: 91 rows; US missing 91; fixed mean 36.1956043956044; old mean 41.689010989011; structural net RR>=1.5: 16/91; no resistance: 5/91.
-No live network/Streamlit Cloud/profit validation.
+........................................................................ [ 97%]
+..                                                                       [100%]
+74 passed in 15.05s
+
+Compile: 25/25 PASS
+Mock Yahoo responses; live Cloud/API not run.
