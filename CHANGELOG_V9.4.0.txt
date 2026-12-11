@@ -1,0 +1,6 @@
+- SQLite + optional Supabase PostgREST durable ledger with revision compare-and-swap.
+- Explicit start/restore; no overwrite or fallback on remote failure; owner password gate.
+- Automatic checkpoint for new scan observations; stock and ETF observation archival.
+- Optional external scheduling runner and workflow example (not automatically installed).
+- Preserve V930 frozen policy IDs/ledger schema, add optional backward-compatible fields.
+- No strategy score/entry condition changes.

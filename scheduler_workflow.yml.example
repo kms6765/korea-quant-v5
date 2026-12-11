@@ -1,0 +1,28 @@
+# Optional: copy to .github/workflows/quant-checkpoint.yml.
+# Set repository Actions secrets QUANT_SUPABASE_URL and QUANT_SUPABASE_KEY.
+name: Quant paper checkpoint
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 22 * * 0-4' # KST Mon-Fri 07:30
+    - cron: '15 7 * * 1-5'  # KST Mon-Fri 16:15
+    - cron: '30 9 * * 1-5'  # KST Mon-Fri 18:30
+permissions:
+  contents: read
+concurrency:
+  group: quant-paper-checkpoint
+  cancel-in-progress: false
+jobs:
+  checkpoint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      QUANT_SUPABASE_URL: ${{ secrets.QUANT_SUPABASE_URL }}
+      QUANT_SUPABASE_KEY: ${{ secrets.QUANT_SUPABASE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python scheduled_checkpoint.py

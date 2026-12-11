@@ -20,6 +20,7 @@ CONFIGS={**{f'기준:{s}':(s,POLICIES[0],'단독',h) for s,h in HOLD.items()},
  '후보:추세전환형':('추세전환형',POLICIES[2],'단독',10)}
 
 def clean(obj):
+    if obj is pd.NA or obj is pd.NaT:return None
     if isinstance(obj,dict):return {str(k):clean(v) for k,v in obj.items()}
     if isinstance(obj,(list,tuple)):return [clean(v) for v in obj]
     if hasattr(obj,'item'):return clean(obj.item())
@@ -29,7 +30,7 @@ def clean(obj):
 
 def new_state(now):
     t=utc(now)
-    return {'schema':VERSION,'created':str(t),'last_action':str(t),'last_session':None,'plans':[], 'decisions':[], 'trades':[], 'equity':[], 'observations':[], 'supply':[], 'sector_observations':[], 'news_observations':[], 'accounts':{k:{'cash':float(CAPITAL),'positions':{}} for k in CONFIGS}}
+    return {'schema':VERSION,'created':str(t),'last_action':str(t),'last_session':None,'plans':[], 'decisions':[], 'trades':[], 'equity':[], 'observations':[], 'supply':[], 'sector_observations':[], 'news_observations':[], 'stock_observations':[], 'etf_observations':[], 'accounts':{k:{'cash':float(CAPITAL),'positions':{}} for k in CONFIGS}}
 
 def dump_state(state):return json.dumps(clean(state),ensure_ascii=False,allow_nan=False,sort_keys=True).encode('utf-8')
 
@@ -44,6 +45,8 @@ def load_state(raw):
         if not math.isfinite(a['cash']) or a['cash']<-.001 or len(a['positions'])>SLOTS:raise ValueError('현금 또는 보유한도 오류')
         for p in a['positions'].values():
             if p['qty']<=0 or not 0<p['stop']<p['target'] or not p['entry']>0:raise ValueError('보유 기록 오류')
+    for k in ('stock_observations','etf_observations'):
+        if not isinstance(s.setdefault(k,[]),list):raise ValueError('기록 형식 오류: '+k)
     ids=[x['id'] for x in s['plans']]
     if len(set(ids))!=len(ids):raise ValueError('중복 계획')
     return s
@@ -68,6 +71,10 @@ def record_context(s,data,stamp):
     s['observations'].append({'scan':key,'market_risk':data.get('market_risk'),'market_known':data.get('market_known'),'macro':clean(data.get('macro_checks',[])),'price_dates':sorted({str(x.get('기준일')) for x in data.get('kr_all',[])})})
     s['supply'].extend({'scan':key,**clean(x)} for x in data.get('supply_observations',[]))
     s['sector_observations'].extend({'scan':key,**clean(x)} for x in data.get('integration_current',[]))
+    stock_fields=('종목코드','종목명','섹터','기준일','현재가','통합점수','미국섹터배점12','국내섹터배점8','수급점수15','점수커버리지_점','리스크상태')
+    s.setdefault('stock_observations',[]).extend({'scan':key,**clean({k:x.get(k) for k in stock_fields})} for x in data.get('kr_all',[]))
+    # Record actual holdings observations; do not infer past membership or overwrite old observations.
+    s.setdefault('etf_observations',[]).extend({'scan':key,**clean(x)} for x in data.get('etf_holdings',[]))
     for kind in ('us_news','kr_main_news','kr_policy_news'):
         s['news_observations'].extend({'scan':key,'kind':kind,'news_updated_at':data.get('news_updated_at'),**clean(x)} for x in data.get(kind,[]))
 

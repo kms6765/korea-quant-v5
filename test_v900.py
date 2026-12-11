@@ -59,8 +59,8 @@ def test_export_and_diagnostics():
     q=append_pattern_quality({},[r],a,"연구 전용")
     assert q["요약"]["PASS"]==2
     z=ZipFile(BytesIO(build_zip({"pattern_rows":a,"pattern_summary":s,"pattern_status":"연구 전용"})))
-    assert z.testzip() is None and "pattern_rows_v930.csv" in z.namelist() and "pattern_status_v930.csv" in z.namelist()
-    assert "version=V9.3.0" in z.read("manifest.txt").decode()
+    assert z.testzip() is None and "pattern_rows_v940.csv" in z.namelist() and "pattern_status_v940.csv" in z.namelist()
+    assert "version=V9.4.0" in z.read("manifest.txt").decode()
 
 def test_historical_export_unfilled():
     from pattern_strategy import historical_ohlcv
@@ -69,4 +69,4 @@ def test_historical_export_unfilled():
     records=historical_ohlcv([r],{"000001":[old]+b})
     assert len(records)==62 and records[0]["open"] is None and records[-1]["close"]==10000
     z=ZipFile(BytesIO(build_zip({"pattern_ohlcv":records})))
-    assert "pattern_ohlcv_v930.csv" in z.namelist()
+    assert "pattern_ohlcv_v940.csv" in z.namelist()
