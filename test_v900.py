@@ -5,7 +5,7 @@ from export_bundle import build_zip
 from io import BytesIO
 from zipfile import ZipFile
 
-ASOF="2026-12-11 05:44Z"
+ASOF="2026-12-10 07:15Z"
 def fixture():
     days,_=_calendar(ASOF)
     bars=[dict(date=d,open=10000,high=12000 if i<40 else 10400,low=9900,close=10000,volume=1000) for i,d in enumerate(days[-61:])]
@@ -23,7 +23,7 @@ def test_four_patterns_and_missing():
     assert evaluate_patterns({**r,"5일등락_%":3},{"시장국면":"하락"})[3]["패턴상태"]=="패턴 충족"
 def test_calendar_and_no_future():
     r,b,d=fixture()
-    assert d[-1]=="2026-12-10" and _calendar(ASOF)[1]=="2026-12-14"
+    assert d[-1]=="2026-12-10" and _calendar(ASOF)[1]=="2026-12-11"
     assert validate_bars(r,b,d)[0] is not None
     assert validate_bars(r,b[:-2]+b[-1:],d)[0] is None
     assert validate_bars(r,b[:-1]+[{**b[-1],"date":"2026-12-11"}],d)[0] is None
@@ -59,8 +59,8 @@ def test_export_and_diagnostics():
     q=append_pattern_quality({},[r],a,"연구 전용")
     assert q["요약"]["PASS"]==2
     z=ZipFile(BytesIO(build_zip({"pattern_rows":a,"pattern_summary":s,"pattern_status":"연구 전용"})))
-    assert z.testzip() is None and "pattern_rows_v920.csv" in z.namelist() and "pattern_status_v920.csv" in z.namelist()
-    assert "version=V9.2.0" in z.read("manifest.txt").decode()
+    assert z.testzip() is None and "pattern_rows_v930.csv" in z.namelist() and "pattern_status_v930.csv" in z.namelist()
+    assert "version=V9.3.0" in z.read("manifest.txt").decode()
 
 def test_historical_export_unfilled():
     from pattern_strategy import historical_ohlcv
@@ -69,4 +69,4 @@ def test_historical_export_unfilled():
     records=historical_ohlcv([r],{"000001":[old]+b})
     assert len(records)==62 and records[0]["open"] is None and records[-1]["close"]==10000
     z=ZipFile(BytesIO(build_zip({"pattern_ohlcv":records})))
-    assert "pattern_ohlcv_v920.csv" in z.namelist()
+    assert "pattern_ohlcv_v930.csv" in z.namelist()

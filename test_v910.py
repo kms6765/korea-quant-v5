@@ -76,4 +76,4 @@ def test_exports_and_quality():
     q={};append_backtest_quality(q,{"backtest_summary":[{}]*16,"backtest_status":"연구"})
     assert q["요약"]["PASS"]==1
     z=ZipFile(BytesIO(build_zip({"backtest_summary":[{"전략":"돌파"}],"backtest_status":"연구"})))
-    assert z.testzip() is None and "backtest_summary_v920.csv" in z.namelist()
+    assert z.testzip() is None and "backtest_summary_v930.csv" in z.namelist()

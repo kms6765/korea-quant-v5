@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Korea Quant V9.2.0 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
+Korea Quant V9.3.0 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
 """
 import html
 from urllib.parse import urlparse
@@ -17,7 +17,7 @@ from missing_reasons import display_dataframe
 from entry_review import sector_overview, review_entry, truth
 
 st.set_page_config(
-    page_title="Korea Quant V9.2.0",
+    page_title="Korea Quant V9.3.0",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -83,12 +83,12 @@ st.markdown(
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def get_cached_news_v920() -> dict:
+def get_cached_news_v930() -> dict:
     return fetch_all_news_bundle()
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v920(universe, news_bundle: dict) -> dict:
+def get_cached_scan_v930(universe, news_bundle: dict) -> dict:
     return run_cloud_scan(universe, news_bundle=news_bundle)
 
 
@@ -347,7 +347,7 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
 
 
 st.title("Korea Quant")
-st.caption("V9.2.0 · 시장 → 섹터 → 종목")
+st.caption("V9.3.0 · 시장 → 섹터 → 종목")
 
 universe = tuple(KR_UNIVERSE)
 with st.sidebar:
@@ -373,18 +373,18 @@ with st.sidebar:
 col_btn1, col_btn2, col_info = st.columns([1.05, 0.75, 1.7])
 with col_btn1:
     if st.button("🔄 시세·점수 재스캔", use_container_width=True, type="primary"):
-        get_cached_scan_v920.clear()
+        get_cached_scan_v930.clear()
         st.rerun()
 with col_btn2:
     if st.button("📰 뉴스 갱신", use_container_width=True):
-        get_cached_news_v920.clear()
-        get_cached_scan_v920.clear()
+        get_cached_news_v930.clear()
+        get_cached_scan_v930.clear()
         st.rerun()
 
 with st.spinner("뉴스 번들 확인 중 (15분 독립 캐시)..."):
-    news_bundle = get_cached_news_v920()
+    news_bundle = get_cached_news_v930()
 with st.spinner(f"{len(universe)}종목 단일 100점 정밀 채점·수급·연계 스캔 중..."):
-    data = get_cached_scan_v920(universe, news_bundle)
+    data = get_cached_scan_v930(universe, news_bundle)
 
 with col_info:
     st.caption(f"스캔 {data.get('updated_at', '-')} · 뉴스 {data.get('news_updated_at', '-')}")
@@ -449,6 +449,9 @@ if dq_state == "FAIL":
     st.error("데이터 오류 발생 · 검증·설정에서 확인")
 if data.get("market_risk") or not data.get("market_known"):
     st.warning("시장 위험 또는 주요 시장 지표 미확인 · 진입 보류")
+from forward_research import new_state, load_state, dump_state, update as forward_update, summary as forward_summary
+if "forward_state_v930" in st.session_state:
+    data = {**data, "forward_state":st.session_state["forward_state_v930"], "forward_summary":forward_summary(st.session_state["forward_state_v930"])}
 with st.expander("데이터 상태 · 전체 검증 ZIP",expanded=False):
     st.caption(f"진단 {dq_state} · 정상 {dq_counts.get('PASS',0)} / 주의 {dq_counts.get('WARN',0)} / 오류 {dq_counts.get('FAIL',0)} · 미국 배점 {actual}/{len(df_all)}종목")
     st.caption("실험적 고정 100점 · 미국12(예약2 포함) + 국내8 · 미확인 항목으로 분모 축소하지 않음")
@@ -456,12 +459,12 @@ with st.expander("데이터 상태 · 전체 검증 ZIP",expanded=False):
         st.dataframe(pd.DataFrame(data['us_freshness']),hide_index=True,use_container_width=True)
     if data.get('macro_checks'):
         st.dataframe(pd.DataFrame(data['macro_checks']),hide_index=True,use_container_width=True)
-    st.download_button("전체 검증 ZIP 다운로드",build_zip(data),"Korea_Quant_V920_Review.zip","application/zip",use_container_width=True)
+    st.download_button("전체 검증 ZIP 다운로드",build_zip(data),"Korea_Quant_V930_Review.zip","application/zip",use_container_width=True)
     if not failed.empty:
         st.dataframe(display_dataframe(failed.reindex(columns=["섹터","종목명","데이터상태"])),hide_index=True,use_container_width=True)
 
-tab_home, tab_target, tab_chart, tab_news, tab_supply, tab_lab, tab_flow, tab_etf, tab_regime, tab_integration, tab_pattern, tab_backtest = st.tabs(
-    ["홈", "🔥 타깃", "📈 차트", "📰 메인뉴스", "💰 수급·미장", "🧪 검증·설정", "🌐 섹터 흐름·비교", "ETF 연구", "시장 국면", "통합 연구", "진입 전략", "백테스트"]
+tab_home, tab_target, tab_chart, tab_news, tab_supply, tab_lab, tab_flow, tab_etf, tab_regime, tab_integration, tab_pattern, tab_backtest, tab_forward = st.tabs(
+    ["홈", "🔥 타깃", "📈 차트", "📰 메인뉴스", "💰 수급·미장", "🧪 검증·설정", "🌐 섹터 흐름·비교", "ETF 연구", "시장 국면", "통합 연구", "진입 전략", "백테스트", "전진 검증"]
 )
 with tab_home:
     st.caption(sig or "시장 지표 미확인")
@@ -523,7 +526,7 @@ with tab_flow:
         sf=sector_flow.sort_values("미국흐름배점12",ascending=False,na_position="last")
         sf["다음한국장적용"] = sf.get("미국종가잠정", pd.Series(False, index=sf.index)).map(lambda v: "잠정(다음 미국장 종가 갱신 가능)" if str(v).strip().lower() in {"true", "1", "yes"} else "추가 미국장 갱신 없음")
         visible=["섹터","미국흐름배점12","미국추세배점5","미국확산배점3","미국시차배점2","흐름추세상태","미국배점품질","미국배점기준시각","미국보완사유","미국확정종가시각","다음한국장적용","미국흐름상태","미국참고종가시각","미국참고기초배점8","미국최신성사유","흐름누적선택기간","흐름누적검증통과","흐름누적선택사유","흐름누적검증사유","흐름지연선택기간","흐름지연검증통과","흐름지연선택사유","흐름지연검증사유","흐름미반영점수","흐름미반영점수상태","흐름미반영점수사유","시차신호상태","시차선행점수사유","ETF구성상태","ETF가중분석사유"]
-        # V9.2.0 UI hotfix: keep optional fields visible even with older cached data.
+        # V9.3.0 UI hotfix: keep optional fields visible even with older cached data.
         absent = [c for c in visible if c not in sf.columns]
         if absent:
             st.warning("표시 데이터 열 미제공: " + ", ".join(absent) + " · 다시 스캔해 주세요.")
@@ -546,7 +549,7 @@ with tab_etf:
         st.info("ETF 연구 데이터 미제공 · 재스캔 필요")
     else:
         st.dataframe(er.reindex(columns=['섹터','ETF','ETF매핑범위','ETF현재품질','ETF추세배점5','대표기업추세배점5','ETF구성확산배점3','ETF비교기초배점8','ETF5일상대_%p','ETF20일상대_%p','ETF거래량20일배수','ETF거래량사유','ETF연구상태','ETF구성확산사유']).sort_values('ETF추세배점5',ascending=False,na_position='last'),hide_index=True,use_container_width=True)
-        chosen=st.selectbox('ETF 상세 섹터',er['섹터'].tolist(),key='etf_detail_v920')
+        chosen=st.selectbox('ETF 상세 섹터',er['섹터'].tolist(),key='etf_detail_v930')
         detail=er[er['섹터']==chosen].iloc[0]; st.dataframe(pd.DataFrame([{'기간':h,'ETF 수익률 %':detail.get(f'ETF{h}일_%'),'ETF 상대 %p':detail.get(f'ETF{h}일상대_%p'),'대표기업 상대 %p':detail.get(f'대표기업{h}일상대_%p')} for h in (1,3,5,10,20)]),hide_index=True,use_container_width=True)
         comp=pd.DataFrame(data.get('etf_comparison',[]))
         if not comp.empty:
@@ -570,8 +573,8 @@ with tab_regime:
     stats=pd.DataFrame(data.get('regime_stats',[]))
     if stats.empty: st.info('국면별 연구 표본 없음 · 재스캔 필요')
     else:
-        selected=st.selectbox('국면', ['상승','하락','횡보','반등'],key='regime_choice_v920')
-        part=st.selectbox('기간',['검증','학습'],key='regime_part_v920')
+        selected=st.selectbox('국면', ['상승','하락','횡보','반등'],key='regime_choice_v930')
+        part=st.selectbox('기간',['검증','학습'],key='regime_part_v930')
         view=stats[(stats['시장국면']==selected)&(stats['구간']==part)]
         st.dataframe(view.reindex(columns=['섹터','ETF','방식','표본수','신호수','비신호수','평균개선_pp','강세율개선_pp','상태']),hide_index=True,use_container_width=True)
         st.caption('신호와 비신호 각각 20건 이상일 때만 개선폭 산출. 시장 국면에 따른 가중치 변경은 하지 않습니다.')
@@ -631,8 +634,8 @@ with tab_backtest:
     st.warning("현재 유니버스의 과거 가격 기반. 과거 수급·매크로·뉴스·100점 전체 전략은 미검증이며, 기존 연구 기간의 재사용입니다.")
     bsum=pd.DataFrame(data.get("backtest_summary",[]))
     if not bsum.empty:
-        bp=st.selectbox("기간",["검증","학습"],key="bt_part_v920")
-        bm=st.selectbox("전략 비교",["패턴 단독","미국 동시강세"],key="bt_mode_v920")
+        bp=st.selectbox("기간",["검증","학습"],key="bt_part_v930")
+        bm=st.selectbox("전략 비교",["패턴 단독","미국 동시강세"],key="bt_mode_v930")
         bview=bsum[(bsum["구간"]==bp)&(bsum["방식"]==bm)]
         st.dataframe(bview,hide_index=True,use_container_width=True)
         eq=pd.DataFrame(data.get("backtest_equity",[]))
@@ -669,6 +672,43 @@ with tab_backtest:
             st.dataframe(folds,hide_index=True,use_container_width=True)
     with st.expander("선정 후보 및 기준선 재현 거래"):
         st.dataframe(pd.DataFrame(data.get("optimization_trades",[])),hide_index=True,use_container_width=True)
+with tab_forward:
+    st.subheader("전진 검증 · 고정 모의 계좌")
+    st.caption("V920 후보 3개 + 기존 기준 4개 · 계좌별 1억원 · 최대 10종목 · 실제 주문 없음")
+    st.warning("장 시작 전 기록한 계획만 이후 확정 OHLCV로 가상 정산합니다. 수급·매크로는 관측 기록이며 필터가 아닙니다.")
+    st.caption("재접속/재배포 전 JSON을 다운로드하고 다음 접속에서 복원하세요. 자동 스케줄 실행 없음.")
+    uploaded=st.file_uploader("이전 전진검증 JSON 복원",type=["json"],key="forward_restore_v930")
+    if uploaded is not None and st.button("기록 복원",key="forward_restore_btn_v930"):
+        try:
+            st.session_state["forward_state_v930"]=load_state(uploaded.getvalue())
+            st.session_state["forward_message_v930"]="기록 복원 완료"
+            st.rerun()
+        except Exception as exc:st.error(f"복원 실패: {exc}")
+    if "forward_state_v930" not in st.session_state:
+        if st.button("새 전진 검증 시작 (기존 파일이 없을 때만)",key="forward_start_v930"):
+            st.session_state["forward_state_v930"]=new_state(pd.Timestamp.now(tz="UTC"));st.rerun()
+    else:
+        state=st.session_state["forward_state_v930"]
+        st.caption(f"시작 {state['created']} · 정산완료 {state['last_session'] or '아직 없음'} · 마지막 기록 {state['last_action']}")
+        if st.button("이번 스캔 기록·가상 정산",key="forward_update_v930",type="primary"):
+            try:
+                updated,status=forward_update(state,data,pd.Timestamp.now(tz="UTC"))
+                st.session_state["forward_state_v930"]=updated
+                st.session_state["forward_message_v930"]=status['status']
+                st.rerun()
+            except Exception as exc:st.error(f"기록 보류: {type(exc).__name__}: {exc}")
+        st.info(st.session_state.get("forward_message_v930","스캔 후 기록 버튼을 눌러주세요."))
+        st.download_button("전진검증 JSON 백업",dump_state(state),"forward_ledger_v930.json","application/json",key="forward_backup_v930")
+        st.dataframe(pd.DataFrame(forward_summary(state)),hide_index=True,use_container_width=True)
+        for key,title in [("plans","사전 기록 및 대기 계획"),("decisions","가상 체결·미체결 사유"),("trades","청산 매매일지"),("equity","일별 자산 기록"),("observations","시장 관측 이력"),("supply","실제 수급 관측 이력"),("sector_observations","산업 관측 이력"),("news_observations","뉴스 관측 이력")]:
+            with st.expander(title):
+                rows=state[key]
+                if rows:st.dataframe(pd.DataFrame(rows),hide_index=True,use_container_width=True)
+                else:st.caption("기록 없음 · 미산정")
+        positions=[{**p,"계좌":name} for name,a in state['accounts'].items() for p in a['positions'].values()]
+        with st.expander("현재 모의 보유"):
+            if positions:st.dataframe(pd.DataFrame(positions),hide_index=True,use_container_width=True)
+            else:st.caption("보유 없음")
 with tab_target:
     c1, c2, c3 = st.columns([1.2, 1.3, 0.9])
     with c1:
@@ -684,7 +724,7 @@ with tab_target:
     only_ready=st.checkbox("진입 조건 통과 종목만",value=False)
     if only_ready:
         view=view[view.get("홈진입후보",pd.Series(False,index=view.index)).map(truth)]
-    sort_target=st.selectbox("타깃 정렬",["기존 위험·상태 우선 + 신규점수","신규 종합점수","미국 산업 배점","기존 전략 점수"],key="v920_target_sort")
+    sort_target=st.selectbox("타깃 정렬",["기존 위험·상태 우선 + 신규점수","신규 종합점수","미국 산업 배점","기존 전략 점수"],key="v930_target_sort")
     sort_col={"신규 종합점수":"통합점수","미국 산업 배점":"미국섹터배점12","기존 전략 점수":"기존통합점수"}.get(sort_target)
     if sort_col in view.columns: view=view.sort_values(sort_col,ascending=False,na_position="last")
     if sel_sec != "전체":
@@ -1149,7 +1189,7 @@ with tab_supply:
         sort_choice = st.selectbox(
             "섹터 정렬",
             ["미국 산업 배점", "국내 섹터 배점", "현재 섹터 기여점수", "미국 후속 검증 신뢰도"],
-            key="v920_sector_sort"
+            key="v930_sector_sort"
         )
         sort_field = {
             "미국 산업 배점": "미국흐름배점12",
@@ -1249,9 +1289,9 @@ with tab_supply:
             st.caption("첫날 미반영 이후는 첫날 강세 기준 미충족 시 2일차부터의 종가 수익률입니다. 0.2%p 비용 가정·워크포워드 검증. 기존에 검토한 기간을 재사용하므로 신규 점수는 실제 배점 제외.")
             st.dataframe(display_dataframe(pd.DataFrame([{"섹터":k, **{f:v.get(f) for f in flow_cols}} for k,v in delay_map.items()])),hide_index=True,use_container_width=True)
             all_rows = lead_rows(list(delay_map.values()))
-            st.download_button("전체 섹터 통합 시차 검증 CSV", pd.DataFrame(all_rows).to_csv(index=False).encode("utf-8-sig"), "lead_lag_all_v920.csv", "text/csv")
+            st.download_button("전체 섹터 통합 시차 검증 CSV", pd.DataFrame(all_rows).to_csv(index=False).encode("utf-8-sig"), "lead_lag_all_v930.csv", "text/csv")
             st.caption("ETF 구성 이력 CSV가 있으면 미국 소재 기업의 비중가중 강도를 별도 관찰합니다. ETF 관찰값은 종목 배점에 미반영합니다.")
-            delay_sector = st.selectbox("정확 시차 검증 상세 섹터", list(delay_map), key="delay_sector_v920")
+            delay_sector = st.selectbox("정확 시차 검증 상세 섹터", list(delay_map), key="delay_sector_v930")
             selected_delay = delay_map[delay_sector]
             rows_delay = []
             for item in selected_delay.get("시차일별검증", []):
@@ -1451,7 +1491,7 @@ with tab_lab:
             st.download_button(
                 "진단 문제 목록 CSV",
                 issues.to_csv(index=False).encode("utf-8-sig"),
-                "korea_quant_v920_issues.csv",
+                "korea_quant_v930_issues.csv",
                 "text/csv",
                 use_container_width=True,
             )
@@ -1459,7 +1499,7 @@ with tab_lab:
             st.download_button(
                 "영역별 진단 CSV",
                 categories.to_csv(index=False).encode("utf-8-sig"),
-                "korea_quant_v920_data_health.csv",
+                "korea_quant_v930_data_health.csv",
                 "text/csv",
                 use_container_width=True,
             )

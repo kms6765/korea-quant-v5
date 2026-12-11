@@ -1,20 +1,12 @@
-V9.2.0 validation
-........................................................................ [ 54%]
-.............................................................            [100%]
+........................................................................ [ 51%]
+.....................................................................    [100%]
 =============================== warnings summary ===============================
 test_etf_v870.py::test_archive_preserves_whole_changed_snapshot
-  /mnt/data/work920/V9.2.0/etf_strategy.py:150: FutureWarning: The behavior of DataFrame concatenation with empty or all-NA entries is deprecated. In a future version, this will no longer exclude empty or all-NA columns when determining the result dtypes. To retain the old behavior, exclude the relevant entries before the concat operation.
+  /mnt/data/work930/V9.3.0/etf_strategy.py:150: FutureWarning: The behavior of DataFrame concatenation with empty or all-NA entries is deprecated. In a future version, this will no longer exclude empty or all-NA columns when determining the result dtypes. To retain the old behavior, exclude the relevant entries before the concat operation.
     combined=pd.concat([old[COLS],new],ignore_index=True); combined['weight_pct']=pd.to_numeric(combined.weight_pct,errors='raise')
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-133 passed, 1 warning in 16.42s
-40 Python source files compiled.
-inputs 3846 390 5.910516262054443
-   전략             정책   방식                상태  실제배점반영  자동매매  기존 기준선수익률_%  기존 기준선청산수  기존 기준선MDD_%  개발 선정 후보수익률_%  개발 선정 후보청산수  개발 선정 후보MDD_%
-  돌파형      ATR1.5/2R 혼합강세 개발 후보 선정 · 과거 재현만   False False     0.242948          6    -1.430735      -3.718664          9.0      -3.718664
- 눌림목형 ATR1.5/2R·기간변경 동시강세 개발 후보 선정 · 과거 재현만   False False     2.962846         21    -2.831644       0.950953         15.0      -2.261797
-추세전환형      ATR1.5/2R   단독 개발 후보 선정 · 과거 재현만   False False     0.000000          0     0.000000       6.888257         55.0      -5.232146
-상대강세형           None None 선정 보류 · 개발 기준 미충족   False False    -0.413996          3    -1.179403            NaN          NaN            NaN
-eligible 20 elapsed 14.837661266326904
-Original four pattern-only replay baseline max difference = 0.0; seven replay groups cash, slot count and P&L reconciliation passed.
-No live API, browser or prospective validation.
+141 passed, 1 warning in 16.42s
+
+Python compile: 42/42
+Actual V920 replay: OHLC alignment 364/364, forward plans/trades 0/0, 91 supply and 19 sector observations.

@@ -113,8 +113,8 @@ def test_v870_export_names_and_manifest():
     })
     z = ZipFile(BytesIO(payload))
     assert z.testzip() is None
-    assert "lead_lag_all_v920.csv" in z.namelist()
-    assert "korea_quant_v920_issues.csv" in z.namelist()
+    assert "lead_lag_all_v930.csv" in z.namelist()
+    assert "korea_quant_v930_issues.csv" in z.namelist()
     snap = pd.read_csv(z.open("quant_snapshot.csv"))
     assert "미산정 사유" in snap.columns
     assert "구형 비교용" in snap.loc[0, "미산정 사유"]

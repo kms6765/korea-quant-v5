@@ -48,8 +48,12 @@ def _calendar(asof):
     t=utc(asof)
     sched=xc.get_calendar("XKRX").schedule.loc[(t-pd.Timedelta(days=150)).date():(t+pd.Timedelta(days=15)).date()]
     closes=pd.to_datetime(sched["close"],utc=True); opens=pd.to_datetime(sched["open"],utc=True)
-    done=sched.index[closes<=t]; future=sched.index[opens>t]
-    return done.strftime("%Y-%m-%d").tolist(), (future[0].strftime("%Y-%m-%d") if len(future) else None)
+    done=sched.index[closes+pd.Timedelta(minutes=30)<=t]; future=sched.index[opens>t]
+    nxt=None
+    if len(future) and len(done):
+        loc=sched.index.get_loc(future[0])
+        if loc>0 and sched.index[loc-1]==done[-1]:nxt=future[0].strftime("%Y-%m-%d")
+    return done.strftime("%Y-%m-%d").tolist(), nxt
 
 def validate_bars(row,bars,days):
     """Require 61 contiguous actual OHLC bars and latest completed-session alignment."""
@@ -123,7 +127,7 @@ def build_pattern_research(rows,charts,supply,current,regime,asof,market_risk,ma
             if row.get("미국배점품질")!="일봉/분봉 기반" or number(row.get("미국섹터배점12")) is None: reasons.append("미국 최신 데이터 확인 대기")
             if strength is None or strength<=0: reasons.append("양의 동일기준 3일 수급 미확인")
             if f is None: reasons.append(why)
-            if not next_open: reasons.append("다음 개장 세션 미확인")
+            if not next_open: reasons.append("다음 개장 직전 확정 일봉 대기 (장중/마감 후 30분 포함)")
             status="연구조건 충족" if not reasons else ("패턴 관찰" if pattern["패턴상태"]=="패턴 충족" else pattern["패턴상태"])
             output.append({"섹터":row.get("섹터"),"종목코드":code,"종목명":row.get("종목명"),"가격기준일":row.get("기준일"),"관측시각":str(utc(asof)),"다음검토가능개장일":next_open,"시장국면":regime.get("시장국면"),"국면판정기준일":regime.get("판정기준일"),"기존종합점수":row.get("통합점수"),"기존진입검토":row.get("진입검토상태"),"3일수급강도_%":strength,"수급기준일":flow.get("수급기준일"),"미국배점품질":row.get("미국배점품질"),"미국배점기준시각":row.get("미국배점기준시각"),"ETF강세":sector.get("ETF강세"),"대표기업강세":sector.get("대표기업강세"),"미반영연구점수":sector.get("미반영연구점수"),"OHLC상태":why,**pattern,**plan,"전략검토상태":status,"전략검토사유":" · ".join(dict.fromkeys(reasons)) or "연구조건 충족 · 실제 다음 개장 체결 전 재검토","실제배점반영":False,"자동매매":False})
     summary=[]

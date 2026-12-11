@@ -1,0 +1,5 @@
+- forward_research.py: 고정 7개 독립 연구 모의계좌, 사전 기록, 가상 정산, 수급·시장·뉴스 관측, JSON 복원.
+- pattern_strategy.py: 확정 일봉 30분 기준 통일, 장중 및 마감 직후 이전 봉의 다음 개장 계획 차단.
+- app.py: 전진 검증 탭, 기존 홈 유지, 기록·복원·백업.
+- export_bundle.py: V930 진단 ZIP 및 전진 기록 CSV/JSON.
+- 141 tests passed, including 8 new; 2 older time fixtures updated to reflect deliberate no-stale-plan rule. One existing Pandas FutureWarning.
