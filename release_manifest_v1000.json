@@ -1,7 +1,7 @@
 {
   "release": "V10.0.0",
   "files": {
-    "app.py": "59a15d9ded015a4973c171ee2d7ab64c026e75c683266c314097052bbf969b7d",
+    "app.py": "47f051269235dffaa202ec46556aa8d24ed7815a0d16c066ee33eac4ea65703e",
     "backtest_research.py": "d3b23ba3b52c308f47dd02998a5ad1e48f89873a0af1f85ce0b86bf33d4c0c69",
     "data_fetcher.py": "610f45ccdd56fb8b9aef283392faee4877bbb69c4427fc9f7fd86f86cc87bcaa",
     "delay_engine.py": "76b577fc73000b968c9c0286951a739d2c31adad1c2049269a087bda748f859b",
@@ -23,7 +23,7 @@
     "pattern_strategy.py": "f3659827a16de45eac34b78b5fc713e7792d20487aa85a89b35b0b81e24576de",
     "regime_research.py": "9b6d134476f798861daf28a5535a3d915eb4962ead5eedea07fa36065e5b3481",
     "release_contract.py": "77f42767aa01055fa10b90ec6ee7eedd9bc0740147372c0d632c4286e8a74b98",
-    "requirements.txt": "3ac07e6c5f1fd9b6c1fe60ffa8002ff2a6b89a43b08395dba17e3c53c0f33063",
+    "requirements.txt": "ae9d301b92c1d4efbe8b83c6ab2aead56c6607279b07b4cf24fdd4a785be6fa1",
     "scheduled_checkpoint.py": "234519f26a3964845d3d18584a618a7b6f457d72bd43b19845442906d2b0a9c0",
     "score_policy.py": "94515e97b0ce8ed8f18554b0417aa7c5919eb602cccd121846ef43ed6710aaf9",
     "scoring_engine.py": "9730bb71a391fed59cc718e5cf9e7449c321e4467415f14a0e3b3384d46d0651",
