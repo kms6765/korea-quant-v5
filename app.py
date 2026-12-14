@@ -560,6 +560,17 @@ with diag:
         st.dataframe(pd.DataFrame(operations_audit(data)),hide_index=True,use_container_width=True)
         st.caption(f"현재 스냅샷 로드 소요: 뉴스 {news_elapsed:.2f}초 · 스캔/캐시 조회 {scan_elapsed:.2f}초 · 이번 저장소 조회/처리 {ledger_elapsed:.2f}초 (브라우저 렌더링 제외)")
         render_review_download("전체 검증 ZIP 다운로드", "full_review_v1000")
+        if ledger_authorized and ledger_remote:
+            st.caption("예약 스캔은 연구 보관소 자동 저장. 수동 스캔은 필요 시 현재 스냅샷을 별도 보관 (모의계좌 변경 없음).")
+            if st.button("현재 스캔 연구자료 보관", key="archive_manual_v1000"):
+                try:
+                    from research_archive import Remote, scan_files, publish
+                    with st.spinner("연구자료 압축 및 외부 저장 검증 중..."):
+                        result=publish(Remote(ledger_cfg['QUANT_SUPABASE_URL'],ledger_cfg['QUANT_SUPABASE_KEY']),scan_files(data),data['updated_at'],data['release_id'],'manual_scan')
+                    st.success(f"연구자료 보관 완료 · {result['files']}개 파일 · 신규 {result['new_bytes']:,}바이트")
+                    st.code(result['manifest'])
+                except Exception as exc:
+                    st.error("연구 보관 실패: "+type(exc).__name__+" · Storage 설정 및 용량 확인")
         if not failed.empty:
             st.dataframe(display_dataframe(failed.reindex(columns=["섹터","종목명","데이터상태"])),hide_index=True,use_container_width=True)
 

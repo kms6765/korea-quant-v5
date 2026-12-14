@@ -1,7 +1,7 @@
 {
   "release": "V10.0.0",
   "files": {
-    "app.py": "47f051269235dffaa202ec46556aa8d24ed7815a0d16c066ee33eac4ea65703e",
+    "app.py": "f64389d663a78665f2fca5dc51e2f7c76774eb046dd00db9a247a796854881fb",
     "backtest_research.py": "d3b23ba3b52c308f47dd02998a5ad1e48f89873a0af1f85ce0b86bf33d4c0c69",
     "data_fetcher.py": "610f45ccdd56fb8b9aef283392faee4877bbb69c4427fc9f7fd86f86cc87bcaa",
     "delay_engine.py": "76b577fc73000b968c9c0286951a739d2c31adad1c2049269a087bda748f859b",
@@ -24,15 +24,16 @@
     "regime_research.py": "9b6d134476f798861daf28a5535a3d915eb4962ead5eedea07fa36065e5b3481",
     "release_contract.py": "77f42767aa01055fa10b90ec6ee7eedd9bc0740147372c0d632c4286e8a74b98",
     "requirements.txt": "ae9d301b92c1d4efbe8b83c6ab2aead56c6607279b07b4cf24fdd4a785be6fa1",
-    "scheduled_checkpoint.py": "234519f26a3964845d3d18584a618a7b6f457d72bd43b19845442906d2b0a9c0",
+    "scheduled_checkpoint.py": "92f460caad14c29fcfe183236aac999d77a92fa199b96c290a0894d4f52afe01",
     "score_policy.py": "94515e97b0ce8ed8f18554b0417aa7c5919eb602cccd121846ef43ed6710aaf9",
     "scoring_engine.py": "9730bb71a391fed59cc718e5cf9e7449c321e4467415f14a0e3b3384d46d0651",
     "universe.py": "e584e4a4c5544e57d7e4e153a853b9b39e888b901bf84d6ad4f6bf7b8499de66",
     "us_close_repair.py": "d7059b19b5d5c4555c64a008b3b91966cfdb3db1d969e28c89fe09ec171bc051",
-    "v5_cloud_scanner.py": "cdf3786d738e7cff39d67eaf5b4c9cbe7fb72437f891b38bf05d94ad4757551b",
+    "v5_cloud_scanner.py": "4b55f562faaa5e44bee3d2225bb55ba5e3b5e0b70b2316bf242585de754449e0",
     "rank_research.py": "8aa1099bdc356e7973f4fd000992f530c3f539478e7e7c4fc7d05fce93ff68a0",
     "staged_research.py": "9ca5b77a9703ba6768a1ac85e61077e3ad8abb70f86a3cd444b38261092dba29",
     "decision_overview.py": "779c838e01158127f9fdabc4f586692acd144941abd7a316333944ce66e33d99",
-    "operations_audit.py": "42298ce287a8cc5a168c017f971638a4c79b7a04c206b1f6831e0ff372f61df2"
+    "operations_audit.py": "42298ce287a8cc5a168c017f971638a4c79b7a04c206b1f6831e0ff372f61df2",
+    "research_archive.py": "37a395f42c5d6d2618bbef237de72436e4e12af6f9d236f3e2a6711a5ad0facd"
   }
 }

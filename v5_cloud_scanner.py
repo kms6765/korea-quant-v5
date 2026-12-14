@@ -408,4 +408,7 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
         "kr_policy_news": kr_policy_rows,
         "news_diagnostics": news_diagnostics,
         "charts_30d": {k: v[-30:] for k, v in charts_map.items()},
+        "research_us_return_history": histories,
+        "research_etf_member_return_history": etf_extra_histories,
+        "research_kr_chart_history": charts_map,
     }
