@@ -1,0 +1,44 @@
+name: Korea Quant - Research Restore Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install pandas requests
+
+      - name: Restore research data
+        env:
+          QUANT_SUPABASE_URL: ${{ secrets.QUANT_SUPABASE_URL }}
+          QUANT_SUPABASE_KEY: ${{ secrets.QUANT_SUPABASE_KEY }}
+        run: |
+          python research_archive.py restore "manifests/2026/12/14/041546-9b0116a3c647c5a7a0745492a362dd49e67aa4c6470f169689dedcc1e18261b1.json" "Korea_Quant_Restore.zip"
+          python - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile("Korea_Quant_Restore.zip") as z:
+              assert z.testzip() is None
+              assert len(z.namelist()) == 142
+              print("RESTORE OK: 142/142 files")
+          PY
+
+      - name: Download package
+        if: ${{ github.event.repository.private }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Korea-Quant-Restore
+          path: Korea_Quant_Restore.zip
+          retention-days: 3
