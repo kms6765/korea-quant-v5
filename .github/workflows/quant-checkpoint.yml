@@ -89,6 +89,9 @@ jobs:
                   raise ValueError('invalid mode')
               rev, state = check_remote()
               if mode == 'check':
+                  import research_archive
+                  research_archive.remote_from_env().check()
+                  print('Private research bucket OK')
                   print('Read-only preflight completed; no scan or write.')
                   return
               status, deadline = window(pd.Timestamp.now(tz='UTC'), os.environ.get('QUANT_CRON', ''))
@@ -98,12 +101,12 @@ jobs:
               if status == 'missed':
                   print('::error::Scheduled window missed; no retroactive entry.')
                   raise RuntimeError('scheduled window missed')
-              scheduled_checkpoint.main()
+              committed_at = scheduled_checkpoint.main()
               new_rev, new_state = check_remote()
               if new_rev <= rev:
                   print('::error::No new committed revision; inspect the run.')
                   raise RuntimeError('no new revision')
-              if deadline is not None and pd.Timestamp.now(tz='UTC') >= deadline:
+              if deadline is not None and (committed_at is None or committed_at >= deadline):
                   print('::error::Pre-open deadline passed during scan; inspect the persisted result. No retroactive entry permitted.')
                   raise RuntimeError('pre-open deadline passed')
               print('Checkpoint persisted. Zero trades/plans can be a valid result.')
@@ -115,3 +118,12 @@ jobs:
               print('Checkpoint failed: ' + type(exc).__name__, file=sys.stderr)
               sys.exit(1)
           PY
+
+      - name: Preserve failed research upload (private repository only)
+        if: ${{ failure() && github.event.repository.private }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: quant-research-recovery-${{ github.run_id }}
+          path: research_archive_pending/scan.zip
+          retention-days: 7
+          if-no-files-found: ignore
