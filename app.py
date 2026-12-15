@@ -5,6 +5,7 @@ Korea Quant V10.0.0 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
 import html
 import hmac
 from archive_view import NAVIGATION, latest as latest_archive, load_page, archive_zip, fields_for, entry_for
+from research_audit import manifest_inventory, field_coverage, snapshot_metrics, verify_archive_objects
 from research_archive import Remote
 from time import perf_counter
 from urllib.parse import urlparse
@@ -23,8 +24,9 @@ import v5_cloud_scanner as _scanner
 import export_bundle as _exporter
 import ledger_store as _ledger
 import operations_audit as _ops
+import research_audit as _research_audit
 try:
-    verify_modules(_scanner,_exporter,_ledger,_ops)
+    verify_modules(_scanner,_exporter,_ledger,_ops,_research_audit)
 except ReleaseError as exc:
     st.error(str(exc)); st.stop()
 from v5_cloud_scanner import run_cloud_scan, fetch_all_news_bundle, KR_UNIVERSE, parse_universe_csv, run_backtest, calculate_position_size, summarize_backtest
@@ -358,19 +360,23 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
 
 
 st.title("Korea Quant")
-st.caption("UI 10.1 · 분석 엔진 V10.0.0 · 연구 자료 보존")
+st.caption("UI 10.2 · 분석 엔진 V10.0.0 · 연구 자료 보존 · 읽기 전용 데이터 감사")
 
 universe = tuple(KR_UNIVERSE)
-with st.sidebar:
-    st.header("⚖️ ATR 포지션 사이징")
-    st.caption("종목별 손절폭(ATR)에 맞춰 계좌 리스크를 균등하게 제어합니다.")
+capital_man = 5000
+risk_pct_cfg = 1.0
+max_weight_cfg = 25
+capital_krw = float(capital_man) * 10000.0
+with st.sidebar.expander("종목 설정 · 위험 관리", expanded=False):
+    st.subheader("ATR 포지션 사이징")
+    st.caption("종목 분석에서 참고하는 포지션 위험 계산 설정입니다.")
     capital_man = st.number_input("총 투자금 (만 원)", min_value=100, max_value=500000, value=5000, step=500)
     risk_pct_cfg = st.slider("1회 허용 리스크 (%)", min_value=0.25, max_value=3.0, value=1.0, step=0.25)
     max_weight_cfg = st.slider("단일종목 최대 비중 (%)", min_value=10, max_value=50, value=25, step=5)
     capital_krw = float(capital_man) * 10000.0
     st.caption(f"1회 허용 손실: **{int(round(capital_krw * risk_pct_cfg / 100.0)):,}원** · 종목 상한 {int(round(capital_man * max_weight_cfg / 100.0)):,}만 원")
     st.divider()
-    st.header("관심종목 확장")
+    st.subheader("관심종목 확장")
     st.caption(f"기본 {len(KR_UNIVERSE)}종목 + 추가 최대 45종목 CSV 업로드")
     st.download_button("추가 종목 CSV 양식", data="섹터,종목코드,시장,종목명\n".encode("utf-8-sig"), file_name="universe_template.csv", mime="text/csv")
     extra = st.file_uploader("관심종목 CSV (UTF-8)", type=["csv"])
@@ -389,13 +395,13 @@ from ledger_store import config as ledger_config, open_store, initialize, checkp
 ledger_cfg=ledger_config(_ledger_secret)
 ledger_remote=bool(ledger_cfg.get('QUANT_SUPABASE_URL') or ledger_cfg.get('QUANT_SUPABASE_KEY'))
 ledger_password=ledger_cfg.get('QUANT_LEDGER_PASSWORD')
-with st.sidebar:
-    st.divider()
-    st.subheader("개인 연구 저장소")
+with st.sidebar.expander("개인 연구 저장소 인증", expanded=not bool(st.session_state.get("ledger_auth_v1000"))):
+    st.caption("비공개 연구자료와 모의계좌 조회 권한")
     entered=st.text_input("저장소 비밀번호",type="password",key="ledger_auth_v1000") if ledger_password else ""
     ledger_authorized=bool(ledger_password and hmac.compare_digest(str(entered).encode(),str(ledger_password).encode()))
     if ledger_authorized: st.success("인증 완료")
     elif ledger_password: st.caption("저장 자료와 모의계좌를 보려면 인증하세요.")
+    elif ledger_remote: st.warning("QUANT_LEDGER_PASSWORD 설정이 필요합니다.")
 
 if not ledger_authorized:
     st.session_state.pop("quant_archive_view",None)
@@ -416,27 +422,32 @@ class _Page:
 # Legacy tools are kept in Research, not the management default.
 tab_legacy=_Page('legacy')
 
-col_btn1,col_btn2,col_info=st.columns([1.1,1.1,1.8])
-with col_btn1:
-    if st.button("저장 결과 갱신",use_container_width=True,disabled=not (ledger_remote and ledger_authorized)):
-        st.session_state.pop("quant_archive_view",None)
-        st.session_state.pop("quant_view_snapshot",None)
-        st.session_state["quant_view_mode"]="archive"
-        st.session_state.pop("quant_news_display_101",None)
-        st.rerun()
-with col_btn2:
-    if st.button("전체 시세·연구 재스캔",use_container_width=True,type="primary",disabled=bool(ledger_remote and not ledger_authorized)):
-        get_cached_scan_v1000.clear()
-        get_cached_news_v1000.clear()
-        st.session_state.pop("quant_view_snapshot",None)
-        st.session_state.pop("quant_archive_view",None)
-        st.session_state["quant_view_mode"]="live"
-        st.session_state.pop("quant_news_display_101",None)
-        st.rerun()
+if page == "lab":
+    col_btn1,col_btn2,col_info=st.columns([1.0,1.15,1.55])
+    with col_btn1:
+        if st.button("저장 결과 갱신",use_container_width=True,disabled=not (ledger_remote and ledger_authorized),help="Supabase에 보관된 최신 스냅샷을 다시 조회합니다. 새 시세 분석은 실행하지 않습니다."):
+            st.session_state.pop("quant_archive_view",None)
+            st.session_state.pop("quant_view_snapshot",None)
+            st.session_state["quant_view_mode"]="archive"
+            st.session_state.pop("quant_news_display_101",None)
+            st.rerun()
+    with col_btn2:
+        if st.button("전체 시세·연구 재스캔",use_container_width=True,type="primary",disabled=bool(ledger_remote and not ledger_authorized),help="외부 시세·뉴스 수집과 전체 분석을 새로 실행합니다."):
+            get_cached_scan_v1000.clear()
+            get_cached_news_v1000.clear()
+            st.session_state.pop("quant_view_snapshot",None)
+            st.session_state.pop("quant_archive_view",None)
+            st.session_state["quant_view_mode"]="live"
+            st.session_state.pop("quant_news_display_101",None)
+            st.rerun()
+else:
+    col_info=st.container()
+    st.caption("연구 결과 조회 전용 · 저장본 갱신과 전체 재스캔은 관리 메뉴에서 실행")
 
 view_key=(RELEASE,tuple(universe))
 archive_mode=ledger_remote and ledger_authorized and st.session_state.get("quant_view_mode","archive")!="live"
 archive_path=None
+archive=None
 if ledger_remote and not ledger_authorized:
     st.info("왼쪽 사이드바에서 기존 모의계좌 비밀번호를 입력하세요. 비공개 연구자료는 인증 후에만 읽습니다.")
     st.stop()
@@ -746,26 +757,51 @@ if tab_flow.open:
 if tab_etf.open:
     with tab_etf:
         st.subheader("ETF 산업 연구 · 실제 배점 미반영")
-        st.caption("ETF 자체 수익률과 대표기업 바스켓을 동일한 시점에서 비교합니다. 글로벌 ETF는 한국 종목을 포함할 수 있고, 현재 구성은 과거 검증에 사용하지 않습니다.")
+        st.caption("ETF 자체 수익률과 대표기업 바스켓을 동일한 시점에서 비교합니다. 현재 ETF 구성은 과거 검증에 소급 적용하지 않습니다.")
         er=pd.DataFrame(data.get('etf_research',[]))
         if er.empty:
-            st.info("ETF 연구 데이터 미제공 · 재스캔 필요")
+            st.info("ETF 연구 데이터 미제공 · 저장본 또는 스캔 상태를 확인하세요.")
         else:
-            st.dataframe(er.reindex(columns=['섹터','ETF','ETF매핑범위','ETF현재품질','ETF추세배점5','대표기업추세배점5','ETF구성확산배점3','ETF비교기초배점8','ETF5일상대_%p','ETF20일상대_%p','ETF거래량20일배수','ETF거래량사유','ETF연구상태','ETF구성확산사유']).sort_values('ETF추세배점5',ascending=False,na_position='last'),hide_index=True,use_container_width=True)
-            chosen=st.selectbox('ETF 상세 섹터',er['섹터'].tolist(),key='etf_detail_v1000')
-            detail=er[er['섹터']==chosen].iloc[0]; st.dataframe(pd.DataFrame([{'기간':h,'ETF 수익률 %':detail.get(f'ETF{h}일_%'),'ETF 상대 %p':detail.get(f'ETF{h}일상대_%p'),'대표기업 상대 %p':detail.get(f'대표기업{h}일상대_%p')} for h in (1,3,5,10,20)]),hide_index=True,use_container_width=True)
+            er_sorted=er.sort_values('ETF추세배점5',ascending=False,na_position='last') if 'ETF추세배점5' in er else er.copy()
+            quality_col=er_sorted.get('ETF현재품질',pd.Series(index=er_sorted.index,dtype=object))
+            score_col=pd.to_numeric(er_sorted.get('ETF추세배점5',pd.Series(index=er_sorted.index,dtype=float)),errors='coerce')
+            k1,k2,k3=st.columns(3)
+            k1.metric("연구 ETF",f"{len(er_sorted)}개")
+            k2.metric("가격 품질 확인",f"{int(quality_col.eq('일봉/분봉 기반').sum())}/{len(er_sorted)}")
+            k3.metric("추세 배점 산출",f"{int(score_col.notna().sum())}/{len(er_sorted)}")
+            core_cols=['섹터','ETF','ETF현재품질','ETF추세배점5','ETF5일상대_%p','ETF20일상대_%p','ETF거래량20일배수','ETF연구상태']
+            st.markdown("**산업별 핵심 비교**")
+            st.dataframe(display_dataframe(er_sorted.reindex(columns=core_cols)),hide_index=True,use_container_width=True)
+            with st.expander("전체 ETF 지표와 미산정 사유"):
+                full_cols=['섹터','ETF','ETF매핑범위','ETF현재품질','ETF추세배점5','대표기업추세배점5','ETF구성확산배점3','ETF비교기초배점8','ETF5일상대_%p','ETF20일상대_%p','ETF거래량20일배수','ETF거래량사유','ETF연구상태','ETF구성확산사유']
+                st.dataframe(display_dataframe(er_sorted.reindex(columns=full_cols)),hide_index=True,use_container_width=True)
+            chosen=st.selectbox('상세 분석 산업',er_sorted['섹터'].dropna().astype(str).tolist(),key='etf_detail_v102')
+            detail=er_sorted[er_sorted['섹터'].astype(str)==chosen].iloc[0]
+            detail_rows=[{'기간':h,'ETF 수익률 %':detail.get(f'ETF{h}일_%'),'ETF 상대 %p':detail.get(f'ETF{h}일상대_%p'),'대표기업 상대 %p':detail.get(f'대표기업{h}일상대_%p')} for h in (1,3,5,10,20)]
+            st.markdown(f"**{chosen} · {detail.get('ETF','-')} 상세 수익률 비교**")
+            st.dataframe(display_dataframe(pd.DataFrame(detail_rows)),hide_index=True,use_container_width=True)
             comp=pd.DataFrame(data.get('etf_comparison',[]))
             if not comp.empty:
-                st.markdown('##### 동일 표본 후속 반응 비교'); st.dataframe(comp[comp['섹터']==chosen],hide_index=True,use_container_width=True)
+                matched=comp[comp['섹터']==chosen] if '섹터' in comp else comp
+                with st.expander('동일 표본 후속 반응 비교'):
+                    st.dataframe(display_dataframe(matched),hide_index=True,use_container_width=True)
             st.caption('검증: 시간순 마지막 30%, 신호·비신호 각각 20표본 이상. 종가 대비 종가 초과수익이며 실제 체결 수익률이 아닙니다.')
-            with st.expander('구성종목 및 수집 상태'):
-                st.dataframe(pd.DataFrame(data.get('etf_collection',[])),hide_index=True,use_container_width=True)
+            with st.expander('구성종목·편입 비중·수집 상태 및 원본 이력'):
+                collection=pd.DataFrame(data.get('etf_collection',[]))
+                if not collection.empty: st.dataframe(display_dataframe(collection),hide_index=True,use_container_width=True)
                 holdings=pd.DataFrame(data.get('etf_holdings',[]))
-                if not holdings.empty: st.dataframe(holdings[holdings['etf']==detail['ETF']],hide_index=True,use_container_width=True)
+                if not holdings.empty:
+                    selected_holdings=holdings[holdings['etf']==detail['ETF']] if 'etf' in holdings else holdings
+                    st.dataframe(display_dataframe(selected_holdings),hide_index=True,use_container_width=True)
                 identity=pd.DataFrame(data.get('etf_identity_checks',[]))
-                if not identity.empty and 'ETF' in identity: st.dataframe(identity[identity['ETF']==detail['ETF']],hide_index=True,use_container_width=True)
+                if not identity.empty:
+                    selected_identity=identity[identity['ETF']==detail['ETF']] if 'ETF' in identity else identity
+                    st.dataframe(display_dataframe(selected_identity),hide_index=True,use_container_width=True)
                 st.caption(data.get('etf_archive_status','미기록'))
-                st.download_button('ETF 관측 이력 CSV 백업',pd.DataFrame(data.get('etf_archive',[])).to_csv(index=False).encode('utf-8-sig'),'etf_observations.csv','text/csv')
+                archive_df=pd.DataFrame(data.get('etf_archive',[]))
+                if not archive_df.empty:
+                    st.dataframe(display_dataframe(archive_df),hide_index=True,use_container_width=True)
+                    st.download_button('ETF 관측 이력 CSV 백업',archive_df.to_csv(index=False).encode('utf-8-sig'),'etf_observations.csv','text/csv')
 
 if tab_regime.open:
     with tab_regime:
@@ -775,15 +811,26 @@ if tab_regime.open:
         st.caption(rc.get('판정규칙','미산정 · 재스캔 필요'))
         st.caption('현재 추적 유니버스 동일가중 기준선(공식 지수 아님). 과거 구간 재분석이며 독립적인 신규 수익 검증이 아닙니다.')
         stats=pd.DataFrame(data.get('regime_stats',[]))
-        if stats.empty: st.info('국면별 연구 표본 없음 · 재스캔 필요')
+        if stats.empty:
+            st.info('국면별 연구 표본 없음 · 재스캔 필요')
         else:
-            selected=st.selectbox('국면', ['상승','하락','횡보','반등'],key='regime_choice_v1000')
-            part=st.selectbox('기간',['검증','학습'],key='regime_part_v1000')
+            a,b=st.columns(2)
+            selected=a.selectbox('국면', ['상승','하락','횡보','반등'],key='regime_choice_v1000')
+            part=b.selectbox('기간',['검증','학습'],key='regime_part_v1000')
             view=stats[(stats['시장국면']==selected)&(stats['구간']==part)]
-            st.dataframe(view.reindex(columns=['섹터','ETF','방식','표본수','신호수','비신호수','평균개선_pp','강세율개선_pp','상태']),hide_index=True,use_container_width=True)
+            m1,m2,m3=st.columns(3)
+            m1.metric('비교 행수',len(view))
+            m2.metric('평가 표본 합계',int(pd.to_numeric(view.get('표본수',pd.Series(dtype=float)),errors='coerce').fillna(0).sum()))
+            m3.metric('개선폭 산출',int(pd.to_numeric(view.get('평균개선_pp',pd.Series(dtype=float)),errors='coerce').notna().sum()))
+            core=['섹터','ETF','방식','표본수','신호수','비신호수','평균개선_pp','강세율개선_pp','상태']
+            st.dataframe(display_dataframe(view.reindex(columns=core)),hide_index=True,use_container_width=True)
+            with st.expander('선택 구간 전체 연구 필드'):
+                st.dataframe(display_dataframe(view),hide_index=True,use_container_width=True)
             st.caption('신호와 비신호 각각 20건 이상일 때만 개선폭 산출. 시장 국면에 따른 가중치 변경은 하지 않습니다.')
         with st.expander('국면 판정 이력'):
-            st.dataframe(pd.DataFrame(data.get('regime_calendar',[])).tail(60),hide_index=True,use_container_width=True)
+            calendar=pd.DataFrame(data.get('regime_calendar',[]))
+            if calendar.empty: st.info('국면 판정 이력 없음')
+            else: st.dataframe(display_dataframe(calendar.tail(60)),hide_index=True,use_container_width=True)
 
 if tab_integration.open:
     with tab_integration:
@@ -791,8 +838,17 @@ if tab_integration.open:
         st.caption(data.get('integration_status','재스캔 필요'))
         st.caption('현재 수급은 관측용이며 과거 선행성 검증에 결합하지 않습니다. 종목 점수 변경 없음.')
         cur=pd.DataFrame(data.get('integration_current',[]))
-        if cur.empty: st.info('현재 연결 연구 데이터 없음')
-        else: st.dataframe(cur,hide_index=True,use_container_width=True)
+        if cur.empty:
+            st.info('현재 연결 연구 데이터 없음')
+        else:
+            m1,m2,m3=st.columns(3)
+            m1.metric('관측 산업',len(cur))
+            m2.metric('동시 강세',int(cur.get('동시강세',pd.Series(False,index=cur.index)).fillna(False).astype(bool).sum()))
+            m3.metric('국내 수급 확인',int(cur.get('국내3일순매수확산_%',pd.Series(index=cur.index,dtype=float)).notna().sum()))
+            current_cols=['섹터','ETF','시장국면','ETF강세','대표기업강세','동시강세','국내3일순매수확산_%','국내수급확인','국내수급사유','미반영사유']
+            st.dataframe(display_dataframe(cur.reindex(columns=current_cols)),hide_index=True,use_container_width=True)
+            with st.expander('현재 연결 관측 전체 필드'):
+                st.dataframe(display_dataframe(cur),hide_index=True,use_container_width=True)
         st.markdown('**후속 반응 연구**')
         st.caption('D1은 미국 신호 후 첫 한국장 종가. 지연 분석은 D1 초과수익 0 이하일 때 D2 이후만 합산. 중첩 표본 · 실제 거래 수익률 아님.')
         stats=pd.DataFrame(data.get('integration_stats',[]))
@@ -803,10 +859,16 @@ if tab_integration.open:
             typ=c.selectbox('유형',['누적','D1미반영후'],key='int_type')
             h=d.selectbox('종료 거래일',[1,3,5] if typ=='누적' else [3,5],key='int_h_'+typ)
             view=stats[(stats['시장국면']==reg)&(stats['구간']==part)&(stats['유형']==typ)&(stats['기간']==h)]
-            st.dataframe(view,hide_index=True,use_container_width=True)
+            if not view.empty:
+                st.dataframe(display_dataframe(view.reindex(columns=['섹터','ETF','방식','기간','표본수','신호수','비신호수','평균개선_pp','강세율개선_pp','상태'])),hide_index=True,use_container_width=True)
+                with st.expander('후속 반응 연구 전체 필드'):
+                    st.dataframe(display_dataframe(view),hide_index=True,use_container_width=True)
+            else: st.info('선택한 조건의 표본이 없습니다.')
         else: st.info('공통 표본 부족 또는 연구 처리 실패')
         with st.expander('국내 종목 수급 관측 · 1/3/5/10일'):
-            st.dataframe(pd.DataFrame(data.get('supply_observations',[])),hide_index=True,use_container_width=True)
+            supply_df=pd.DataFrame(data.get('supply_observations',[]))
+            if supply_df.empty: st.info('국내 수급 관측 자료 없음')
+            else: st.dataframe(display_dataframe(supply_df),hide_index=True,use_container_width=True)
 
 if tab_pattern.open:
     with tab_pattern:
@@ -844,7 +906,14 @@ if tab_backtest.open:
             bp=st.selectbox("기간",["검증","학습"],key="bt_part_v1000")
             bm=st.selectbox("전략 비교",["패턴 단독","미국 동시강세"],key="bt_mode_v1000")
             bview=bsum[(bsum["구간"]==bp)&(bsum["방식"]==bm)]
-            st.dataframe(bview,hide_index=True,use_container_width=True)
+            m1,m2,m3=st.columns(3)
+            m1.metric('전략 수',int(bview['전략'].nunique()) if '전략' in bview else len(bview))
+            m2.metric('청산 거래',int(pd.to_numeric(bview.get('청산수',pd.Series(dtype=float)),errors='coerce').fillna(0).sum()))
+            m3.metric('미청산',int(pd.to_numeric(bview.get('미청산수',pd.Series(dtype=float)),errors='coerce').fillna(0).sum()))
+            summary_cols=['전략','위험통과신호','체결수','청산수','승률_%','평균순수익률_%','PF','포트폴리오수익률_%','MDD_%','미청산수','표본상태']
+            st.dataframe(display_dataframe(bview.reindex(columns=summary_cols)),hide_index=True,use_container_width=True)
+            with st.expander('백테스트 요약 전체 지표'):
+                st.dataframe(display_dataframe(bview),hide_index=True,use_container_width=True)
             eq=pd.DataFrame(data.get("backtest_equity",[]))
             if not eq.empty:
                 e=eq[(eq["구간"]==bp)&(eq["방식"]==bm)]
@@ -852,33 +921,40 @@ if tab_backtest.open:
                     chart=e.pivot(index="date",columns="전략",values="평가자산").sort_index()
                     st.line_chart(chart/100_000_000*100-100)
                     st.caption("초기자본 대비 누적 수익률(%) · 낮은 보유비중과 기준선 차이 주의")
-            with st.expander("백테스트 데이터 및 가정"):
-                st.dataframe(pd.DataFrame(data.get("backtest_diagnostics",[])),hide_index=True,use_container_width=True)
-            tr=pd.DataFrame(data.get("backtest_trades",[]))
-            if not tr.empty:
-                st.dataframe(tr[(tr["구간"]==bp)&(tr["방식"]==bm)],hide_index=True,use_container_width=True)
-            else: st.info("청산 거래 없음")
+            with st.expander("백테스트 진단·거래 내역"):
+                diagnostics=pd.DataFrame(data.get("backtest_diagnostics",[]))
+                if not diagnostics.empty: st.dataframe(display_dataframe(diagnostics),hide_index=True,use_container_width=True)
+                tr=pd.DataFrame(data.get("backtest_trades",[]))
+                if not tr.empty:
+                    selected_trades=tr[(tr["구간"]==bp)&(tr["방식"]==bm)]
+                    st.dataframe(display_dataframe(selected_trades),hide_index=True,use_container_width=True)
+                    if not selected_trades.empty:
+                        st.download_button("선택 조건 거래 CSV",selected_trades.to_csv(index=False).encode('utf-8-sig'),"backtest_trades.csv","text/csv")
+                else: st.info("청산 거래 없음")
         else: st.info("과거 OHLCV 및 처리 상태 확인 필요")
         st.divider()
         st.subheader("전략 개선 연구 · 개발 3구간")
         st.caption(data.get("optimization_status","재스캔 필요"))
         st.warning("기존 검증 구간은 이미 관찰한 기간입니다. 후보 선정은 개발 3구간만 사용하며 실제 배점/자동매매에 반영하지 않습니다.")
         sel=pd.DataFrame(data.get("optimization_selection",[]))
-        if not sel.empty: st.dataframe(sel,hide_index=True,use_container_width=True)
+        if not sel.empty: st.dataframe(display_dataframe(sel.reindex(columns=['전략','정책','방식','상태','실제배점반영','자동매매'])),hide_index=True,use_container_width=True)
         comp=pd.DataFrame(data.get("optimization_comparison",[]))
         if not comp.empty:
             with st.expander("80개 고정 조합 및 선정 사유"):
-                st.dataframe(comp,hide_index=True,use_container_width=True)
+                st.dataframe(display_dataframe(comp),hide_index=True,use_container_width=True)
         wf=pd.DataFrame(data.get("optimization_walkforward",[]))
         if not wf.empty:
             with st.expander("이전 개발 구간으로 선정한 다음 구간 성과"):
-                st.dataframe(wf,hide_index=True,use_container_width=True)
+                st.dataframe(display_dataframe(wf),hide_index=True,use_container_width=True)
         folds=pd.DataFrame(data.get("optimization_folds",[]))
         if not folds.empty:
             with st.expander("개발 구간 상세 성과"):
-                st.dataframe(folds,hide_index=True,use_container_width=True)
+                st.dataframe(display_dataframe(folds),hide_index=True,use_container_width=True)
         with st.expander("선정 후보 및 기준선 재현 거래"):
-            st.dataframe(pd.DataFrame(data.get("optimization_trades",[])),hide_index=True,use_container_width=True)
+            opt_trades=pd.DataFrame(data.get("optimization_trades",[]))
+            if opt_trades.empty: st.info('최적화 거래 자료 없음')
+            else: st.dataframe(display_dataframe(opt_trades),hide_index=True,use_container_width=True)
+
 if tab_forward.open:
     with tab_forward:
         st.subheader("모의투자 · 전진 검증 고정 계좌")
@@ -1661,7 +1737,7 @@ if tab_lab.open or tab_legacy.open:
     with tab_lab:
         lab_mode = st.radio(
             "도구 선택",
-            (["🔗 시차·이벤트 분석", "🧪 단기 백테스트 (후순위)"] if tab_legacy.open else ["🩺 통합 데이터 진단", "💾 CSV 저장·종목확장"]),
+            (["🔗 시차·이벤트 분석", "🧪 단기 백테스트 (후순위)"] if tab_legacy.open else ["🩺 통합 데이터 진단", "📚 연구자료 보관 진단", "💾 CSV 저장·종목확장"]),
             horizontal=True,
             label_visibility="collapsed",
         )
@@ -1750,6 +1826,76 @@ if tab_lab.open or tab_legacy.open:
                 "미국→한국 선행성이 통과하지 않은 섹터는 오류로 취급하지 않고 WARN/미검증으로 남기며, "
                 "실시간 외부 API의 장기 안정성이나 투자 성과를 보증하지 않습니다."
             )
+
+        elif lab_mode == "📚 연구자료 보관 진단":
+            st.subheader("기존 연구자료 보관·활용 진단")
+            st.caption("현재 선택된 저장 스냅샷의 파일 목록과 연구자료 구성을 읽기 전용으로 확인합니다. 계산·저장·매매 원장은 변경하지 않습니다.")
+            if not archive_mode or not archive or not isinstance(archive.get("manifest"), dict):
+                st.warning("저장본 조회 모드가 아닙니다. 먼저 '저장 결과 갱신'을 눌러 Supabase에 보관된 스냅샷을 불러오세요.")
+            else:
+                manifest=archive["manifest"]
+                inventory,category_summary,totals=manifest_inventory(manifest)
+                m1,m2,m3,m4=st.columns(4)
+                m1.metric("보관 파일",f"{totals['파일수']}개")
+                m2.metric("고유 객체",f"{totals['고유객체수']}개")
+                m3.metric("원본 용량",f"{totals['원본바이트']/1024/1024:.2f} MB")
+                m4.metric("압축 용량",f"{totals['압축바이트']/1024/1024:.2f} MB")
+                st.caption(f"저장본: {archive.get('path','-')} · 스캔: {manifest.get('scan_source',manifest.get('scan_utc','-'))} · 출처: {manifest.get('source','미확인')} · 릴리스: {manifest.get('release','미확인')}")
+                st.info("아래 파일 목록은 저장 manifest에 기록된 메타데이터입니다. 개별 객체의 실제 압축 해제·SHA256 검증은 아래 무결성 검사를 실행해야 완료됩니다.")
+
+                snap=snapshot_metrics(data,manifest)
+                st.markdown("**현재 저장본의 종목·진단 범위**")
+                q1,q2,q3,q4=st.columns(4)
+                q1.metric("종목 행",snap['종목행수'])
+                q2.metric("고유 종목",snap['고유종목수'])
+                q3.metric("중복 행",snap['중복종목행수'])
+                q4.metric("현재 진단",snap['진단판정'])
+                st.caption(f"기준일 범위: {snap['기준일최초']} ~ {snap['기준일최종']} · 진단 PASS {snap['진단_PASS']} / WARN {snap['진단_WARN']} / FAIL {snap['진단_FAIL']}")
+                st.dataframe(display_dataframe(snap['커버리지']),hide_index=True,use_container_width=True)
+
+                st.markdown("**연구 영역별 보관 현황**")
+                st.dataframe(display_dataframe(category_summary),hide_index=True,use_container_width=True)
+                coverage=field_coverage(manifest)
+                st.dataframe(display_dataframe(coverage),hide_index=True,use_container_width=True)
+                with st.expander("파일별 보관 목록"):
+                    visible_inventory=inventory.reindex(columns=['영역','파일','형식','원본_KB','압축_KB','SHA256'])
+                    st.dataframe(display_dataframe(visible_inventory),hide_index=True,use_container_width=True)
+
+                st.divider()
+                st.markdown("**저장 객체 전체 무결성 검사**")
+                st.caption("명시적으로 실행할 때만 저장 객체를 내려받아 압축 해제, 크기, SHA256, JSON/CSV 형식을 검사합니다. Supabase에 쓰기 작업은 하지 않습니다.")
+                audit_key=archive.get('path')
+                previous=st.session_state.get('research_audit_integrity_v102')
+                if st.button("전체 객체 무결성 검사 실행",type="primary",use_container_width=True):
+                    progress=st.progress(0.0,text="검사 준비 중...")
+                    status_line=st.empty()
+                    def _update_audit_progress(done,total):
+                        progress.progress(done/total if total else 1.0,text=f"객체 확인 {done}/{total}")
+                        status_line.caption(f"{done}/{total}개 고유 객체 검사 완료")
+                    try:
+                        checked=verify_archive_objects(remote_factory,manifest,on_progress=_update_audit_progress,max_workers=4)
+                        st.session_state['research_audit_integrity_v102']={'manifest':audit_key,'rows':checked.to_dict('records')}
+                    except Exception as exc:
+                        st.error("무결성 검사 실패: "+type(exc).__name__+(" · "+str(exc)[:180] if str(exc) else ""))
+                    progress.empty()
+                    status_line.empty()
+                    st.rerun()
+                previous=st.session_state.get('research_audit_integrity_v102')
+                if previous and previous.get('manifest')==audit_key:
+                    checked=pd.DataFrame(previous.get('rows',[]))
+                    passed=int(checked.get('검증',pd.Series(dtype=str)).eq('PASS').sum()) if not checked.empty else 0
+                    failed=int(checked.get('검증',pd.Series(dtype=str)).eq('FAIL').sum()) if not checked.empty else 0
+                    r1,r2,r3=st.columns(3)
+                    r1.metric('검사 객체',len(checked))
+                    r2.metric('정상',passed)
+                    r3.metric('오류',failed)
+                    if failed:
+                        st.error('일부 저장 객체를 검증하지 못했습니다. 오류 항목을 확인하세요.')
+                    else:
+                        st.success('검사 대상 객체의 압축 해제·크기·SHA256 검증이 모두 통과했습니다.')
+                    st.dataframe(display_dataframe(checked),hide_index=True,use_container_width=True)
+                    st.download_button('무결성 검사 결과 CSV',checked.to_csv(index=False).encode('utf-8-sig'),'research_archive_integrity.csv','text/csv')
+                st.caption("주의: 이 검사는 현재 선택된 저장 스냅샷 1건의 파일 무결성과 구성 확인입니다. 여러 날짜의 스냅샷을 결합한 시계열 연구는 다음 단계에서 별도로 구축합니다.")
 
         elif lab_mode == "🧪 단기 백테스트 (후순위)":
             st.caption("기존 기술패턴 단독 백테스트 (신규 시차 점수·과거 수급 제외). 신호일 확정 종가 평가 → 다음 거래일 시가 진입 → 1·3·5·10거래일 청산 (2026 매도세·수수료·슬리피지 반영). 단순 승률 외 1R 기준 순기댓값 E(R), 누적 Net R, 손익분기 승률을 함께 계산합니다.")
@@ -1867,12 +2013,15 @@ if tab_rank.open:
         if not rs.empty:
             rp=st.selectbox("기간",["학습","재현"],key="rank_part_v1000")
             rn=st.selectbox("상위 종목 수",[5,10,20],key="rank_top_v1000")
-            st.dataframe(rs[(rs["구간"]==rp)&(rs["상위N"]==rn)],hide_index=True,use_container_width=True)
+            rank_view=rs[(rs["구간"]==rp)&(rs["상위N"]==rn)]
+            rank_cols=['구간','방식','상위N','전체평가일','유효평가일','결과미확인일','평균순수익_%','동일후보평균_%','평균개선_%p','양수개선일비율_%','실제배점반영']
+            st.dataframe(display_dataframe(rank_view.reindex(columns=rank_cols)),hide_index=True,use_container_width=True)
             st.caption("비중첩 5거래일 · 공통 후보 기준 · 0.33% 비용 가정 · 과거 재사용. 실제 포트폴리오 또는 실전 승인 아님.")
             with st.expander("기간별 상세 및 표본 제약"):
-                st.dataframe(pd.DataFrame(data.get("rank_research_meta",[])),hide_index=True,use_container_width=True)
+                st.dataframe(display_dataframe(pd.DataFrame(data.get("rank_research_meta",[]))),hide_index=True,use_container_width=True)
                 rd=pd.DataFrame(data.get("rank_research_daily",[]))
-                st.dataframe(rd,hide_index=True,use_container_width=True)
+                if not rd.empty: st.dataframe(display_dataframe(rd),hide_index=True,use_container_width=True)
+                st.dataframe(display_dataframe(rank_view),hide_index=True,use_container_width=True)
 
         st.divider()
         st.subheader("단계별 종목 선정 · 연구용")
@@ -1885,9 +2034,10 @@ if tab_rank.open:
             with c2: sk=st.selectbox("선정 상한",[5,10,20],index=1,key="stage_top_v1000")
             with c3: stie=st.selectbox("동점 정책",["동점 균등 기대","코드 오름차순","코드 내림차순"],key="stage_tie_v1000")
             base=sr[(sr["구간"]==sp)&(sr["상위N"]==sk)&(sr["동점정책"]==stie)]
-            st.dataframe(base[base["범위"]=="전체"],hide_index=True,use_container_width=True)
+            stage_cols=['범위','구간','방식','동점정책','상위N','시장국면','전체평가일','유효평가일','평균순수익_%','평균개선_%p','평균투자비중_%','무투자일','표본상태','실제배점반영']
+            st.dataframe(display_dataframe(base[base["범위"]=="전체"].reindex(columns=stage_cols)),hide_index=True,use_container_width=True)
             with st.expander("시장 국면별 결과 · 표본 수 주의"):
-                st.dataframe(base[base["범위"]=="국면별"],hide_index=True,use_container_width=True)
+                st.dataframe(display_dataframe(base[base["범위"]=="국면별"].reindex(columns=stage_cols)),hide_index=True,use_container_width=True)
             with st.expander("기간별 선정 및 현금 비중"):
                 sd=pd.DataFrame(data.get("stage_daily",[]))
-                if not sd.empty: st.dataframe(sd[(sd["구간"]==sp)&(sd["상위N"]==sk)&(sd["동점정책"]==stie)],hide_index=True,use_container_width=True)
+                if not sd.empty: st.dataframe(display_dataframe(sd[(sd["구간"]==sp)&(sd["상위N"]==sk)&(sd["동점정책"]==stie)]),hide_index=True,use_container_width=True)

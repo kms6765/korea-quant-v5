@@ -1,7 +1,7 @@
 {
   "release": "V10.0.0",
   "files": {
-    "app.py": "16735db2a4011cd82a5b56b4c1c5dbfd431ffb24fb6be0acf02553eb020ba509",
+    "app.py": "716bd58038d16722ca9ddfc3be0ba60b11c3863d9cf9f200c7d353b0eb440006",
     "backtest_research.py": "d3b23ba3b52c308f47dd02998a5ad1e48f89873a0af1f85ce0b86bf33d4c0c69",
     "data_fetcher.py": "610f45ccdd56fb8b9aef283392faee4877bbb69c4427fc9f7fd86f86cc87bcaa",
     "delay_engine.py": "76b577fc73000b968c9c0286951a739d2c31adad1c2049269a087bda748f859b",
@@ -35,6 +35,7 @@
     "decision_overview.py": "779c838e01158127f9fdabc4f586692acd144941abd7a316333944ce66e33d99",
     "operations_audit.py": "42298ce287a8cc5a168c017f971638a4c79b7a04c206b1f6831e0ff372f61df2",
     "research_archive.py": "37a395f42c5d6d2618bbef237de72436e4e12af6f9d236f3e2a6711a5ad0facd",
-    "archive_view.py": "4fd22d52ec923675d9fe10a0f06461bec2b43353a05135f5c047a486327415b2"
+    "archive_view.py": "4fd22d52ec923675d9fe10a0f06461bec2b43353a05135f5c047a486327415b2",
+    "research_audit.py": "160f0bbd69c25faf4924f6cdbbd311846ed9dbb062a21f745e0f594088dd82e6"
   }
 }
