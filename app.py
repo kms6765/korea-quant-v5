@@ -3,6 +3,9 @@
 Korea Quant V10.0.0 Cloud — 미국 섹터 선행·한국 후속 강세 매칭
 """
 import html
+import hmac
+from archive_view import NAVIGATION, latest as latest_archive, load_page, archive_zip, fields_for, entry_for
+from research_archive import Remote
 from time import perf_counter
 from urllib.parse import urlparse
 
@@ -11,7 +14,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
 from release_contract import RELEASE, REVIEW_NAME, ReleaseError, verify_disk, verify_modules, validate_scan
-st.set_page_config(page_title="Korea Quant V10.0.0",page_icon="📡",layout="wide",initial_sidebar_state="collapsed")
+st.set_page_config(page_title="Korea Quant",page_icon="📡",layout="wide",initial_sidebar_state="expanded")
 try:
     verify_disk()
 except ReleaseError as exc:
@@ -355,7 +358,7 @@ def render_stock_chart(code: str, row: pd.Series, charts_map: dict, key_prefix: 
 
 
 st.title("Korea Quant")
-st.caption("V10.0.0 · 시장 → 섹터 → 종목")
+st.caption("UI 10.1 · 분석 엔진 V10.0.0 · 연구 자료 보존")
 
 universe = tuple(KR_UNIVERSE)
 with st.sidebar:
@@ -378,53 +381,119 @@ with st.sidebar:
         except Exception as exc:
             st.error(f"추가 목록 미적용: {exc}")
 
-col_btn1, col_btn2, col_info = st.columns([1.05, 0.75, 1.7])
+def _ledger_secret(key):
+    try: return st.secrets.get(key)
+    except Exception: return None
+
+from ledger_store import config as ledger_config, open_store, initialize, checkpoint
+ledger_cfg=ledger_config(_ledger_secret)
+ledger_remote=bool(ledger_cfg.get('QUANT_SUPABASE_URL') or ledger_cfg.get('QUANT_SUPABASE_KEY'))
+ledger_password=ledger_cfg.get('QUANT_LEDGER_PASSWORD')
+with st.sidebar:
+    st.divider()
+    st.subheader("개인 연구 저장소")
+    entered=st.text_input("저장소 비밀번호",type="password",key="ledger_auth_v1000") if ledger_password else ""
+    ledger_authorized=bool(ledger_password and hmac.compare_digest(str(entered).encode(),str(ledger_password).encode()))
+    if ledger_authorized: st.success("인증 완료")
+    elif ledger_password: st.caption("저장 자료와 모의계좌를 보려면 인증하세요.")
+
+if not ledger_authorized:
+    st.session_state.pop("quant_archive_view",None)
+    if ledger_remote:
+        st.session_state.pop("quant_view_snapshot",None)
+        st.session_state.pop("quant_view_mode",None)
+        st.session_state.pop("quant_news_display_101",None)
+main_menu=st.radio("메뉴",list(NAVIGATION),horizontal=True,label_visibility="collapsed",key="quant_group_101")
+submenus=NAVIGATION[main_menu]
+sub_menu=st.radio("세부 메뉴",list(submenus),horizontal=True,key="quant_sub_101_"+main_menu,label_visibility="collapsed") if len(submenus)>1 else next(iter(submenus))
+page=submenus[sub_menu]
+# Every former tab is still reachable but only the selected page is rendered.
+class _Page:
+    def __init__(self,name): self.open=page==name
+    def __enter__(self): return self
+    def __exit__(self,*args): return False
+(tab_home,tab_forward,tab_decision,tab_target,tab_chart,tab_news,tab_supply,tab_flow,tab_pattern,tab_lab,tab_etf,tab_regime,tab_integration,tab_backtest,tab_rank)=(_Page(k) for k in ('home','forward','decision','target','chart','news','supply','flow','pattern','lab','etf','regime','integration','backtest','rank'))
+# Legacy tools are kept in Research, not the management default.
+tab_legacy=_Page('legacy')
+
+col_btn1,col_btn2,col_info=st.columns([1.1,1.1,1.8])
 with col_btn1:
-    if st.button("🔄 시세·점수 재스캔", use_container_width=True, type="primary"):
-        get_cached_scan_v1000.clear()
-        st.session_state.pop("quant_view_snapshot", None)
+    if st.button("저장 결과 갱신",use_container_width=True,disabled=not (ledger_remote and ledger_authorized)):
+        st.session_state.pop("quant_archive_view",None)
+        st.session_state.pop("quant_view_snapshot",None)
+        st.session_state["quant_view_mode"]="archive"
+        st.session_state.pop("quant_news_display_101",None)
         st.rerun()
 with col_btn2:
-    if st.button("📰 뉴스 갱신", use_container_width=True):
-        get_cached_news_v1000.clear()
+    if st.button("전체 시세·연구 재스캔",use_container_width=True,type="primary",disabled=bool(ledger_remote and not ledger_authorized)):
         get_cached_scan_v1000.clear()
-        st.session_state.pop("quant_view_snapshot", None)
+        get_cached_news_v1000.clear()
+        st.session_state.pop("quant_view_snapshot",None)
+        st.session_state.pop("quant_archive_view",None)
+        st.session_state["quant_view_mode"]="live"
+        st.session_state.pop("quant_news_display_101",None)
         st.rerun()
 
-# Keep the selected snapshot stable while browsing tabs. Scheduler remains independent.
-view_key = (RELEASE, tuple(universe))
-view_snapshot = st.session_state.get("quant_view_snapshot")
-snapshot_reused = view_snapshot is not None and view_snapshot["key"] == view_key
-if not snapshot_reused:
-    scan_clock = perf_counter()
-    with st.spinner("뉴스 번들 확인 중 (15분 독립 캐시)..."):
-        news_bundle = get_cached_news_v1000()
-    news_elapsed = perf_counter() - scan_clock
-    scan_clock = perf_counter()
-    with st.spinner(f"{len(universe)}종목 단일 100점 정밀 채점·수급·연계 스캔 중..."):
-        data = get_cached_scan_v1000(universe, news_bundle, RELEASE)
-    scan_elapsed = perf_counter() - scan_clock
-    view_snapshot = {"key": view_key, "data": data, "news_elapsed": news_elapsed,
-                     "scan_elapsed": scan_elapsed, "loaded": perf_counter()}
-    st.session_state["quant_view_snapshot"] = view_snapshot
+view_key=(RELEASE,tuple(universe))
+archive_mode=ledger_remote and ledger_authorized and st.session_state.get("quant_view_mode","archive")!="live"
+archive_path=None
+if ledger_remote and not ledger_authorized:
+    st.info("왼쪽 사이드바에서 기존 모의계좌 비밀번호를 입력하세요. 비공개 연구자료는 인증 후에만 읽습니다.")
+    st.stop()
+if archive_mode:
+    # Do not run the scanner on entry or on a missing/corrupt archive.
+    def remote_factory(): return Remote(ledger_cfg['QUANT_SUPABASE_URL'],ledger_cfg['QUANT_SUPABASE_KEY'])
+    try:
+        clock=perf_counter()
+        archive=st.session_state.get("quant_archive_view")
+        with st.spinner("저장된 분석 결과 조회 중..."):
+            if archive is None or archive['key']!=view_key:
+                remote=remote_factory()
+                try: archive_path,manifest=latest_archive(remote,universe)
+                finally: remote.session.close()
+                archive={'key':view_key,'path':archive_path,'manifest':manifest,'cache':{}}
+            archive_path=archive['path']
+            chart_requested=bool(st.session_state.get('target_chart_code'))
+            data=load_page(remote_factory,archive['manifest'],page,archive['cache'],target_chart=chart_requested)
+            validate_scan(data)
+            if data['updated_at']!=archive['manifest']['scan_source']: raise ValueError('scan timestamp mismatch')
+            st.session_state['quant_archive_view']=archive
+        news_elapsed=0.0; scan_elapsed=perf_counter()-clock
+        view_only=True
+        missing_fields=[k for k in fields_for(page,chart_requested) if entry_for(archive['manifest'],k) is None]
+        if missing_fields: st.warning('이 저장본에 없는 화면 입력: '+', '.join(missing_fields)+' · 미산정 항목을 확인하세요.')
+    except Exception as exc:
+        st.error("저장 결과 조회 실패: "+type(exc).__name__+" · 저장 결과 갱신 또는 전체 재스캔을 선택하세요. 기존 데이터는 변경하지 않았습니다.")
+        st.stop()
 else:
-    data = view_snapshot["data"]
-    news_elapsed = view_snapshot["news_elapsed"]
-    scan_elapsed = view_snapshot["scan_elapsed"]
-snapshot_age = max(0.0, perf_counter() - view_snapshot["loaded"])
-# Old viewed snapshots are for display only, never a new delayed paper checkpoint.
-view_only = snapshot_reused and snapshot_age >= 600
-try:
-    validate_scan(data)
-except ReleaseError as exc:
-    st.session_state.pop("quant_view_snapshot", None)
-    st.error(str(exc)); get_cached_scan_v1000.clear(); st.stop()
-
+    view_snapshot=st.session_state.get("quant_view_snapshot")
+    snapshot_reused=view_snapshot is not None and view_snapshot['key']==view_key
+    if not snapshot_reused:
+        clock=perf_counter()
+        with st.spinner("뉴스 확인 중..."): news_bundle=get_cached_news_v1000()
+        news_elapsed=perf_counter()-clock; clock=perf_counter()
+        with st.spinner(f"{len(universe)}종목 전체 시세·연구 스캔 중..."):
+            data=get_cached_scan_v1000(universe,news_bundle,RELEASE)
+        scan_elapsed=perf_counter()-clock
+        view_snapshot={'key':view_key,'data':data,'news_elapsed':news_elapsed,'scan_elapsed':scan_elapsed}
+        st.session_state['quant_view_snapshot']=view_snapshot
+    data=dict(view_snapshot['data'])
+    news_elapsed=view_snapshot['news_elapsed']; scan_elapsed=view_snapshot['scan_elapsed']
+    try:
+        validate_scan(data)
+        stamp=pd.Timestamp(str(data['updated_at']).replace(' KST','+09:00'))
+        age=(pd.Timestamp.now(tz='UTC')-stamp).total_seconds()
+        view_only=not 0<=age<600
+    except Exception as exc:
+        st.session_state.pop('quant_view_snapshot',None)
+        st.error('스캔 검증 실패: '+type(exc).__name__); st.stop()
 with col_info:
-    st.caption(f"스캔 {data.get('updated_at', '-')} · 뉴스 {data.get('news_updated_at', '-')}")
-    st.caption("화면 이동은 기존 스냅샷 유지 · 최신 시세는 재스캔")
-    if view_only:
-        st.caption("10분 이상 열린 스냅샷 · 조회 전용 · 신규 기록은 재스캔 필요")
+    st.caption(f"스캔 {data.get('updated_at','-')} · 뉴스 {data.get('news_updated_at','-')}")
+    st.caption("저장 스냅샷 · 조회 전용 (실시간 아님)" if archive_mode else "전체 스캔 결과 · 화면 이동 시 재계산 없음")
+    if archive_mode:
+        age_hours=(pd.Timestamp.now(tz="UTC")-pd.Timestamp(archive["manifest"]["scan_utc"])).total_seconds()/3600
+        st.caption(f"저장본 경과 {max(0,age_hours):.1f}시간 · 저장 결과 갱신으로 새 보관본 확인")
+    if view_only and not archive_mode: st.caption("10분 이상 경과 · 조회 전용 · 신규 기록은 재스캔 필요")
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
@@ -439,7 +508,6 @@ vix_move_txt = f"VIX÷16 기대변동 ±{vix_move:.2f}%" if vix_move is not None
 univ20 = _safe_float(regime.get("유니버스20일평균_%"))
 univ20_txt = f"유니버스 20일평균 {univ20:+.1f}%" if univ20 is not None else ""
 
-df_rank = pd.DataFrame(data.get("sector_ranking", []))
 df_all = pd.DataFrame(data.get("kr_all", []))
 if not df_all.empty and "패턴점수" in df_all.columns:
     df_kr = df_all[df_all["패턴점수"].notna()].copy()
@@ -454,9 +522,7 @@ df_kr_policy = pd.DataFrame(data.get("kr_policy_news", []))
 df_us_news = pd.DataFrame(data.get("us_news", []))
 charts_map = data.get("charts_30d", {})
 delay_map = {r["섹터"]: r for r in data.get("us_links", [])}
-sc_df = pd.DataFrame(data.get("supply_sectors", []))
 
-coverage = data.get("coverage", {})
 dq_summary = data.get("data_quality", {})
 dq_state = dq_summary.get("전체판정", "미확인")
 dq_counts = dq_summary.get("요약", {})
@@ -483,48 +549,33 @@ if not df_all.empty:
 home_sectors=sector_overview(df_kr.to_dict("records"),list(delay_map.values()))
 ready=df_kr[df_kr.get("홈진입후보",pd.Series(False,index=df_kr.index)).map(truth)]
 if dq_state == "FAIL":
-    st.error("데이터 오류 발생 · 검증·설정에서 확인")
+    st.error("데이터 오류 발생 · 관리에서 확인")
 if data.get("market_risk") or not data.get("market_known"):
     st.warning("시장 위험 또는 주요 시장 지표 미확인 · 진입 보류")
 from forward_research import dump_state, summary as forward_summary
-from ledger_store import config as ledger_config, open_store, initialize, checkpoint
-import hmac
 from operations_audit import persistence_record, audit as operations_audit
 
-def _ledger_secret(key):
-    try:return st.secrets.get(key)
-    except Exception:return None
-
-ledger_cfg=ledger_config(_ledger_secret)
-ledger_remote=bool(ledger_cfg.get('QUANT_SUPABASE_URL') or ledger_cfg.get('QUANT_SUPABASE_KEY'))
-ledger_password=ledger_cfg.get('QUANT_LEDGER_PASSWORD')
 diagnostics_slot=st.container()
-tab_home, tab_forward, tab_decision, tab_target, tab_chart, tab_news, tab_supply, tab_flow, tab_pattern, tab_lab, tab_etf, tab_regime, tab_integration, tab_backtest, tab_rank = st.tabs(
-    ["홈", "모의투자", "통합 판단", "🔥 타깃", "📈 차트", "📰 메인뉴스", "💰 수급·미장", "🌐 섹터 흐름·비교", "진입 전략", "🧪 검증·설정", "ETF 연구", "시장 국면", "통합 연구", "백테스트", "배점 연구"],
-    key="quant_main_tabs", on_change="rerun"
-)
-ledger_clock = perf_counter()
-ledger_authorized=False
-if ledger_password:
-    with tab_forward:
-        st.caption("모의계좌 저장소 인증 · Secrets에서 설정한 비밀번호")
-        entered=st.text_input("모의계좌 저장소 비밀번호",type="password",key="ledger_auth_v1000")
-    ledger_authorized=hmac.compare_digest(str(entered).encode(),str(ledger_password).encode())
+ledger_clock=perf_counter()
 ledger_store=None; state=None; ledger_rev=None
 ledger_read_ok=False; ledger_checkpoint_ok=False
 ledger_message='저장소 인증 필요' if not ledger_authorized else '계좌 초기화 필요'
 if not ledger_password:ledger_message='저장소 사용 전 Secrets에 QUANT_LEDGER_PASSWORD 설정 필요'
-if ledger_authorized:
+ledger_checked_key=(view_key,data.get('updated_at'))
+should_checkpoint=ledger_authorized and not view_only and st.session_state.get('quant_checkpointed_101')!=ledger_checked_key
+should_read=ledger_authorized and (page in ('forward','lab') or should_checkpoint)
+if should_read:
     try:
         ledger_store=open_store(ledger_cfg)
-        if view_only:
+        if not should_checkpoint:
             ledger_rev,state=ledger_store.read()
-            ledger_message='이전 캐시 스캔 · 조회 전용 · 새 기록은 재스캔 필요' if state is not None else '미초기화 · 명시적 시작 필요'
+            ledger_message='기존 기록 조회 · 저장 스캔은 조회 전용' if state is not None else '미초기화 · 명시적 시작 필요'
             ledger_read_ok=True; ledger_checkpoint_ok=True
         else:
             ledger_rev,state,info=checkpoint(ledger_store,data,pd.Timestamp.now(tz="UTC"))
             ledger_message=info['status']
             ledger_read_ok=True; ledger_checkpoint_ok=not bool(info.get('blocked'))
+            if ledger_checkpoint_ok and state is not None: st.session_state['quant_checkpointed_101']=ledger_checked_key
     except Exception as exc:
         # Read saved state for display if possible, but never silently replace it.
         ledger_message='저장/정산 보류: '+type(exc).__name__
@@ -535,32 +586,42 @@ if ledger_authorized:
 status=persistence_record(configured=bool(ledger_password),authorized=ledger_authorized,
     backend=ledger_store.kind if ledger_store else None,revision=ledger_rev,state=state,
     message=ledger_message,read_ok=ledger_read_ok,checkpoint_ok=ledger_checkpoint_ok,
-    attempted=ledger_authorized and not view_only,checked_at=pd.Timestamp.now(tz="Asia/Seoul"))
+    attempted=should_checkpoint,checked_at=pd.Timestamp.now(tz="Asia/Seoul"))
 data={**data,'persistence_status':[status]}
 if ledger_authorized and ledger_read_ok and state is not None:
     data={**data,'forward_state':state,'forward_summary':forward_summary(state)}
 ledger_elapsed = perf_counter() - ledger_clock
 def render_review_download(label, key):
     # Capture this run's snapshot. No global caching of authenticated ledger bytes.
+    if archive_mode:
+        st.caption("모의계좌 포함 최신 검증 ZIP은 상단 전체 재스캔 후 다운로드할 수 있습니다. 저장된 연구 원본은 관리에서 복원 ZIP으로 받을 수 있습니다.")
+        return
     snapshot = data
     st.download_button(label, data=lambda: build_verified_review(snapshot), file_name=REVIEW_NAME,
                        mime="application/zip", key=key, on_click="ignore", use_container_width=True)
 
-diag = diagnostics_slot.expander("데이터 상태 · 전체 검증 ZIP",expanded=False,key="quant_diagnostics",on_change="rerun")
+diag = diagnostics_slot.expander("데이터 상태 · 검증 및 연구자료 백업",expanded=False,key="quant_diagnostics",on_change="rerun") if page=="lab" else _Page("never")
 with diag:
-    if diag.open:
+    if diag.open and page=="lab":
         st.caption(f"진단 {dq_state} · 정상 {dq_counts.get('PASS',0)} / 주의 {dq_counts.get('WARN',0)} / 오류 {dq_counts.get('FAIL',0)} · 미국 배점 {actual}/{len(df_all)}종목")
         st.caption("실험적 고정 100점 · 미국12(예약2 포함) + 국내8 · 미확인 항목으로 분모 축소하지 않음")
         if data.get('us_freshness'):
             st.dataframe(pd.DataFrame(data['us_freshness']),hide_index=True,use_container_width=True)
         if data.get('macro_checks'):
             st.dataframe(pd.DataFrame(data['macro_checks']),hide_index=True,use_container_width=True)
-        st.caption(f"배포 일치 확인: UI · 스캐너 · 내보내기 · 저장소 {RELEASE}")
+        st.caption(f"배포 일치 확인: UI 10.1 · 분석 엔진/내보내기/저장소 {RELEASE}")
         st.caption(f"저장 상태: {ledger_message}")
         st.dataframe(pd.DataFrame(operations_audit(data)),hide_index=True,use_container_width=True)
         st.caption(f"현재 스냅샷 로드 소요: 뉴스 {news_elapsed:.2f}초 · 스캔/캐시 조회 {scan_elapsed:.2f}초 · 이번 저장소 조회/처리 {ledger_elapsed:.2f}초 (브라우저 렌더링 제외)")
         render_review_download("전체 검증 ZIP 다운로드", "full_review_v1000")
-        if ledger_authorized and ledger_remote:
+        if archive_mode:
+            st.caption("현재 보관된 연구 원본을 그대로 복원합니다. 모의계좌 원장은 별도입니다.")
+            def _download_archive():
+                r=remote_factory()
+                try: return archive_zip(r,archive_path)
+                finally: r.session.close()
+            st.download_button("저장 연구자료 복원 ZIP",data=_download_archive,file_name="Korea_Quant_Research_Restore.zip",mime="application/zip",key="archive_restore_101",on_click="ignore",use_container_width=True)
+        if ledger_authorized and ledger_remote and not archive_mode:
             st.caption("예약 스캔은 연구 보관소 자동 저장. 수동 스캔은 필요 시 현재 스냅샷을 별도 보관 (모의계좌 변경 없음).")
             if st.button("현재 스캔 연구자료 보관", key="archive_manual_v1000"):
                 try:
@@ -603,7 +664,7 @@ if tab_decision.open:
                 st.caption("과거 재현 · 부분 지표 · 동점 기대값 · 실제 100점/체결 성과 아님")
 if tab_home.open:
     with tab_home:
-        st.caption("모의투자: " + status["운영상태"] + " · 모의투자 탭")
+        st.caption("모의투자: 계좌·정산 상태는 모의투자 메뉴에서 확인")
         st.caption(sig or "시장 지표 미확인")
         rc=data.get('regime_current',{}) or {}
         st.caption(f"시장 국면(연구): {rc.get('시장국면','미산정')} · 전일 확정 기준 {rc.get('판정기준일') or '미확인'} · 실제 배점 미반영")
@@ -637,7 +698,7 @@ if tab_home.open:
             st.dataframe(kr_valid.reindex(columns=["섹터","국내 /8"]).head(3),hide_index=True,use_container_width=True)
         st.markdown("#### 진입 조건 통과 종목")
         if ready.empty:
-            st.info("현재 진입 조건을 모두 충족한 종목이 없습니다. 타깃 탭에서 관심 종목과 보류 사유를 확인하세요.")
+            st.info("현재 진입 조건을 모두 충족한 종목이 없습니다. 종목 분석에서 관심 종목과 보류 사유를 확인하세요.")
         else:
             st.dataframe(ready.reindex(columns=["종목명","섹터","통합점수","손절_%","비용차감손익비"]).sort_values("통합점수",ascending=False).head(5),hide_index=True,use_container_width=True)
         st.caption("조건 통과는 매수 추천이 아니며 최근 확정 가격 기준입니다. 수익성 미검증.")
@@ -672,12 +733,15 @@ if tab_flow.open:
             # ProgressColumn requires numbers/nulls, not the display-only '미산정' text.
             shown["미국흐름배점12"] = pd.to_numeric(sf.reindex(columns=["미국흐름배점12"])["미국흐름배점12"], errors="coerce")
             st.dataframe(shown,hide_index=True,use_container_width=True,column_config={"미국흐름배점12":st.column_config.ProgressColumn("미국 배점 /12",min_value=0,max_value=12,format="%.2f")})
-        st.subheader("동일 스캔 · 기존 vs 신규")
-        compare_cols=["섹터","종목명","기존미국배점12","기존미국배점미반영사유","미국섹터배점12","미국배점미반영사유","기존통합점수","확인범위환산통합점수","통합점수","점수커버리지_점","신규기존점수차","기존최종우선순위","최종우선순위","위험주의"]
-        if not df_kr.empty:
-            cmp=df_kr.reindex(columns=compare_cols).sort_values("신규기존점수차",ascending=False,na_position="last")
-            st.dataframe(display_dataframe(cmp),hide_index=True,use_container_width=True)
-        st.caption("같은 스캔의 점수 비교이지 실제 수익률 비교는 아닙니다. 수급·미장 탭의 종전 연계표는 기존 시차 방식 비교용입니다.")
+        comparison=st.expander("구형 점수 비교 · 연구 참고",key="legacy_score_comparison_101",on_change="rerun")
+        if comparison.open:
+            with comparison:
+                st.subheader("동일 스캔 · 기존 vs 신규")
+                compare_cols=["섹터","종목명","기존미국배점12","기존미국배점미반영사유","미국섹터배점12","미국배점미반영사유","기존통합점수","확인범위환산통합점수","통합점수","점수커버리지_점","신규기존점수차","기존최종우선순위","최종우선순위","위험주의"]
+                if not df_kr.empty:
+                    cmp=df_kr.reindex(columns=compare_cols).sort_values("신규기존점수차",ascending=False,na_position="last")
+                    st.dataframe(display_dataframe(cmp),hide_index=True,use_container_width=True)
+                st.caption("같은 스캔의 점수 비교이지 실제 수익률 비교는 아닙니다. 수급·미장 탭의 종전 연계표는 기존 시차 방식 비교용입니다.")
 
 if tab_etf.open:
     with tab_etf:
@@ -820,11 +884,11 @@ if tab_forward.open:
         st.subheader("모의투자 · 전진 검증 고정 계좌")
         st.caption("V920 후보 3개 + 기존 기준 4개 · 계좌별 1억원 · 최대 10종목 · 실제 주문 없음")
         st.warning("장 시작 전 기록한 계획만 이후 확정 OHLCV로 가상 정산합니다. 수급·매크로는 관측 기록이며 필터가 아닙니다.")
-        st.caption("계좌 초기화 후 스캔마다 자동 저장 · 기존 V930 계좌 정책 고정 · 실제 주문 없음")
+        st.caption("예약 실행은 기존 정책으로 자동 기록 · 저장 스냅샷 조회는 신규 매매를 생성하지 않음")
         st.info(status['운영상태'] + ' · ' + ledger_message)
         st.caption("인증 → 저장소 조회 → 계좌 초기화(최초 1회) → 신규 스캔 기록 → 검증 ZIP 다운로드")
         if ledger_password and not ledger_authorized:
-            st.caption("비밀번호 입력 후 Enter를 누르세요. 인증 전 ZIP에는 원장이 포함되지 않습니다.")
+            st.caption("왼쪽 사이드바에서 비밀번호를 입력하세요. 인증 전 ZIP에는 원장이 포함되지 않습니다.")
         if not ledger_password:st.code('QUANT_LEDGER_PASSWORD = "본인이 설정한 비밀번호"',language="toml")
         if ledger_store is not None:st.caption(ledger_store.kind)
         if not ledger_remote:st.caption("로컬 SQLite는 동일 서버 디스크에서만 보존됩니다. Cloud 재배포 전 JSON 백업 필수. 저장소 비밀번호가 필요합니다.")
@@ -842,16 +906,18 @@ if tab_forward.open:
             st.caption(f"관측 {status['전진관측수']}건 · 대기 {status['대기수']}건 · 마지막 관측 {status['마지막관측'] or '아직 없음'}")
             render_review_download("모의계좌 포함 전체 검증 ZIP", "paper_full_review_v1000")
             st.caption(f"시작 {state['created']} · 정산완료 {state['last_session'] or '아직 없음'} · 저장버전 {ledger_rev}")
-            st.download_button("전진검증 JSON 백업",dump_state(state),"forward_ledger_v1000.json","application/json",key="forward_backup_v1000")
+            st.download_button("전진검증 JSON 백업",lambda: dump_state(state),"forward_ledger_v1000.json","application/json",key="forward_backup_v1000",on_click="ignore")
             fs=pd.DataFrame(forward_summary(state))
             a,b,c=st.columns(3)
             a.metric("모의계좌",len(fs));b.metric("보유 건수",int(fs["보유수"].sum()));c.metric("청산 건수",int(fs["청산수"].sum()))
             st.dataframe(fs,hide_index=True,use_container_width=True)
             for key,title in [("plans","사전 기록 및 대기 계획"),("decisions","가상 체결·미체결 사유"),("trades","청산 매매일지"),("equity","일별 자산 기록"),("observations","시장 관측 이력"),("supply","실제 수급 관측 이력"),("sector_observations","산업 관측 이력"),("news_observations","뉴스 관측 이력"),("stock_observations","종목 점수 관측"),("etf_observations","ETF 구성 관측")]:
-                with st.expander(title):
-                    rows=state[key]
-                    if rows:st.dataframe(pd.DataFrame(rows),hide_index=True,use_container_width=True)
-                    else:st.caption("기록 없음 · 미산정")
+                exp=st.expander(title,key="paper_detail_101_"+key,on_change="rerun")
+                if exp.open:
+                    with exp:
+                        rows=state[key]
+                        if rows:st.dataframe(pd.DataFrame(rows),hide_index=True,use_container_width=True)
+                        else:st.caption("기록 없음 · 미산정")
             positions=[{**p,"계좌":name} for name,a in state['accounts'].items() for p in a['positions'].values()]
             with st.expander("현재 모의 보유"):
                 if positions:st.dataframe(pd.DataFrame(positions),hide_index=True,use_container_width=True)
@@ -900,8 +966,13 @@ if tab_target.open:
         with st.expander("진입 검토 · 비용차감 손익비 · 참고 가격 상한",expanded=False):
             st.caption("기존 1차 손익비 1.5 및 비용 경고 기준을 유지합니다. 비용차감 손익비는 참고용이며, 참고 가격 상한은 실제 과거 저항 기준 순손익비 1.5를 별도 가정한 값입니다. 주문가가 아니며 가격 변경 시 재산정해야 합니다.")
             st.dataframe(view.reindex(columns=["종목명","통합점수","진입검토상태","진입검토사유","비용차감손익비","진입위험_ATR","구조저항기준가격상한","가격상한사유"]),hide_index=True,use_container_width=True)
+        st.dataframe(view.reindex(columns=['종목명','섹터','현재가','통합점수','수급상태상세','진입검토상태','진입검토사유','손익비']),hide_index=True,use_container_width=True)
         selected_target_code = str(st.session_state.get("target_chart_code", ""))
-
+        if not view.empty:
+            choices=view['종목코드'].astype(str).tolist()
+            labels=dict(zip(choices,view['종목명'].astype(str)))
+            detail_code=st.selectbox("상세 분석 종목",choices,format_func=lambda c: labels[c]+" ("+c+")",key="quant_target_detail_101")
+            view=view[view['종목코드'].astype(str)==detail_code]
         for _, r in view.iterrows():
             code_str = str(r.get("종목코드", ""))
             name = str(r.get("종목명", code_str))
@@ -945,7 +1016,7 @@ if tab_target.open:
             accum_lbl = str(r.get("매집패턴") or "특이 매집 없음")
             if mcap_v is not None and mcap_pct_1d is not None:
                 mcap_str = f"{mcap_v/10000:.1f}조" if mcap_v >= 10000 else f"{mcap_v:,.0f}억"
-                accum_line = f"시총 {mcap_str} · 시총대비 대금 <b>{mcap_pct_1d:.2f}%</b>(3일최대 {mcap_pct_3d:.2f}% / 기준 {mcap_th_v:.1f}%↑) · <b>{_esc(accum_lbl)}</b>"
+                accum_line = f"시총 {mcap_str} · 시총대비 대금 <b>{mcap_pct_1d:.2f}%</b> · <b>{_esc(accum_lbl)}</b>"
             else:
                 accum_line = f"거래대금 {turnover:,}억(3일 {_safe_float(r.get('거래대금3일배수'), 0.0):.2f}배) · <b>{_esc(accum_lbl)}</b>"
             pct_b = _safe_float(r.get("볼린저_%B"))
@@ -1007,18 +1078,12 @@ if tab_target.open:
                     </div>
                     <div class="card-main">
                         <b>{price_text}</b> (<span style="color:{d1_color};font-weight:700;">{d1:+.2f}%</span> · 5일 {d5:+.1f}%) &nbsp;|&nbsp;
-                        <b>신규 {total_text}</b> · 기존 {_esc(r.get('기존통합점수'))}점 · 미국 {us_score_text}
+                        <b>종합 {total_text}</b> · 미국 {us_score_text}
                     </div>
                     <div class="card-meta">
-                        미국 기준: {_esc(r.get('미국배점기준시각') or r.get('미국확정종가시각'))} · {_esc(close_state)}<br>
-                        미국 배점 사유: {_esc(us_score_reason)}<br>
-                        기존 미국 배점: {old_us_text} · {_esc(old_us_reason)}<br>
                         배점: {breakdown}<br>
-                        점수 범위: {_esc(coverage_text)}<br>
-                        20일선 <b>{_esc(r.get('20일선위'))}</b>({ma_text}) · 60선정배열 <b>{_esc(r.get('60일선정배열'))}</b> ·
-                        %B <b>{pct_text}</b> · 거래량 <b>{vol_text}</b> · 20일RS <b>{_esc(rs_txt)}</b><br>
-                        {accum_line}<br>
-                        수급: <b>{_esc(r.get('수급상태상세', '수급 미확인'))}</b> · 기존 1일 연계: <b>{link_rank_text}</b><br>미국 시차 선행: <b>{lag_score_text}</b> · {_esc(r.get('시차신호상태'))} · {_esc(lag_reason_text)}<br>잠정: {provisional_text} ({_esc(provisional_reason)}) · 관찰: {observation_text} ({_esc(observation_reason)}) · 위험: {_esc(r.get('위험주의'))}
+                        수급: <b>{_esc(r.get('수급상태상세','미확인'))}</b> · 진입: {_esc(r.get('진입검토상태'))}<br>
+                        {_esc(r.get('진입검토사유'))} · 위험: {_esc(r.get('위험주의'))}
                     </div>
                     <div class="card-plan">
                         🛡️ 손절 {stop_text} · 목표1 {target_text} · 목표2 {target2_text} · 손익비 {rr_text} &nbsp;|&nbsp; ⚖️ {pos_text}{cost_warn_html}
@@ -1040,45 +1105,54 @@ if tab_target.open:
                         st.session_state["chart_stock_selector"] = code_str
                     st.rerun()
             with b2:
-                with st.expander("🛡️ 손절·목표가 및 위험 시나리오"):
-                    p1, p2, p3, p4 = st.columns(4)
-                    p1.metric("참고 손절", stop_text, f"{_safe_float(r.get('손절_%')):.2f}%" if _safe_float(r.get('손절_%')) is not None else None)
-                    p2.metric("목표 1 · 저항/1.5R", target_text, f"+{_safe_float(r.get('목표_%')):.2f}%" if _safe_float(r.get('목표_%')) is not None else None)
-                    p3.metric("목표 2 · 2R", target2_text, f"+{_safe_float(r.get('목표2_%')):.2f}%" if _safe_float(r.get('목표2_%')) is not None else None)
-                    p4.metric("목표 1 손익비", rr_text, str(r.get("리스크상태", "-")))
-                    entry_price = _safe_int(r.get('기준진입가'))
-                    atr_value = _safe_float(r.get('ATR14'))
-                    tick_w = _safe_int(r.get('호가단위_원'))
-                    tick_p = _safe_float(r.get('1틱비중_%'))
-                    est_c = _safe_float(r.get('예상왕복비용_%'))
-                    c_1r = _safe_float(r.get('비용대비1R비중_%'))
-                    st.caption(
-                        f"기준 진입가: {f'{entry_price:,}원' if entry_price is not None else '미산정'} · "
-                        f"ATR14: {atr_value if atr_value is not None else '-'} · "
-                        f"호가단위: {f'{tick_w:,}원({tick_p:.2f}%)' if tick_w is not None and tick_p is not None else '-'} · "
-                        f"예상왕복비용: {f'{est_c:.2f}% (1R 대비 {c_1r:.1f}%)' if est_c is not None and c_1r is not None else '-'}"
-                    )
-                    if pos_info.get("가능"):
-                        cap_note = " (단일종목 비중 상한 적용)" if pos_info.get("비중제한적용") else ""
-                        st.write(
-                            f"**⚖️ ATR 포지션 사이징 ({int(capital_man):,}만 원 · 리스크 {risk_pct_cfg:.2f}%):** "
-                            f"권장 **{pos_info['권장주수']:,}주** · 투입 약 **{pos_info['투입금액_원']:,}원** "
-                            f"(계좌 비중 **{pos_info['계좌비중_%']:.1f}%**) · 손절 시 예상손실 **{pos_info['예상손실_원']:,}원**{cap_note}"
+                risk_exp=st.expander("🛡️ 손절·목표가 및 위험 시나리오",key="target_risk_101_"+code_str,on_change="rerun")
+                if risk_exp.open:
+                    with risk_exp:
+                        p1, p2, p3, p4 = st.columns(4)
+                        p1.metric("참고 손절", stop_text, f"{_safe_float(r.get('손절_%')):.2f}%" if _safe_float(r.get('손절_%')) is not None else None)
+                        p2.metric("목표 1 · 저항/1.5R", target_text, f"+{_safe_float(r.get('목표_%')):.2f}%" if _safe_float(r.get('목표_%')) is not None else None)
+                        p3.metric("목표 2 · 2R", target2_text, f"+{_safe_float(r.get('목표2_%')):.2f}%" if _safe_float(r.get('목표2_%')) is not None else None)
+                        p4.metric("목표 1 손익비", rr_text, str(r.get("리스크상태", "-")))
+                        entry_price = _safe_int(r.get('기준진입가'))
+                        atr_value = _safe_float(r.get('ATR14'))
+                        tick_w = _safe_int(r.get('호가단위_원'))
+                        tick_p = _safe_float(r.get('1틱비중_%'))
+                        est_c = _safe_float(r.get('예상왕복비용_%'))
+                        c_1r = _safe_float(r.get('비용대비1R비중_%'))
+                        st.caption(
+                            f"기준 진입가: {f'{entry_price:,}원' if entry_price is not None else '미산정'} · "
+                            f"ATR14: {atr_value if atr_value is not None else '-'} · "
+                            f"호가단위: {f'{tick_w:,}원({tick_p:.2f}%)' if tick_w is not None and tick_p is not None else '-'} · "
+                            f"예상왕복비용: {f'{est_c:.2f}% (1R 대비 {c_1r:.1f}%)' if est_c is not None and c_1r is not None else '-'}"
                         )
-                    st.write(f"**손절 기준:** {r.get('손절기준', '-')} · 기준 지지선 {_safe_int(r.get('기준지지선'), 0):,}원" if _safe_int(r.get('기준지지선')) is not None else f"**손절 기준:** {r.get('손절기준', '-')}")
-                    resistance_parts = []
-                    for field, label in (("저항20일", "20일 고점"), ("저항60일", "60일 고점"), ("근접저항", "가까운 저항")):
-                        value = _safe_int(r.get(field))
-                        if value is not None:
-                            resistance_parts.append(f"{label} {value:,}원")
-                    st.caption("참고 저항: " + (" · ".join(resistance_parts) if resistance_parts else "과거 저항 미확인"))
-                    st.info(str(r.get("리스크설명", "손절·목표 시나리오 미산정")))
-                    if "거래량 확인 대기" in priority:
-                        st.warning(str(r.get("거래량대기이유", "확인봉 조건 미충족")))
-                    st.caption("손절·목표는 최근 확정 종가 기준의 규칙 기반 참고 시나리오이며, 실제 체결가·갭·슬리피지·비용에 따라 결과가 달라집니다.")
+                        if pos_info.get("가능"):
+                            cap_note = " (단일종목 비중 상한 적용)" if pos_info.get("비중제한적용") else ""
+                            st.write(
+                                f"**⚖️ ATR 포지션 사이징 ({int(capital_man):,}만 원 · 리스크 {risk_pct_cfg:.2f}%):** "
+                                f"권장 **{pos_info['권장주수']:,}주** · 투입 약 **{pos_info['투입금액_원']:,}원** "
+                                f"(계좌 비중 **{pos_info['계좌비중_%']:.1f}%**) · 손절 시 예상손실 **{pos_info['예상손실_원']:,}원**{cap_note}"
+                            )
+                        st.write(f"**손절 기준:** {r.get('손절기준', '-')} · 기준 지지선 {_safe_int(r.get('기준지지선'), 0):,}원" if _safe_int(r.get('기준지지선')) is not None else f"**손절 기준:** {r.get('손절기준', '-')}")
+                        resistance_parts = []
+                        for field, label in (("저항20일", "20일 고점"), ("저항60일", "60일 고점"), ("근접저항", "가까운 저항")):
+                            value = _safe_int(r.get(field))
+                            if value is not None:
+                                resistance_parts.append(f"{label} {value:,}원")
+                        st.caption("참고 저항: " + (" · ".join(resistance_parts) if resistance_parts else "과거 저항 미확인"))
+                        st.info(str(r.get("리스크설명", "손절·목표 시나리오 미산정")))
+                        if "거래량 확인 대기" in priority:
+                            st.warning(str(r.get("거래량대기이유", "확인봉 조건 미충족")))
+                        st.caption("손절·목표는 최근 확정 종가 기준의 규칙 기반 참고 시나리오이며, 실제 체결가·갭·슬리피지·비용에 따라 결과가 달라집니다.")
 
-            with st.expander(f"🔍 {name} 점수·수급 세부 내역"):
-                render_score_detail(r)
+            detail_exp=st.expander(f"🔍 {name} 점수·수급·시차 세부 내역",key="target_detail_101_"+code_str,on_change="rerun")
+            if detail_exp.open:
+                with detail_exp:
+                    render_score_detail(r)
+                    st.caption(f"미국 기준: {r.get('미국배점기준시각') or r.get('미국확정종가시각')} · {close_state} · {us_score_reason}")
+                    st.caption(f"기존 비교 점수: {r.get('기존통합점수')} · 기존 미국: {old_us_text} · {old_us_reason}")
+                    st.caption(f"시차: {lag_score_text} · {lag_reason_text} · 잠정: {provisional_text} ({provisional_reason}) · 관찰: {observation_text} ({observation_reason})")
+                    st.caption(f"20일선 이격 {ma_text} · %B {pct_text} · 거래량 {vol_text} · 20일 RS {rs_txt} · 기존 1일 연계 {link_rank_text}")
+                    st.caption(f"시총 {_esc(mcap_v)}억 · 시총 대비 거래대금 1일 {_esc(mcap_pct_1d)}% · 3일 최대 {_esc(mcap_pct_3d)}% · 기준 {_esc(mcap_th_v)}% · {accum_lbl}")
 
             if selected_target_code == code_str:
                 with st.container(border=True):
@@ -1108,10 +1182,10 @@ if tab_chart.open:
             code = str(row["종목코드"])
 
             m1, m2, m3 = st.columns(3)
-            m1.metric("현재가", f"{int(row['현재가']):,}원", f"{row['1일등락_%']:+.2f}%")
+            m1.metric("현재가", f"{_safe_int(row.get('현재가')):,}원" if _safe_int(row.get("현재가")) is not None else "미산정", f"{_safe_float(row.get('1일등락_%')):+.2f}%" if _safe_float(row.get("1일등락_%")) is not None else None)
             score_value = _safe_float(row.get("통합점수"))
             m2.metric("최종 총점", f"{score_value:.1f} / 100점" if score_value is not None else "미산정", f"확인 {row.get('점수커버리지_점', 0)}/100점")
-            m3.metric("손익비", f"1 : {row.get('손익비', '-')}", f"목표 1 {row.get('목표_%', 0):+.1f}%")
+            m3.metric("손익비", f"1 : {row.get('손익비', '-')}", f"목표 1 {_safe_float(row.get('목표_%')):+.1f}%" if _safe_float(row.get("목표_%")) is not None else None)
 
             stop_value = _safe_int(row.get('손절가'))
             stop_pct_value = _safe_float(row.get('손절_%'))
@@ -1138,6 +1212,22 @@ if tab_chart.open:
 
 if tab_news.open:
     with tab_news:
+        a,b=st.columns(2)
+        if a.button("뉴스만 갱신 · 조회 전용",key="news_only_101",use_container_width=True):
+            try:
+                get_cached_news_v1000.clear()
+                with st.spinner("뉴스만 수집 중..."):
+                    st.session_state['quant_news_display_101']=get_cached_news_v1000()
+            except Exception as exc: st.error("뉴스 조회 실패: "+type(exc).__name__)
+        if b.button("저장 스냅샷 뉴스로 복귀",key="news_revert_101",use_container_width=True):
+            st.session_state.pop('quant_news_display_101',None)
+        display_news=st.session_state.get('quant_news_display_101')
+        if display_news is not None:
+            df_kr_main=pd.DataFrame(display_news.get('kr_main_news',[]))
+            df_kr_policy=pd.DataFrame(display_news.get('kr_policy_news',[]))
+            df_us_news=pd.DataFrame(display_news.get('us_news',[]))
+            st.caption("별도 뉴스 조회: "+str(display_news.get('fetched_at','미확인'))+" · 점수·모의계좌·연구 저장본 불변")
+        else: st.caption("스냅샷 뉴스 기준: "+str(data.get('news_updated_at','미확인')))
         news_mode = st.radio(
             "뉴스 채널 선택",
             ["📌 국내 증시 메인", "🏛️ 정부·정책 핵심", "🇺🇸 미국 증시·섹터"],
@@ -1567,11 +1657,11 @@ if tab_supply.open:
                 etf_df = df_us[df_us["섹터"] != "매크로"][["섹터", "티커", "명칭", "현재가", "등락률_%"]]
                 st.dataframe(display_dataframe(etf_df), use_container_width=True, hide_index=True)
 
-if tab_lab.open:
+if tab_lab.open or tab_legacy.open:
     with tab_lab:
         lab_mode = st.radio(
             "도구 선택",
-            ["🩺 통합 데이터 진단", "🔗 시차·이벤트 분석", "💾 CSV 저장·종목확장", "🧪 단기 백테스트 (후순위)"],
+            (["🔗 시차·이벤트 분석", "🧪 단기 백테스트 (후순위)"] if tab_legacy.open else ["🩺 통합 데이터 진단", "💾 CSV 저장·종목확장"]),
             horizontal=True,
             label_visibility="collapsed",
         )
