@@ -21,13 +21,14 @@ NAVIGATION = {
     '종목 분석': {'종목 순위·상세': 'target', '차트': 'chart', '통합 판단': 'decision', '진입 패턴': 'pattern'},
     '시장·섹터': {'산업 강도': 'flow', '수급·미국 시장': 'supply', '뉴스·정책': 'news'},
     '모의투자': {'계좌': 'forward'},
-    '연구실': {'ETF 연구': 'etf', '시장 국면': 'regime', '통합 연구': 'integration', '백테스트·최적화': 'backtest', '배점·단계별 선정': 'rank', '시차·기존 연구': 'legacy'},
+    '연구실': {'후보 전략·연구 결과': 'candidate', 'ETF 연구': 'etf', '시장 국면': 'regime', '통합 연구': 'integration', '백테스트·최적화': 'backtest', '배점·단계별 선정': 'rank', '시차·기존 연구': 'legacy'},
     '관리': {'데이터 진단·백업': 'lab'},
 }
 
 # Minimal common input plus page-specific dependencies. The archive still has all files.
 COMMON = ('release_id','version','updated_at','news_updated_at','market_risk','market_known','data_quality','kr_all')
 PAGE_FIELDS = {
+    'candidate': (),
     'home': ('index_signal','correlation','market_regime','regime_current','us_freshness','us_expected_close','us_market_status','market_risk_reason','home_sector_links'),
     'target': (),
     'chart': ('charts_30d','us_links'),
