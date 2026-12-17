@@ -55,9 +55,15 @@ class SupabaseStore:
         self.session=session or requests.Session()
     def request(self,method,**kw):
         try:r=self.session.request(method,self.url,headers=self.headers,timeout=30,allow_redirects=False,**kw)
-        except requests.RequestException as exc:raise StoreError('외부 저장 연결 실패: '+type(exc).__name__) from None
-        if r.status_code==409:raise Conflict('외부 저장 충돌')
-        if not 200<=r.status_code<300:raise StoreError(f'외부 저장 HTTP {r.status_code} · 설정/권한/테이블 확인')
+        except requests.RequestException as exc:
+            print(f'::error::Ledger {method} transport failure: {type(exc).__name__}', flush=True)
+            raise StoreError('외부 저장 연결 실패: '+type(exc).__name__) from None
+        if r.status_code==409:
+            print(f'::warning::Ledger {method} HTTP 409', flush=True)
+            raise Conflict('외부 저장 충돌')
+        if not 200<=r.status_code<300:
+            print(f'::error::Ledger {method} HTTP {r.status_code}', flush=True)
+            raise StoreError(f'외부 저장 HTTP {r.status_code} · 설정/권한/테이블 확인')
         try:rows=r.json()
         except ValueError:raise StoreError('외부 저장 응답 형식 오류') from None
         if not isinstance(rows,list):raise StoreError('외부 저장 응답 형식 오류')

@@ -23,8 +23,12 @@ def main():
         rev,state,status=checkpoint(store,data,pd.Timestamp.now(tz='UTC'))
         committed_at=pd.Timestamp.now(tz="UTC")
         print(f'checkpoint revision={rev}; queued={status.get("queued",0)}; settled={state.get("last_session")}')
-        if status.get('blocked'):raise StoreError('가격 미확보로 정산 보류 · 다음 스캔 필요')
-    except Exception as exc:paper_error=exc
+        if status.get('blocked'):
+            print('::error::Paper settlement blocked: required OHLCV unavailable', flush=True)
+            raise StoreError('가격 미확보로 정산 보류 · 다음 스캔 필요')
+    except Exception as exc:
+        print(f'::error::Paper checkpoint stage failed: {type(exc).__name__}', flush=True)
+        paper_error=exc
     # Retain a recoverable local copy until remote manifest is confirmed.
     files=research_archive.scan_files(data)
     local=research_archive.local_zip(files,'research_archive_pending/scan.zip')
