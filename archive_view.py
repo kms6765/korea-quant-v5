@@ -19,7 +19,7 @@ MANIFEST_NAME = re.compile(r'\d{6}-[0-9a-f]{64}\.json')
 NAVIGATION = {
     '홈': {'요약': 'home'},
     '종목 분석': {'종목 순위·상세': 'target', '차트': 'chart', '통합 판단': 'decision', '진입 패턴': 'pattern'},
-    '시장·섹터': {'산업 강도': 'flow', '섹터 순환매·눌림목': 'rotation', '수급·미국 시장': 'supply', '뉴스·정책': 'news'},
+    '시장·섹터': {'산업 강도': 'flow', '수급·미국 시장': 'supply', '뉴스·정책': 'news'},
     '모의투자': {'계좌': 'forward'},
     '연구실': {'후보 전략·연구 결과': 'candidate', 'ETF 연구': 'etf', '시장 국면': 'regime', '통합 연구': 'integration', '백테스트·최적화': 'backtest', '배점·단계별 선정': 'rank', '시차·기존 연구': 'legacy'},
     '관리': {'데이터 진단·백업': 'lab'},
