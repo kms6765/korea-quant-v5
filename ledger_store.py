@@ -3,7 +3,7 @@ Single-record optimistic concurrency; no automatic fallback on remote errors.
 Never log credentials or HTTP response bodies. Existing V930 schema is preserved.
 """
 MODULE_RELEASE = 'V10.0.0'
-import json, os, sqlite3
+import json, os, sqlite3, re
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlparse
@@ -62,7 +62,12 @@ class SupabaseStore:
             print(f'::warning::Ledger {method} HTTP 409', flush=True)
             raise Conflict('외부 저장 충돌')
         if not 200<=r.status_code<300:
-            print(f'::error::Ledger {method} HTTP {r.status_code}', flush=True)
+            code=''
+            try:
+                candidate=r.json().get('code','')
+                if isinstance(candidate,str) and re.fullmatch(r'(?:[A-Z0-9]{5}|PGRST[0-9]{3})',candidate):code=candidate
+            except (ValueError,AttributeError):pass
+            print(f'::error::Ledger {method} HTTP {r.status_code}'+(f' code={code}' if code else ''), flush=True)
             raise StoreError(f'외부 저장 HTTP {r.status_code} · 설정/권한/테이블 확인')
         try:rows=r.json()
         except ValueError:raise StoreError('외부 저장 응답 형식 오류') from None
@@ -74,8 +79,8 @@ class SupabaseStore:
         r=rows[0];return int(r['revision']),load_state(json.dumps(r['state'],ensure_ascii=False).encode())
     def write(self,state,revision):
         body={'revision':1 if revision is None else revision+1,'state':json.loads(payload(state))}
-        if revision is None:rows=self.request('POST',json={'id':KEY,**body})
-        else:rows=self.request('PATCH',params={'id':'eq.'+KEY,'revision':'eq.'+str(revision)},json=body)
+        if revision is None:rows=self.request('POST',params={'select':'revision'},json={'id':KEY,**body})
+        else:rows=self.request('PATCH',params={'id':'eq.'+KEY,'revision':'eq.'+str(revision),'select':'revision'},json=body)
         if len(rows)!=1 or rows[0].get('revision')!=body['revision']:raise Conflict('다른 기록이 먼저 저장됨 · 다시 읽기 필요')
         return body['revision']
 

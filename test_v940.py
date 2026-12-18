@@ -49,11 +49,12 @@ def test_mock_supabase_revision_and_auth():
         def request(self,method,url,headers,timeout,allow_redirects,**kw):
             assert url.startswith('https://') and headers['apikey']=='secret' and not allow_redirects
             if method=='GET':return Response(200,[self.row] if self.row else [])
+            assert kw['params']['select']=='revision'
             if method=='POST':
                 if self.row:return Response(409,[])
-                self.row=kw['json'];return Response(201,[self.row])
+                self.row=kw['json'];return Response(201,[{'revision':self.row['revision']}])
             if kw['params']['revision']!='eq.'+str(self.row['revision']):return Response(200,[])
-            self.row={**self.row,**kw['json']};return Response(200,[self.row])
+            self.row={**self.row,**kw['json']};return Response(200,[{'revision':self.row['revision']}])
     store=SupabaseStore('https://example.supabase.co','secret',Mock())
     r,s=initialize(store,START);assert store.read()==(1,s)
     r2,s2,_=checkpoint(store,fixture(),LOCK);assert r2==2 and len(s2['plans'])==2

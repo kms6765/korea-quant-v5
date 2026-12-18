@@ -92,6 +92,9 @@ class Remote:
         return r.content
     def put(self,path,raw,content_type):
         # Do not overwrite: duplicate object or a lost response is verified by reading the bytes.
+        existing=self.req('GET','/object/authenticated/'+BUCKET+'/'+safe_name(path))
+        if existing.status_code==200:return existing.content,False
+        if existing.status_code not in (400,404):raise ArchiveError(f'Storage existence check HTTP {existing.status_code}')
         r=self.req('POST','/object/'+BUCKET+'/'+safe_name(path),headers={'Content-Type':content_type,'x-upsert':'false'},data=raw)
         if not (200<=r.status_code<300 or r.status_code in (400,409)):
             raise ArchiveError(f'Storage write HTTP {r.status_code}')
