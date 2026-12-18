@@ -441,12 +441,6 @@ archive_path=None
 if ledger_remote and not ledger_authorized:
     st.info("왼쪽 사이드바에서 기존 모의계좌 비밀번호를 입력하세요. 비공개 연구자료는 인증 후에만 읽습니다.")
     st.stop()
-if page=="rotation":
-    if not ledger_authorized:
-        st.info("개인 연구 저장소 인증 후 이용하세요."); st.stop()
-    from rotation_view import render
-    render(st)
-    st.stop()
 if page=="candidate":
     if not ledger_authorized:
         st.info("개인 연구 저장소 인증 후 이용하세요."); st.stop()
