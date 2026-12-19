@@ -66,3 +66,5 @@ def render(st):
     st.caption('관찰 신호는 체결이 아님. 다음 거래일 미국 신호 및 시가 미확정. 기존 계좌 미연결.')
     st.subheader('기존 엔진 동일 조건 비교'); st.dataframe(a[['variant','구간','청산수','승률_%','평균순수익률_%','포트폴리오수익률_%','MDD_%','표본상태']].round(2),hide_index=True,use_container_width=True)
     st.caption('현재 구성 종목 기준 생존편향 가능. 수급 미포함. 시장 기준은 코스피·코스닥 일간 수익률 평균.')
+    from rotation_plus import render as render_plus
+    render_plus(st,root,day)
