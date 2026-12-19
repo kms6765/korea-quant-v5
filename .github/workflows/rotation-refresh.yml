@@ -1,0 +1,31 @@
+name: Korea Quant - rotation refresh
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 9 * * 1-5'
+permissions:
+  contents: write
+concurrency:
+  group: rotation-refresh
+  cancel-in-progress: false
+jobs:
+  refresh:
+    if: github.event_name == 'workflow_dispatch' || vars.ROTATION_AUTOMATION_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -c "from release_contract import verify_disk; verify_disk()"
+      - run: python rotation_refresh.py
+      - name: Publish only independent snapshot
+        run: |
+          git add rotation_data/live/ || exit 1
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'rotation-refresh[bot]'
+          git config user.email 'rotation-refresh[bot]@users.noreply.github.com'
+          git commit -m 'Update independent rotation snapshot'
+          git push
