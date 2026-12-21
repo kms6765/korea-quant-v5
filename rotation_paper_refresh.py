@@ -18,9 +18,12 @@ def main():
     if not snapshots:print('PAPER_WAIT no prospective signals');return
     u=json.loads((ROOT/'universe.json').read_text()); needed={r['code'] for rows in snapshots.values() for r in rows}
     with ThreadPoolExecutor(max_workers=4) as pool:bars=dict(pool.map(stock,[a for a in u if a[1] in needed]))
-    idx=pd.concat([index('%5EKS11'),index('%5EKQ11')],axis=1); dates=cal.sessions_in_range(min(snapshots),day).strftime('%Y-%m-%d'); dates=[d for d in dates if d in idx.index and idx.loc[d].notna().all()]
+    idx=pd.concat([index('%5EKS11'),index('%5EKQ11')],axis=1); dates=cal.sessions_in_range(min(snapshots),day).strftime('%Y-%m-%d'); dates=list(dates)
+    if any(d not in idx.index or not idx.loc[d].gt(0).all() for d in dates):raise ValueError('missing or invalid benchmark session; refusing to shift fills')
     if not dates or dates[-1]!=day:raise ValueError('latest index missing')
-    result=simulate(snapshots,bars,dates); result.update(date=day,start=start,missing_signal_dates=[d for d in dates if d not in snapshots]); dest=ROOT/'paper';dest.mkdir(exist_ok=True)
+    result=simulate(snapshots,bars,dates); benchmark=float((idx.loc[dates[-1]]/idx.loc[dates[0]]-1).mean()*100);
+    for a in result['accounts']:a['excess_pct']=a['return_pct']-benchmark
+    result['benchmark_pct']=benchmark; result.update(date=day,start=start,missing_signal_dates=[d for d in dates if d not in snapshots]); dest=ROOT/'paper';dest.mkdir(exist_ok=True)
     p=dest/(day+'.json'); fd,tmp=tempfile.mkstemp(dir=dest);os.close(fd)
     try:Path(tmp).write_text(json.dumps(result,ensure_ascii=False,allow_nan=False));os.replace(tmp,p)
     finally:

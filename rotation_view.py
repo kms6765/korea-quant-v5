@@ -40,13 +40,14 @@ def render(st):
     import plotly.express as px
     period=st.selectbox('히트맵 수익률 기간',[1,3,5,20]); hist=hist.sort_values(['sector','date'])
     hist['display']=hist.groupby('sector')['daily'].transform(lambda x:((1+x/100).rolling(period).apply(lambda y:y.prod(),raw=True)-1)*100)
+    hist['rank5']=hist.groupby('sector')['rank'].transform(lambda x:x.rolling(5,min_periods=5).mean())
     days=sorted(hist.date.unique())[-n:]; h=hist[hist.date.isin(days)]
     p=h.pivot(index='sector',columns='date',values='display').reindex(today.sector)
     cap=5 if period==1 else 5*period**.5
     fig=px.imshow(p,aspect='auto',color_continuous_scale=['#2863ad','#eeeeee','#c63d3d'],range_color=[-cap,cap]); fig.update_xaxes(type='category',tickangle=-45,nticks=10); st.plotly_chart(fig,use_container_width=True)
     st.caption(f'색상만 ±{cap:.1f}% 제한, 실제 수치는 마우스로 확인. 결측은 공란.')
     chosen=st.multiselect('순위 추적 섹터',sorted(r.sector.unique()),default=today.sector.head(5).tolist())
-    fig=px.line(h[h.sector.isin(chosen)].sort_values('date'),x='date',y='rank',color='sector'); fig.update_yaxes(autorange='reversed'); st.plotly_chart(fig,use_container_width=True)
+    rank_col=st.selectbox('순위 기준',['rank5','rank'],format_func=lambda x:'5일 평균 순위' if x=='rank5' else '일간 순위'); fig=px.line(h[h.sector.isin(chosen)].sort_values('date'),x='date',y=rank_col,color='sector'); fig.update_yaxes(autorange='reversed'); st.plotly_chart(fig,use_container_width=True)
     st.subheader('눌림목 관찰 신호')
     if day in live:
         q=live[day][1]
