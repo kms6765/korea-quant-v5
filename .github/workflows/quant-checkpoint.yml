@@ -3,13 +3,14 @@ name: Korea Quant - automatic paper checkpoint
   workflow_dispatch:
     inputs:
       mode:
-        description: 'check = read only; scan = collect and settle'
+        description: 'check = read only; scan = collect and settle; compact = backup and migrate'
         required: true
         default: check
         type: choice
         options:
           - check
           - scan
+          - compact
   schedule:
     - cron: '30 22 * * 0-4' # KST Mon-Fri 07:30
     - cron: '15 7 * * 1-5'  # KST Mon-Fri 16:15
@@ -85,9 +86,13 @@ jobs:
               verify_disk()
               verify_modules(ledger_store, v5_cloud_scanner, export_bundle)
               mode = os.environ.get('QUANT_RUN_MODE')
-              if mode not in ('check', 'scan'):
+              if mode not in ('check', 'scan', 'compact'):
                   raise ValueError('invalid mode')
               rev, state = check_remote()
+              if mode == 'compact':
+                  from ledger_compact import migrate
+                  migrate()
+                  return
               if mode == 'check':
                   import research_archive
                   research_archive.remote_from_env().check()
