@@ -1,8 +1,6 @@
 name: Korea Quant - rotation refresh
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '30 9 * * 1-5'
 permissions:
   contents: write
 concurrency:

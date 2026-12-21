@@ -6,11 +6,11 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: rotation-plus
+  group: rotation-refresh
   cancel-in-progress: false
 jobs:
   refresh:
-    if: github.event_name == 'workflow_dispatch' || vars.ROTATION_PLUS_ENABLED == 'true'
+    if: github.event_name == 'workflow_dispatch' || (vars.ROTATION_PLUS_ENABLED == 'true' && vars.ROTATION_AUTOMATION_ENABLED == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -20,11 +20,12 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements.txt
       - run: python -c "from release_contract import verify_disk; verify_disk()"
+      - run: python rotation_refresh.py
       - run: python rotation_plus_refresh.py
       - run: python rotation_paper_refresh.py
       - name: Publish only independent snapshot
         run: |
-          git add rotation_data/plus/
+          git add rotation_data/live/ rotation_data/plus/
           if [ -d rotation_data/paper ]; then git add rotation_data/paper/; fi
           if git diff --cached --quiet; then exit 0; fi
           git config user.name 'rotation-refresh[bot]'
