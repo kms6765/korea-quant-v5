@@ -34,6 +34,8 @@ def render(st):
     today['순위개선']=today.sector.map(old)-today['rank']
     cols=st.columns(3)
     for col,phase in zip(cols,['주도','회복','둔화']):col.metric(phase+' 섹터',int(today.phase.eq(phase).sum()))
+    from rotation_dashboard import render as render_dashboard
+    render_dashboard(st,root,day,today)
     st.subheader('섹터 상대강도 및 순위')
     labels={'sector':'섹터','daily':'일간(%)','rs20':'20일 초과수익 합(%p)','momentum':'RS 5일 변화','phase':'단계','coverage':'유효비율','breadth':'상승비율','return5':'5일 수익률(%)','rank':'일간 순위'}
     st.dataframe(today.drop(columns='date').rename(columns=labels).round(2),hide_index=True,use_container_width=True)
