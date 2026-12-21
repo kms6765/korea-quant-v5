@@ -3,7 +3,7 @@ Single-record optimistic concurrency; no automatic fallback on remote errors.
 Never log credentials or HTTP response bodies. Existing V930 schema is preserved.
 """
 MODULE_RELEASE = 'V10.0.0'
-import json, os, sqlite3, re
+import json, os, sqlite3, re, gzip, base64, hashlib, io
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlparse
@@ -19,6 +19,26 @@ def payload(state):
     raw=dump_state(state)
     load_state(raw)
     return raw.decode('utf-8')
+
+CODEC='quant-gzip-v1'
+MAX_RAW=100_000_000
+
+def encode_compact(state):
+    raw=payload(state).encode('utf-8')
+    return {'codec':CODEC,'sha256':hashlib.sha256(raw).hexdigest(),
+            'raw_bytes':len(raw),'data':base64.b64encode(gzip.compress(raw,compresslevel=6,mtime=0)).decode('ascii')}
+
+def decode_remote(obj):
+    if not isinstance(obj,dict):raise StoreError('Invalid ledger object')
+    if 'codec' not in obj:return load_state(json.dumps(obj,ensure_ascii=False).encode())
+    try:
+        if obj['codec']!=CODEC or not 0<obj['raw_bytes']<=MAX_RAW:raise ValueError('codec or size')
+        with gzip.GzipFile(fileobj=io.BytesIO(base64.b64decode(obj['data'],validate=True))) as f:
+            raw=f.read(MAX_RAW+1)
+        if len(raw)!=obj['raw_bytes'] or hashlib.sha256(raw).hexdigest()!=obj['sha256']:raise ValueError('integrity')
+        return load_state(raw)
+    except (ValueError,KeyError,TypeError,OSError,EOFError,OverflowError) as exc:
+        raise StoreError('Compressed ledger integrity failure') from None
 
 class SQLiteStore:
     kind='SQLite · 서버 로컬 (Cloud 재배포 보존 미보장)'
@@ -53,6 +73,7 @@ class SupabaseStore:
         self.headers={'apikey':str(key),'Content-Type':'application/json','Prefer':'return=representation'}
         if str(key).count('.')==2:self.headers['Authorization']='Bearer '+str(key)
         self.session=session or requests.Session()
+        self.compact=False
     def request(self,method,**kw):
         try:r=self.session.request(method,self.url,headers=self.headers,timeout=30,allow_redirects=False,**kw)
         except requests.RequestException as exc:
@@ -76,9 +97,10 @@ class SupabaseStore:
     def read(self):
         rows=self.request('GET',params={'id':'eq.'+KEY,'select':'revision,state','limit':1})
         if not rows:return None,None
-        r=rows[0];return int(r['revision']),load_state(json.dumps(r['state'],ensure_ascii=False).encode())
+        r=rows[0];state=decode_remote(r['state']);self.compact=r['state'].get('codec')==CODEC
+        return int(r['revision']),state
     def write(self,state,revision):
-        body={'revision':1 if revision is None else revision+1,'state':json.loads(payload(state))}
+        body={'revision':1 if revision is None else revision+1,'state':encode_compact(state) if self.compact else json.loads(payload(state))}
         if revision is None:rows=self.request('POST',params={'select':'revision'},json={'id':KEY,**body})
         else:rows=self.request('PATCH',params={'id':'eq.'+KEY,'revision':'eq.'+str(revision),'select':'revision'},json=body)
         if len(rows)!=1 or rows[0].get('revision')!=body['revision']:raise Conflict('다른 기록이 먼저 저장됨 · 다시 읽기 필요')

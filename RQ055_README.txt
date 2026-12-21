@@ -1,0 +1,5 @@
+RQ055: lossless ledger compression, explicit migration only.
+Pause QUANT_AUTOMATION_ENABLED (set false) and wait for running checkpoint jobs. Avoid app scans during deployment/migration.
+Upload all root Python files and manifest together in one commit; workflow file at .github/workflows/quant-checkpoint.yml. Reboot Streamlit and confirm it loads before migration. No SQL changes.
+Run checkpoint mode check, then compact once. Expect FIELD sizes, BACKUP_OK and COMPACT_OK. Private bucket backup is verified byte-for-byte before CAS write. Migration increments revision only; no trading or settlement. If failure, run check, do not repeat blindly. Then reboot/check app, run scan once and inspect logs before re-enabling automation.
+New code reads both legacy and compressed state; old code cannot read compressed state. Do not roll back code alone after migration. Backup is gzip of original ledger, not a public artifact. No deletion or retention changes. 100 MB decoded limit remains. Actual compression ratio and remote timeout resolution not yet verified. Existing research archives and rotation workflows unchanged.

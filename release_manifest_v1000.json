@@ -14,7 +14,7 @@
     "forward_research.py": "441422d52914c2022bae1950c50a6930a3d766015bc0529f6c3c522875a46da1",
     "freshness.py": "1e12b22d188997f9eec21fa265bd7c342f050e51c8520b4eabbda8b6dd463d0f",
     "integration_research.py": "c6b802bede942f88e4feec58295c39894e7034b615633f13b3471741692f3d06",
-    "ledger_store.py": "eba2e9dcf6777e9c8b1c5fa4d1c1ce945f1136ba76fc8f3c759f400d5bded549",
+    "ledger_store.py": "7af7d947db58dccd14e8fbe459767532690e3e26c76e5e6cac668fd0f62d597f",
     "linkage_engine.py": "f1232b0ba335fef2494c43a53109c50ebf46e2c2e8637aaa55f4afd86e1c1c68",
     "live_close.py": "e649c515b175b469aaec140a11585fbca91dd1da20998dbec44616b21309ef80",
     "missing_reasons.py": "84b2652e762af1f7eedcd122b305ca1459f94ae368174e912df002959f5935e7",
@@ -36,6 +36,7 @@
     "operations_audit.py": "42298ce287a8cc5a168c017f971638a4c79b7a04c206b1f6831e0ff372f61df2",
     "research_archive.py": "564714fcea96d5b62673852813ec91409333d963bc5addacc68d2a0e220c068f",
     "archive_view.py": "22182130b2ce62c9c49d99ccf010c12ad37e96764df4f8f51e3fa09b2e82348b",
-    "candidate_monitor.py": "d7adaf9aac43b89acdde7f083ce755387ec858e2eacfca5f816a15f4d81733ed"
+    "candidate_monitor.py": "d7adaf9aac43b89acdde7f083ce755387ec858e2eacfca5f816a15f4d81733ed",
+    "ledger_compact.py": "6fe3f8e78781d806a73ab0cb35c2ff51bb334a0424ddece77260625c31f54e1d"
   }
 }
