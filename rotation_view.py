@@ -68,3 +68,6 @@ def render(st):
     st.caption('현재 구성 종목 기준 생존편향 가능. 수급 미포함. 시장 기준은 코스피·코스닥 일간 수익률 평균.')
     from rotation_plus import render as render_plus
     render_plus(st,root,day)
+    from rotation_plus import render_paper
+    try:render_paper(st,root,day)
+    except (ValueError,KeyError,OSError,TypeError) as e:st.warning('독립 모의투자 자료 오류: '+str(e))

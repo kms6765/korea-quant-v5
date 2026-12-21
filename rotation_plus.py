@@ -5,10 +5,19 @@ import pandas as pd
 
 def flow_rows(code,sector,bars,day):
     from data_fetcher import http_get,_extract_investor_rows
-    url=f'https://m.stock.naver.com/api/domestic/detail/{code}/trend?tradeType=KRX&startIdx=0&pageSize=20'
-    try:
-        res=http_get(url,timeout=(3,7)); res.raise_for_status(); raw=_extract_investor_rows(res.json())
-    except Exception:return []
+    urls=[f'https://m.stock.naver.com/front-api/stock/domestic/trend?code={code}',f'https://m.stock.naver.com/api/domestic/detail/{code}/trend?tradeType=KRX&startIdx=0&pageSize=20',f'https://m.stock.naver.com/api/stockSecurity/investor-trend/v2/domestic/{code}?exchangeType=all&size=20']
+    raw={}
+    for url in urls:
+        try:
+            res=http_get(url,timeout=(3,5))
+            if res.status_code in (403,429):break
+            res.raise_for_status()
+            for d,v in _extract_investor_rows(res.json()).items():
+                row=raw.setdefault(d,{})
+                for k in ('외인','기관'):
+                    if row.get(k) is None:row[k]=v.get(k)
+            if sum(all(v.get(k) is not None for k in ('외인','기관')) for v in raw.values())>=20:break
+        except Exception:continue
     out=[]
     for d,v in raw.items():
         d=pd.Timestamp(d).strftime('%Y-%m-%d')
@@ -23,7 +32,7 @@ def aggregate(rows,universe,dates,day):
     for sector in sorted({u[0] for u in universe}):
         codes={u[1] for u in universe if u[0]==sector}
         for n in (1,5,20):
-            window=list(dates)[-n:]; r=[x for x in rows if x['sector']==sector and x['date'] in window]
+            window=[d for d in dates if d<=day][-n:]; r=[x for x in rows if x['sector']==sector and x['date'] in window]
             complete={c for c in codes if len({x['date'] for x in r if x['code']==c})==n and len(window)==n}
             r=[x for x in r if x['code'] in complete]; coverage=len(complete)/len(codes); total=sum(x['turnover'] for x in r)
             ok=coverage>=.7 and len(complete)>=2 and total>0
@@ -55,3 +64,20 @@ def render(st,root,day):
         st.dataframe(pd.DataFrame(x['candidates']),hide_index=True); st.caption('비중: 계좌 위험 0.5%, 종목 최대 10%, 비용 0.33% 가정. 체결 아님.')
         st.dataframe(pd.DataFrame(x['outcomes']),hide_index=True); st.caption('독립 신호별 다음 시가→5/10/20일 종가 결과. 계좌 수익률 또는 실제 체결 아님.')
     except (ValueError,KeyError,OSError,TypeError) as e:st.warning('통합 연구 파일 오류: '+str(e))
+
+def render_paper(st,root,day):
+    import plotly.express as px
+    st.subheader('수급 히트맵 · 실제 확보된 날짜만')
+    rows=[]
+    for p in sorted((root/'plus').glob('*.json')):
+        if p.stem<=day:rows.extend(json.loads(p.read_text())['flows'])
+    if rows:
+        f=pd.DataFrame(rows); n=st.selectbox('수급 누적 기간',[1,5,20],key='rq56_n'); k=st.selectbox('투자자',['foreign_pct','institution_pct'],format_func=lambda k:'외국인' if k=='foreign_pct' else '기관'); f=f[f.period==n]; h=f.pivot(index='sector',columns='date',values=k).astype(float)
+        if h.notna().any().any():st.plotly_chart(px.imshow(h,aspect='auto',color_continuous_scale=['#2863ad','#eeeeee','#c63d3d'],color_continuous_midpoint=0),use_container_width=True)
+        else:st.info('수급 확보 자료 없음 — 0으로 대체하지 않음')
+    st.subheader('독립 모의투자 6계좌')
+    paths=[p for p in sorted((root/'paper').glob('*.json')) if p.stem<=day]
+    if not paths:st.info('2026-12-21 이후 신규 관찰 신호부터 추적 대기');return
+    x=json.loads(paths[-1].read_text());st.dataframe(pd.DataFrame(x['accounts']),hide_index=True); e=pd.DataFrame(x['equity']);
+    if not e.empty:st.plotly_chart(px.line(e,x='date',y='equity',color='strategy'),use_container_width=True)
+    st.dataframe(pd.DataFrame(x['trades']),hide_index=True);st.caption('연구용: 다음 시가 진입, 최대 10종목, 20거래일 청산, 왕복 0.33% 비용. B는 주도 섹터 종목코드순 최대 10개, 구조 손절 없음. 누락 신호일: '+str(x['missing_signal_dates']))

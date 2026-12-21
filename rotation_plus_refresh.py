@@ -11,7 +11,7 @@ def main():
     if dest.exists():print('PLUS already published',day);return
     snap=json.loads(source.read_text(encoding='utf-8')); u=json.loads((ROOT/'universe.json').read_text(encoding='utf-8'))
     with ThreadPoolExecutor(max_workers=4) as pool:bars=dict(pool.map(stock,u))
-    dates=cal.sessions_in_range(pd.Timestamp(day)-pd.Timedelta(days=45),day).strftime('%Y-%m-%d'); dates=[d for d in dates if all(d in b.index for b in bars.values())]
+    dates=cal.sessions_in_range(pd.Timestamp(day)-pd.Timedelta(days=45),day).strftime('%Y-%m-%d'); dates=list(dates); dates=[d for d in dates if d<=day]
     with ThreadPoolExecutor(max_workers=3) as pool: rows=sum(pool.map(lambda a:flow_rows(a[1],a[0],bars[a[1]],day),u),[])
     f=aggregate(rows,u,dates,day); us={}
     # Strictly prior US calendar date; no same-date US close leakage.
@@ -28,10 +28,12 @@ def main():
             b=bars.get(x['종목코드']); ds=[d for d in dates if old['date']<d<=day]
             if b is None:continue
             for n in (5,10,20):
-                if len(ds)<n:continue
+                if len(ds)<n or ds[0] not in b.index or ds[n-1] not in b.index:continue
                 entry=float(b.loc[ds[0],'open']); exit=float(b.loc[ds[n-1],'close'])
                 if entry>0 and exit>0:outcomes.append(dict(signal=old['date'],code=x['종목코드'],strategies=x['strategies'],days=n,net_pct=(exit/entry-1-.0033)*100))
-    payload=dict(date=day,flows=f,raw_flows=rows,us=us,candidates=c,outcomes=outcomes); dest.parent.mkdir(exist_ok=True); fd,tmp=tempfile.mkstemp(dir=dest.parent);os.close(fd)
+    lead={r['sector'] for r in snap['rotation'] if r['date']==day and r['phase']=='주도'}
+    sector_only=[a[1] for a in sorted(u,key=lambda a:a[1]) if a[0] in lead][:10]
+    payload=dict(date=day,sector_only=sector_only,flows=f,raw_flows=rows,us=us,candidates=c,outcomes=outcomes); dest.parent.mkdir(exist_ok=True); fd,tmp=tempfile.mkstemp(dir=dest.parent);os.close(fd)
     try:Path(tmp).write_text(json.dumps(payload,ensure_ascii=False,allow_nan=False),encoding='utf-8');os.replace(tmp,dest)
     finally:
         if os.path.exists(tmp):os.unlink(tmp)
