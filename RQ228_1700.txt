@@ -1,0 +1,9 @@
+RQ228 / 한국시간 17시 갱신
+기존 RQ228 프로젝트의 app.py가 있는 폴더에 패치 내용을 병합합니다.
+숨김 폴더 .github/workflows/rotation-plus.yml과 rotation_refresh.py 및 release_manifest_v1000.json을 반드시 함께 반영합니다.
+기본 브랜치에서 기존 ROTATION_PLUS_ENABLED와 ROTATION_AUTOMATION_ENABLED가 모두 true이면 평일 17시에 GitHub Actions가 예약 실행됩니다.
+17시는 작업 시작 예정 시각입니다. 17시 이후이면서 정규장 마감 후 30분이 지나면 당일 자료를 사용합니다.
+수집 실패 시 Actions → Korea Quant - rotation plus → Run workflow로 이후 다시 실행할 수 있습니다.
+이 변경은 계좌와 원장의 초기화 또는 다른 체크포인트의 시간을 변경하지 않습니다.
+
+이전 패치의 RQ228_1600.txt 안내는 이 문서로 대체합니다. 호환을 위해 테스트 파일명은 유지했습니다.

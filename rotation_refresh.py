@@ -13,7 +13,10 @@ ROOT=Path(__file__).parent/'rotation_data'
 def session(now):
     cal=xc.get_calendar('XKRX'); day=now.tz_convert('Asia/Seoul').strftime('%Y-%m-%d')
     d=cal.date_to_session(day,direction='previous')
-    if now<cal.session_close(d)+pd.Timedelta(minutes=60):d=cal.previous_session(d)
+    # Use the actual session close, including exceptional late closes.
+    cutoff = pd.Timestamp(str(d.date()) + ' 17:00', tz='Asia/Seoul')
+    if now < max(cutoff, cal.session_close(d) + pd.Timedelta(minutes=30)):
+        d = cal.previous_session(d)
     return d.strftime('%Y-%m-%d'),cal
 
 def stock(item):

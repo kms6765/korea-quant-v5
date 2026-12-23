@@ -38,7 +38,7 @@
     "archive_view.py": "22182130b2ce62c9c49d99ccf010c12ad37e96764df4f8f51e3fa09b2e82348b",
     "candidate_monitor.py": "d7adaf9aac43b89acdde7f083ce755387ec858e2eacfca5f816a15f4d81733ed",
     "ledger_compact.py": "6fe3f8e78781d806a73ab0cb35c2ff51bb334a0424ddece77260625c31f54e1d",
-    "rotation_refresh.py": "86beee85adc0cc9c85d32f2d0532a9ddc5a17fa1962ba24ce8f6f392020e1160",
+    "rotation_refresh.py": "25b8817b218da0ae1f7c380b9c4bc9136b58463f44f03e40b147def7e33ec28e",
     "rotation_view.py": "7d82895bd0713eb8fddf72156df69b8ab5fbc5c0c43566b85dad54ddb985539b",
     "rq100.py": "785be3907401d9afc6374e45e5be39f5619622e7c55da534171c4731661e4ff6",
     "rq100_build.py": "652404b17233038cf7f2c3a41802a87c04e257b56b73e66f304d353309578700",
