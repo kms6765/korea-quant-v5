@@ -3,6 +3,7 @@ import json, os, tempfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
+import numpy as np
 import exchange_calendars as xc
 from data_fetcher import fetch_naver_ohlcv, http_get
 from backtest_research import valid_bars
@@ -32,20 +33,61 @@ def index(symbol):
     dates=pd.to_datetime(r['timestamp'],unit='s',utc=True).tz_convert('Asia/Seoul').strftime('%Y-%m-%d')
     return pd.Series(r['indicators']['quote'][0]['close'],index=dates,dtype=float).sort_index()
 
+def checked_indices(idx, dates, day):
+    # 60 published sessions + 20 daily returns + 5-session momentum lag.
+    idx=idx.reindex(dates).copy()
+    idx=idx.where(np.isfinite(idx) & idx.gt(0))
+    for name in idx:
+        recent=idx[name].tail(85)
+        gaps=recent.index[recent.isna()]
+        if gaps.empty:
+            continue
+        print("INDEX_GAPS",name,",".join(gaps))
+        if name not in ("KOSPI","KOSDAQ"):
+            continue
+        frame=fetch_naver_ohlcv(name,300)
+        if frame is None or "종가" not in frame:
+            continue
+        alt=frame["종가"].copy()
+        alt.index=alt.index.strftime("%Y-%m-%d")
+        alt=alt.reindex(recent.index)
+        alt=alt.where(np.isfinite(alt) & alt.gt(0))
+        # Accept points or hundredths only after checking shared closing prices.
+        ratio=(alt/recent).dropna()
+        if len(ratio)<10:
+            continue
+        scale=next((v for v in (1,100) if ((ratio/v-1).abs()<=0.0005).all()),None)
+        if scale is None:
+            print("INDEX_SOURCE_MISMATCH",name)
+            continue
+        fill=alt.loc[gaps].dropna()/scale
+        if not fill.empty:
+            idx.loc[fill.index,name]=fill
+            print("INDEX_RECOVERED",name,"NAVER",",".join(fill.index))
+    # Never infer returns across a gap. Require full data for today's phase.
+    bad=[f"{name} {d}" for name in idx for d in idx.tail(26).index[idx[name].tail(26).isna()]]
+    if day not in idx.index or bad:
+        raise ValueError("index coverage insufficient for "+day+": "+", ".join(bad))
+    for name in idx:
+        missing=idx[name].tail(85).dropna().index
+        gaps=idx.tail(85).index.difference(missing)
+        if len(gaps):
+            print("::warning::Historical phase may be unavailable:",name,",".join(gaps))
+    return idx
+
 def build(universe,bars,idx,day,cal):
     codes={u[1] for u in universe}; 
     if set(bars)!=codes:raise ValueError('universe mismatch')
-    dates=cal.sessions_in_range(max(str(idx.index.min()),str(min(f.index.min() for f in bars.values()))),day).strftime('%Y-%m-%d')
+    dates=cal.sessions_in_range(str(min(f.index.min() for f in bars.values())),day).strftime('%Y-%m-%d')
     from rq100 import CLOSED, annotate
     dates=dates[~dates.isin(CLOSED)]
-    idx=idx.reindex(dates)
-    if day not in idx.index or not idx.loc[day].gt(0).all():raise ValueError("latest index missing")
-    # Calendar may include exceptional holidays absent from both index feeds.
-    # Preserve other missing sessions so price gaps cannot be bridged.
-    if len(dates)<145 or not idx.tail(145).gt(0).all().all():raise ValueError('index coverage insufficient')
+    if len(dates)<145:
+        raise ValueError(f"stock history too short: {len(dates)} sessions, need 145")
+    idx=checked_indices(idx,dates,day)
     clean={k:f.reindex(dates) for k,f in bars.items()}; clean={k:f.where(valid_bars(f)) for k,f in clean.items()}
     missing=[k for k,f in clean.items() if not f.close.tail(145).notna().all()]
-    if any(not f.close.tail(1).notna().all() for f in clean.values()):raise ValueError("latest stock bar missing")
+    invalid=[k for k in missing if pd.isna(clean[k].close.iloc[-1])]
+    if invalid:raise ValueError("latest stock bar missing "+day+": "+",".join(invalid))
     if missing:print("Watch history insufficient:", ",".join(missing))
     rot=rotation(clean,{u[1]:u[0] for u in universe},idx)
     w=watch(clean,{u[1]:(u[3],u[0]) for u in universe},day)
