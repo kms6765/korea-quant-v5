@@ -13,11 +13,14 @@ def render(st):
         st.error('연구 데이터 확인 필요: '+str(e)); return
     import json
     live={}
+    observations={}
     for path in sorted((root/'live').glob('*.json')):
         try:
             obj=json.loads(path.read_text(encoding='utf-8')); d=obj['date']; rr=pd.DataFrame(obj['rotation']); ww=pd.DataFrame(obj['watch'])
             if path.stem!=d or len(ww)!=obj['count'] or not required<=set(rr) or rr.date.max()!=d or rr.duplicated(['date','sector']).any():raise ValueError('snapshot mismatch')
             live[d]=(rr,ww)
+            if d>r.date.max() and isinstance(obj.get('observations'),list):
+                observations[d]=[row for row in obj['observations'] if isinstance(row,dict) and row.get('date')==d and 'code' in row]
         except (OSError,ValueError,KeyError,TypeError) as e:st.warning('자동 갱신 파일 제외: '+path.name+' '+str(e))
     from rq100 import overview,show_candidates,show_holds,CLOSED
     archive_end=r.date.max()
@@ -39,6 +42,11 @@ def render(st):
     for col,phase in zip(cols,['주도','회복','둔화']):col.metric(phase+' 섹터',int(today.phase.eq(phase).sum()))
     if '2026-12-14'<day<=archive_end:
         st.caption('12월 14일 이후 복원 구간의 상대강도와 단계는 12월 22일 저장 스냅샷으로 보완했습니다.')
+    from rq228 import render as render_observations
+    try:
+        render_observations(st,root,hist,n,observations)
+    except (OSError,ValueError,KeyError,TypeError) as exc:
+        st.warning('주도 이력 표시 오류 · '+str(exc))
     overview(st,hist)
     st.subheader('종목별 눌림 관찰')
     if day<=archive_end:

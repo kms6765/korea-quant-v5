@@ -29,6 +29,8 @@ def build(archive,asof,root):
     s=pd.concat([s.drop(columns=['미국동시강세','시장국면']),last],ignore_index=True)
     idx=pd.read_csv(root.parent/'indices.csv').pivot(index='Date',columns='market',values='Close')
     rot=rotation(bars,sectors,idx)
+    from rq228 import stock_history
+    stock_history(bars,meta,rot).to_csv(root/'rq228.csv.gz',index=False)
     snapshot=root/'live'/'2026-12-22.json'
     if snapshot.exists():
         saved=pd.DataFrame(json.loads(snapshot.read_text(encoding='utf-8'))['rotation'])

@@ -1,0 +1,121 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>섹터 순환매 · 5일 수익률과 주도 이력</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:1550px;padding:12px;color:#192d42;background:#fff;font:13px/1.5 system-ui,"Malgun Gothic",sans-serif;font-variant-numeric:tabular-nums}
+header,.line{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+h1,h2{font-size:18px;letter-spacing:-.6px;margin:0}h1{font-size:16px}p{margin:6px 0;color:#4b6478}small{font-size:12px;color:#51687c}
+select,button{font:inherit;cursor:pointer;border:1px solid #ccd9e4;border-radius:6px;background:white;color:#213d53;padding:5px 10px}
+button:hover,button:focus-visible{outline:2px solid #008374;outline-offset:-2px}
+.bar{display:inline-block;width:94px;height:9px;background:linear-gradient(90deg,#2863ad,#eee,#c63d3d);border-radius:5px;margin:0 5px}
+.scroll{overflow:auto;border:1px solid #dce5ed;border-radius:9px}
+table{width:100%;border-spacing:0;white-space:nowrap;text-align:center}
+th{background:#f3f7fb;color:#425e76;font-size:12px}th,td{padding:6px 9px}
+tr+tr td{border-top:1px solid #e9eff4}
+#map th,#map td{padding:0;height:23px;border:0}
+#map thead th{height:27px;font-size:10px;letter-spacing:-.4px}
+#map button{border:0;border-radius:0;padding:0;width:100%;min-width:22px;height:23px;font: bold 15px Arial,sans-serif}
+#map th:first-child,#stocks :is(th,td):first-child{position:sticky;left:0;z-index:1;text-align:left;padding:0 7px}
+#map th:first-child{min-width:119px}#map th:last-child{padding:0 7px;min-width:78px}
+#map tr.chosen th{background:#d7f2ed;color:#075c56}
+#map .active{box-shadow:inset 0 0 0 2px #102637,inset 0 0 0 3px white}
+#map .hot{color:#006659;font-weight:750;background:#edf8f5}
+#stats{margin:13px 0 5px}#tag{border-radius:5px;background:#e4f6ef;color:#0c6153;padding:4px 9px}
+#chart{display:block;width:100%;height:85px;background:#f6fafc;border-radius:7px}
+#stocks th button{background:transparent;border:0;font-weight:600;color:inherit;padding:0}
+#stocks td:first-child{background:white;font-weight:600}
+#stocks tr:hover td{background:#eff9f7}#stocks td{padding:5px 8px}
+#stocks td small{font-size:11px;font-weight:400}
+.up{color:#af3133}.down{color:#1b589c}
+#hint{min-height:20px;color:#244c68}#hint,#info{font-size:12px}
+details{margin:8px 0}summary{color:#135d76;cursor:pointer}
+@media(max-width:600px){body{padding:5px}#map th:first-child{min-width:100px;font-size:11px}#map th:last-child{font-size:11px}}
+</style>
+<header><h1>섹터별 5일 수익률</h1><small>−11.18% <i class="bar"></i> +11.18%　 ↗ 상승　→ 횡보　↘ 하락</small>
+<div><select id="when" aria-label="분석 날짜"></select> <select id="filter" aria-label="패턴 필터"><option value="">전체 섹터</option><option>과매도</option><option>상승 재개</option><option>초기 반등</option><option>상승 가속</option></select> <button id="reset">최근일</button></div></header>
+<p id="hint" aria-live="polite"></p>
+<div class="scroll" id="wrap"><table id="map"></table></div>
+<div class="line" id="stats"><h2 id="title"></h2><b id="tag"></b><span id="statsText"></span></div>
+<svg id="chart" viewBox="0 0 800 85" preserveAspectRatio="none" role="img" aria-label="선택일까지 섹터 일간 수익률을 누적한 상대 가격"></svg>
+<p id="info"></p>
+<div class="scroll"><table id="stocks"></table></div>
+<details><summary>산식 및 패턴 해석</summary>
+<p>5일 수익률의 경계는 −11.18, −5, −1, +1, +5, +11.18%입니다. 2일 수익률이 ±1% 이내면 횡보입니다. 색상과 방향이 모두 맞는 경우에만 패턴이 표시됩니다.</p>
+<p>과매도는 파랑↘에서 진한 파랑↘, 상승 재개는 빨강→에서 빨강↗, 초기 반등은 파랑↗ 유지, 상승 가속은 흰색↗에서 빨강↗입니다. 패턴은 관찰용입니다.</p>
+<p>기존 순위는 5거래일 전까지의 20일 수익률 순위입니다. 주도 횟수는 최근 5일을 제외한 120거래일을 5일씩 나눠 섹터 상승과 종목 1위가 겹친 횟수입니다. 가중치는 120일 반감기 기준 참고값입니다.</p>
+<p>이력은 선택일 5~124거래일 전을 봅니다. 거래대금은 종가×거래량으로 추정하며 직전 20일 평균과 비교합니다. 3배 양봉은 시가와 전일 종가를 모두 넘긴 경우, 장대양봉은 시가 대비 5% 이상 상승한 경우입니다. 없음은 사건 미발생, —는 자료 부족입니다.</p></details>
+<script>
+const D=/*DATA*/null, $=id=>document.getElementById(id), dates=D.dates, last=dates.length-1;
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+let sector='',day=last,sort='wins',asc=false;
+const pct=x=>x==null?'—':(x>0?'+':'')+x.toFixed(2)+'%';
+function paint(x){
+ if(x==null)return 'background:white';
+ let u=Math.min(1,Math.abs(x)/(5*Math.sqrt(5))),end=x<0?[40,99,173]:[198,61,61];
+ return 'background:rgb('+end.map(a=>Math.round(238+(a-238)*u)).join(',')+');color:'+(u>.67?'white':'#102637')
+}
+function label(s,i){let [r,m,state]=D.cells[s][i];return dates[i]+'　'+s+'　'+state+'　5일 '+pct(r)+'　2일 '+pct(m)}
+function fillDates(){
+ $('when').innerHTML=dates.map((d,i)=>{
+ const n=Object.values(D.cells).filter(a=>a[i][3]&&(!$('filter').value||a[i][3]===$('filter').value)).length;
+ return '<option value="'+i+'">'+esc(d)+(n?' · '+n+'건':'')+'</option>'
+ }).reverse().join('');
+ $('when').value=day
+}
+function draw(){
+ const key=$('filter').value;
+ let list=Object.keys(D.cells).filter(s=>!key||D.cells[s][day][3]===key).sort((a,b)=>Number(!!D.cells[b][day][3])-Number(!!D.cells[a][day][3])||(D.cells[b][day][0]??-999)-(D.cells[a][day][0]??-999));
+ fillDates(); if(!list.includes(sector))sector=list[0];
+ $('map').innerHTML='<thead><tr><th>섹터</th>'+dates.map((d,i)=>'<th title="'+d+'">'+(dates.length<24?d.slice(5).replace('-','/'):i===0||d.slice(5,7)!==dates[i-1].slice(5,7)?d.slice(5,7)+'월':d.slice(8))+'</th>').join('')+'<th>'+dates[day].slice(5)+' 패턴</th></tr></thead><tbody>'+list.map((s,j)=>'<tr><th>'+esc(s)+'</th>'+D.cells[s].map(([r,m,st],i)=>'<td><button data-i="'+i+'" data-j="'+j+'" aria-label="'+esc(label(s,i))+'" style="'+paint(r)+'">'+(st.slice(-1)||'')+'</button></td>').join('')+'<th class="'+(D.cells[s][day][3]?'hot':'')+'">'+(D.cells[s][day][3]||'·')+'</th></tr>').join('')+'</tbody>';
+ $('wrap').scrollLeft=$('wrap').scrollWidth;
+ $('map').querySelectorAll('button').forEach(b=>{
+  const i=+b.dataset.i,s=list[+b.dataset.j];
+  b.onmouseenter=b.onfocus=()=>$('hint').textContent=label(s,i);
+  b.onclick=()=>{
+   if(i===day){sector=s;detail(list);return}
+   const offset=$('wrap').scrollLeft;
+   day=i;sector=s;$('filter').value='';draw();$('wrap').scrollLeft=offset
+  };
+ });
+ detail(list)
+}
+function detail(list){
+ const ok=!!sector;
+ for(let id of ['stats','chart','stocks','info'])$(id).style.display=ok?'':'none';
+ if(!ok){$('hint').textContent=dates[day]+' 기준 해당 패턴이 없습니다. 전체 섹터를 선택하세요.';return}
+ $('map').querySelectorAll('.chosen,.active').forEach(b=>b.classList.remove('chosen','active'));
+ let b=$('map').querySelector('[data-j="'+list.indexOf(sector)+'"][data-i="'+day+'"]');
+ b.classList.add('active');b.closest('tr').classList.add('chosen');
+ const a=D.cells[sector], [r,m,st,pat]=a[day];
+ $('hint').textContent=label(sector,day);
+ $('title').textContent=sector+'  ·  '+dates[day];
+ $('tag').textContent=pat||'패턴 없음';
+ $('statsText').textContent=(a[day-1]?.[2]||'')+'  ›  '+(st||'자료 부족')+'　5일 '+pct(r)+'　2일 '+pct(m);
+ let points=[100];
+ for(let i=1;i<=day;i++){let v=a[i][4];if(v==null)points=[100];else points.push(points.at(-1)*(1+v/100))}
+ let lo=Math.min(...points),hi=Math.max(...points),y=v=>75-65*(v-lo)/(hi-lo||1);
+ let path=points.map((v,i)=>(i?'L':'M')+(6+788*i/Math.max(points.length-1,1))+','+y(v)).join(' ');
+ $('chart').innerHTML='<path d="M6 '+y(100)+'H794" stroke="#bacbd5" stroke-dasharray="4 4"/><path d="'+path+'" fill="none" stroke="#087c79" stroke-width="2.4" vector-effect="non-scaling-stroke"/>';
+ $('info').textContent='섹터 가격 흐름 · '+dates[day-points.length+1]+' = 100  →  '+points.at(-1).toFixed(2)+'　 |　종목 표 제목을 누르면 정렬됩니다. 이력은 거래일 기준입니다.';
+ stocks()
+}
+function stocks(){
+ let items=D.stocks.filter(x=>x.date===dates[day]&&x.sector===sector);
+ if(!items.length){$('stocks').innerHTML='<tr><td>선택일의 종목 이력이 저장되지 않았습니다.</td></tr>';return}
+ const cols={name:'종목',r:'5일',m:'2일 방향',prior:'기존 순위',wins:'주도 횟수',weight:'가중치',amount:'대금 5배',bull:'3배 양봉',candle:'장대양봉'};
+ const age=['amount','bull','candle'];
+ function value(x,k){let v=x[k];return v==null||(age.includes(k)&&v<0)?null:v}
+ items.sort((a,b)=>{let x=value(a,sort),y=value(b,sort);return x==null?Number(y!=null):y==null?-1:(asc?1:-1)*(sort==='name'?x.localeCompare(y):x-y)});
+ function fmt(x,k){let v=x[k];if(v==null)return k==='wins'?'— ('+esc(x.valid)+'/24)':'—';
+ if(age.includes(k))return v<0?'없음':esc(v)+'일 전';
+ if(k==='name')return esc(v)+' <small>'+esc(x.code)+'</small>';
+ if(k==='weight')return v.toFixed(2);
+ if(k==='r'||k==='m')return '<span class="'+(v>0?'up':'down')+'">'+(k==='m'?(v>1?'↗ ':v< -1?'↘ ':'→ '):'')+pct(v)+'</span>';
+ return esc(v)+(k==='wins'?'회':'위')}
+ $('stocks').innerHTML='<tr>'+Object.entries(cols).map(([k,v])=>'<th><button data-sort="'+k+'">'+v+(sort===k?(asc?' ↑':' ↓'):'')+'</button></th>').join('')+'</tr>'+items.map(x=>'<tr>'+Object.keys(cols).map(k=>'<td>'+fmt(x,k)+'</td>').join('')+'</tr>').join('');
+ $('stocks').querySelectorAll('button').forEach(b=>b.onclick=()=>{let k=b.dataset.sort;asc=sort===k?!asc:age.includes(k)||k==='prior'||k==='name';sort=k;stocks()});
+}
+$('when').onchange=()=>{day=+$('when').value;sector='';draw();const b=$('map').querySelector('.active');if(b)$('wrap').scrollLeft=b.offsetLeft-$('wrap').clientWidth/2};
+$('filter').onchange=()=>{draw()};
+$('reset').onclick=()=>{day=last;$('filter').value='';draw()};
+draw()
+</script></html>

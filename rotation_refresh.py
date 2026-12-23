@@ -47,12 +47,18 @@ def build(universe,bars,idx,day,cal):
     rot=rotation(clean,{u[1]:u[0] for u in universe},idx)
     w=watch(clean,{u[1]:(u[3],u[0]) for u in universe},day)
     if w.empty:w=pd.DataFrame(columns=['종목코드','종목명','섹터','신호일','ATR'])
-    return rot,annotate(w,clean,{u[1]:u[0] for u in universe})
+    result=annotate(w,clean,{u[1]:u[0] for u in universe})
+    from rq228 import stock_history
+    history=stock_history({k:v.tail(145) for k,v in clean.items()},
+                          {u[1]:(u[3],u[0]) for u in universe},rot)
+    result.attrs['observations']=json.loads(history[history.date==day].to_json(orient='records'))
+    return rot,result
 
 def publish(root,day,rot,w):
     # Single atomic JSON snapshot, historical backtest files untouched.
     target=root/'live'; target.mkdir(exist_ok=True)
     payload={'date':day,'count':len(w),'rotation':json.loads(rot.groupby('sector',sort=False).tail(60).to_json(orient='records')),'watch':json.loads(w.to_json(orient='records'))}
+    payload['observations']=w.attrs.get('observations',[])
     dest=target/(day+'.json')
     if dest.exists():print('Already published',day);return
     fd,tmp=tempfile.mkstemp(dir=target); os.close(fd)

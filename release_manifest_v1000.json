@@ -38,9 +38,11 @@
     "archive_view.py": "22182130b2ce62c9c49d99ccf010c12ad37e96764df4f8f51e3fa09b2e82348b",
     "candidate_monitor.py": "d7adaf9aac43b89acdde7f083ce755387ec858e2eacfca5f816a15f4d81733ed",
     "ledger_compact.py": "6fe3f8e78781d806a73ab0cb35c2ff51bb334a0424ddece77260625c31f54e1d",
-    "rotation_refresh.py": "28bba65f76fa2e68a5e96bdc6c9f9925e4dbe3a59d30dc43f1d43a4c4346a73b",
-    "rotation_view.py": "3f00364f7f95ff86f2419c3dfab0244187b577e5f5e150d332499554f97ec33d",
+    "rotation_refresh.py": "86beee85adc0cc9c85d32f2d0532a9ddc5a17fa1962ba24ce8f6f392020e1160",
+    "rotation_view.py": "7d82895bd0713eb8fddf72156df69b8ab5fbc5c0c43566b85dad54ddb985539b",
     "rq100.py": "785be3907401d9afc6374e45e5be39f5619622e7c55da534171c4731661e4ff6",
-    "rq100_build.py": "ff697ba5f1bbedf7202b9956af49133adedcadb518093f9458ea75b978f1c4e4"
+    "rq100_build.py": "652404b17233038cf7f2c3a41802a87c04e257b56b73e66f304d353309578700",
+    "rq228.py": "076d2a5cd5c60cf6f937536e0b16547dff7e93066fe59a8a6554f932b55403e1",
+    "rq228.html": "364bcb75318c17bf0e9193d3eea17186fd6e37c546a2f0801dad5b6c9de5eb95"
   }
 }
