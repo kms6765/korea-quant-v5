@@ -65,6 +65,8 @@ def build_inputs(ohlcv,regime_calendar,etf_pairs,asof):
     for k in FIELDS:f[k]=pd.to_numeric(f[k],errors="coerce")
     now=utc(asof); cal=xc.get_calendar("XKRX")
     sched=cal.schedule.loc[f.date.min():f.date.max()]
+    from rq100 import CLOSED
+    sched=sched[~sched.index.strftime("%Y-%m-%d").isin(CLOSED)]
     sched=sched[pd.to_datetime(sched.close,utc=True)<=now]
     days=list(sched.index.strftime("%Y-%m-%d"))
     if len(days)<150:raise ValueError("completed sessions fewer than 150")

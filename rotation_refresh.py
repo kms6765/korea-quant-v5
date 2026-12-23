@@ -33,10 +33,12 @@ def build(universe,bars,idx,day,cal):
     codes={u[1] for u in universe}; 
     if set(bars)!=codes:raise ValueError('universe mismatch')
     dates=cal.sessions_in_range(max(str(idx.index.min()),str(min(f.index.min() for f in bars.values()))),day).strftime('%Y-%m-%d')
+    from rq100 import CLOSED, annotate
+    dates=dates[~dates.isin(CLOSED)]
     idx=idx.reindex(dates)
     if day not in idx.index or not idx.loc[day].gt(0).all():raise ValueError("latest index missing")
     # Calendar may include exceptional holidays absent from both index feeds.
-    idx=idx.dropna(how="all"); dates=idx.index
+    # Preserve other missing sessions so price gaps cannot be bridged.
     if len(dates)<145 or not idx.tail(145).gt(0).all().all():raise ValueError('index coverage insufficient')
     clean={k:f.reindex(dates) for k,f in bars.items()}; clean={k:f.where(valid_bars(f)) for k,f in clean.items()}
     missing=[k for k,f in clean.items() if not f.close.tail(145).notna().all()]
@@ -45,7 +47,7 @@ def build(universe,bars,idx,day,cal):
     rot=rotation(clean,{u[1]:u[0] for u in universe},idx)
     w=watch(clean,{u[1]:(u[3],u[0]) for u in universe},day)
     if w.empty:w=pd.DataFrame(columns=['종목코드','종목명','섹터','신호일','ATR'])
-    return rot,w
+    return rot,annotate(w,clean,{u[1]:u[0] for u in universe})
 
 def publish(root,day,rot,w):
     # Single atomic JSON snapshot, historical backtest files untouched.
