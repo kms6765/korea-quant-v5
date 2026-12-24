@@ -24,13 +24,21 @@ jobs:
       - run: python -c "from release_contract import verify_disk; verify_disk()"
       - run: python rotation_refresh.py
       - run: python rotation_plus_refresh.py
-      - run: python rotation_paper_refresh.py
-      - name: Publish only independent snapshot
+      - name: Publish rotation and plus before paper
         run: |
           git add rotation_data/live/ rotation_data/plus/
-          if [ -d rotation_data/paper ]; then git add rotation_data/paper/; fi
           if git diff --cached --quiet; then exit 0; fi
           git config user.name 'rotation-refresh[bot]'
           git config user.email 'rotation-refresh[bot]@users.noreply.github.com'
           git commit -m 'Update independent plus snapshot'
+          bash publish_rotation.sh
+      - run: python rotation_paper_refresh.py
+      - name: Publish paper snapshot
+        run: |
+          if [ ! -d rotation_data/paper ]; then exit 0; fi
+          git add rotation_data/paper/
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'rotation-refresh[bot]'
+          git config user.email 'rotation-refresh[bot]@users.noreply.github.com'
+          git commit -m 'Update independent paper snapshot'
           bash publish_rotation.sh
