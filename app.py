@@ -435,7 +435,7 @@ with col_btn2:
         st.session_state.pop("quant_news_display_101",None)
         st.rerun()
 
-view_key=(RELEASE,tuple(universe))
+view_key=(RELEASE,tuple(universe),"US-R2")
 archive_mode=ledger_remote and ledger_authorized and st.session_state.get("quant_view_mode","archive")!="live"
 archive_path=None
 if ledger_remote and not ledger_authorized:
@@ -683,6 +683,7 @@ if tab_home.open:
         st.caption(f"시장 국면(연구): {rc.get('시장국면','미산정')} · 전일 확정 기준 {rc.get('판정기준일') or '미확인'} · 실제 배점 미반영")
         kr_days=df_kr.get('기준일',pd.Series(dtype=str)).dropna().astype(str)
         st.caption(f"국내 확정 일봉: {kr_days.max() if len(kr_days) else '미확인'} · 장중 가격 아님")
+        st.caption("US-R2 · "+("저장 결과 조회 · 최신 계산은 전체 시세·연구 재스캔" if archive_mode else "전체 스캔 결과"))
         freshness=data.get('us_freshness',[])
         fresh_count=sum(r.get('최신성상태')=='최신 확정 종가 확보' for r in freshness)
         st.caption(f"미국 필요 종가: {data.get('us_expected_close') or '미확인'} · 일봉/분봉 기반 {fresh_count}/{len(freshness)} · 실제 배점 {actual}/{len(df_all)}")
@@ -700,15 +701,27 @@ if tab_home.open:
             st.warning('미국 공급원 일봉/분봉 일부 미확보 · 마감시세 보완 점수는 현재 관심 분석 전용 · 상세는 데이터 상태')
         us_valid=home_sectors.dropna(subset=["미국 /12"]).sort_values("미국 /12",ascending=False)
         kr_valid=home_sectors.dropna(subset=["국내 /8"]).sort_values("국내 /8",ascending=False)
+        reference=pd.DataFrame()
+        if us_valid.empty:
+            from us_archive_repair import reference_scores
+            scores=reference_scores(data.get("us_expected_close"))
+            if scores:
+                reference=pd.DataFrame(list(scores.items()),columns=["섹터","참고 /8"]).sort_values("참고 /8",ascending=False)
         k1,k2,k3=st.columns(3)
         k1.metric("시장 체력",f"{ma20_pct:.0f}%" if _safe_float(ma20_pct) is not None else "미확인",help="추적 종목의 20일선 상회 비율")
-        k2.metric("미국 산업 1위",str(us_valid.iloc[0]["섹터"]) if not us_valid.empty else "미확인")
+        if not reference.empty:
+            k2.metric("미국 산업 1위 · 참고",reference.iloc[0]["섹터"])
+        else:
+            k2.metric("미국 산업 1위",str(us_valid.iloc[0]["섹터"]) if not us_valid.empty else "미확인")
         k3.metric("진입 조건 통과",f"{len(ready)}/{len(df_kr)}")
         st.markdown("#### 섹터 흐름")
         left,right=st.columns(2)
         with left:
-            st.caption("미국 산업 배점 상위 3")
-            if us_valid.empty:
+            st.caption("미국 산업 배점 상위 3" if reference.empty else "미국 추세·확산 상위 3 · 참고용")
+            if not reference.empty:
+                st.dataframe(reference.head(3),hide_index=True,use_container_width=True)
+                st.caption(f"US-R2 · {data.get('us_expected_close')} 복구 자료 · 8점 기준 · 시차 제외 · 종목 점수 미반영")
+            elif us_valid.empty:
                 st.info("미국 배점 미산정 · 관리 → 데이터 진단·백업에서 SPY와 대표기업의 최근 종가를 확인하세요.")
             else:
                 st.dataframe(us_valid.reindex(columns=["섹터","미국 /12","미국 배점 품질"]).head(3),hide_index=True,use_container_width=True)

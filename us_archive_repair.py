@@ -89,9 +89,47 @@ def restore(histories, quotes, asof, load):
     return count
 
 
+def market_cache():
+    from pathlib import Path
+    return json.loads(Path(__file__).with_name('us_daily_cache.json').read_text(encoding='utf-8'))
+
+
+def cached_prior(end):
+    data=market_cache()
+    if end!=utc(data['end']):
+        return [],{}
+    prior=utc(data['prior'])
+    rows=[]
+    returns={}
+    for sym,(price,adj) in data['prices'].items():
+        rows.append({'티커':sym,'수집미국확정종가':fmt(prior),
+            '원본마지막봉일':str(prior.tz_convert('America/New_York').date()),
+            '원본최신일봉종가':price,'원본최신수정종가':adj})
+        returns[sym]=[{'index':t,'value':v} for t,v in data['series'][sym] if utc(t)<=prior]
+    return rows,returns
+
+
+def reference_scores(expected):
+    # Display only. Never feed this reference into ranking, orders, or research.
+    from linkage_engine import _build_us_sector_basket_series
+    from universe import US_SECTOR_CONFIG
+    from freshness import sector_reference
+    data=market_cache()
+    end=utc(data['end'])
+    if fmt(end)!=expected:
+        return {}
+    hist={k:pd.Series([v for t,v in seq],index=pd.to_datetime([t for t,v in seq],utc=True))
+          for k,seq in data['series'].items()}
+    scores={}
+    for sector in US_SECTOR_CONFIG:
+        panel,_=_build_us_sector_basket_series(sector,hist)
+        info=sector_reference(panel,end)
+        if info['미국참고종가시각']==expected and info['미국참고기초배점8'] is not None:
+            scores[sector]=info['미국참고기초배점8']
+    return scores
+
+
 def recover_scan(histories, quotes, asof, universe, cfg):
-    if not cfg or not cfg.get('QUANT_SUPABASE_URL') or not cfg.get('QUANT_SUPABASE_KEY'):
-        return 0
     def load(end):
         from research_archive import Remote
         remote=Remote(cfg['QUANT_SUPABASE_URL'],cfg['QUANT_SUPABASE_KEY'])
@@ -99,10 +137,49 @@ def recover_scan(histories, quotes, asof, universe, cfg):
             return load_prior(remote, universe, end)
         finally:
             remote.session.close()
-    try:
-        n=restore(histories,quotes,asof,load)
-        print('US_ARCHIVE_RECOVERED',n)
-        return n
-    except Exception as exc:
-        print('US_ARCHIVE_UNAVAILABLE',type(exc).__name__)
-        return 0
+    count=0
+    for label,source in [('CACHE',cached_prior),('ARCHIVE',load)]:
+        if label=='ARCHIVE' and not (cfg and cfg.get('QUANT_SUPABASE_URL') and cfg.get('QUANT_SUPABASE_KEY')):
+            continue
+        try:
+            n=restore(histories,quotes,asof,source)
+            count+=n
+            print('US_RECOVERY',label,n)
+        except Exception as exc:
+            print('US_RECOVERY_UNAVAILABLE',label,type(exc).__name__)
+    return count
+
+
+def retry_previous(sym,history,quote,obs,result,end):
+    from data_fetcher import _parse_us_history_from_result
+    from us_close_repair import daily_observation
+    if (result.get('meta') or {}).get('symbol')!=sym:
+        return False
+    cal=xc.get_calendar('XNYS')
+    prior=cal.session_close(cal.previous_session(pd.Timestamp(end.tz_convert('America/New_York').date())))
+    anchor=cal.session_close(cal.previous_session(pd.Timestamp(prior.tz_convert('America/New_York').date())))
+    if anchor not in history or prior in history or end in history:
+        return False
+    old=daily_observation(result,prior,events_requested=True)
+    if old.get('원본마지막봉일')!=str(prior.tz_convert('America/New_York').date()):
+        return False
+    prices=[_number(r.get('원본최신일봉종가')) for r in (old,obs)]
+    if any(v is None for v in prices) or not all(_matches(p,_number(r.get('원본최신수정종가'))) for p,r in zip(prices,(old,obs))):
+        return False
+    if not _matches(prices[1],obs.get('마감시세원본')) or not obs.get('마감시세확인'):
+        return False
+    if obs.get('_meta_previous') is not None and not _matches(prices[0],obs['_meta_previous']):
+        return False
+    r=_parse_us_history_from_result(result)
+    if anchor not in r or prior not in r or not math.isclose(r.loc[anchor],history.loc[anchor],abs_tol=0.0001):
+        return False
+    if not math.isfinite(r.loc[prior]) or r.loc[prior]<=-100:
+        return False
+    value=(prices[1]/prices[0]-1)*100
+    history.loc[prior]=r.loc[prior]
+    history.loc[end]=value
+    history.sort_index(inplace=True)
+    quote.update({'등락률_%':round(value,2),'이력재수집상태':'직전 거래일 단독 보완 성공',
+                  '일봉수익률출처':'직전일 별도 조회 + 당일 일봉·마감시세 대조',
+                  '최신누락상세':fmt(prior)+' 직전 거래일 단독 조회 성공'})
+    return True

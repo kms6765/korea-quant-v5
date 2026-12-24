@@ -302,9 +302,12 @@ def fetch_us_chart_bundle(item: tuple) -> tuple[dict, pd.Series]:
     def get(host, span):
         nonlocal volume_obs
         url=f"https://{host}.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&"
-        if span=='explicit':
+        if span in ('explicit','prior'):
             # Do not rely on a relative range/cache boundary at the end of the US day.
             p1=int((expected-pd.Timedelta(days=10)).timestamp()); p2=int(now.timestamp())+1
+            if span=='prior':
+                # Exclude the latest NY session so the previous bar is the endpoint.
+                p2=int(expected.tz_convert('America/New_York').normalize().timestamp())
             url+=f'period1={p1}&period2={p2}'
         else: url+=f'range={span}'
         url+='&includePrePost=false&events=div%2Csplits%2CcapitalGains&includeAdjustedClose=true'
@@ -312,6 +315,8 @@ def fetch_us_chart_bundle(item: tuple) -> tuple[dict, pd.Series]:
         response=http_get(url,timeout=(3,7),headers={**headers,'Referer':'https://finance.yahoo.com/','Cache-Control':'no-cache','Pragma':'no-cache'})
         response.raise_for_status()
         result=response.json()['chart']['result'][0]
+        if span=='prior':
+            return result
         if expected is not None:
             if sym in {cfg['etf'][0] for cfg in US_SECTOR_CONFIG.values()}:
                 from etf_strategy import daily_volume_observation
@@ -385,8 +390,16 @@ def fetch_us_chart_bundle(item: tuple) -> tuple[dict, pd.Series]:
             o.get('기업행사조회요청') and not o.get('기업행사주의')
             and o.get('_instrument') in ('ETF','EQUITY') and o.get('마감시세확인')
             and o.get('마감시세원본') == obs.get('마감시세원본')
+            and o.get('원본최신일봉종가') == obs.get('원본최신일봉종가') and o.get('원본최신수정종가') == obs.get('원본최신수정종가')
             and o.get('원본직전일봉종가') is None and o.get('원본직전수정종가') is None
             for o in observations)
+        if quote['보관복구검증'] and latest_valid(history,now)!=expected:
+            try:
+                from us_archive_repair import retry_previous
+                if retry_previous(sym,history,quote,obs,get('query2','prior'),expected):
+                    notes.append('직전 거래일 단독 재수집 성공')
+            except Exception as exc:
+                notes.append('직전일 재시도: '+type(exc).__name__)
         quote['원본응답수']=len(observations)
         quote['수집확인시각']=str(pd.Timestamp.now(tz='UTC').tz_convert(KST))
         quote['원본응답별상태']=' | '.join(f"봉={o['원본마지막봉일']}·일반={o['원본최신일봉종가']}·수정={o['원본최신수정종가']}" for o in observations)

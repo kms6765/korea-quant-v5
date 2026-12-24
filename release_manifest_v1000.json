@@ -1,9 +1,9 @@
 {
   "release": "V10.0.0",
   "files": {
-    "app.py": "72873acff7880bdc7eae17eb8a0964ff6e48314e42831693595054f21eecf650",
+    "app.py": "92c9cb624202a896a80485d4ea38216e53fdfae486a1dd45df75dac5558e3870",
     "backtest_research.py": "402de60ed14934012b905c075e89fd8cc85f13ad149fcaaabad29b7d3f979317",
-    "data_fetcher.py": "04854ba19cb9caa01429959b1eb7bbb8b907e3b66361fc0836c6a4571c3bf8de",
+    "data_fetcher.py": "3e06630236b6574a6599f69890f593893928627e8558ce0b47842ce4dbef0e9c",
     "delay_engine.py": "76b577fc73000b968c9c0286951a739d2c31adad1c2049269a087bda748f859b",
     "entry_review.py": "15228935c29f4952fa22a6c1d485cdf5d7488e3abe94efc8469e525f0659365f",
     "etf_engine.py": "ff615cf15de1b31599ec2efdc360fade14c2f4c13d88b9a05731b4f7430c065b",
@@ -44,6 +44,8 @@
     "rq100_build.py": "652404b17233038cf7f2c3a41802a87c04e257b56b73e66f304d353309578700",
     "rq228.py": "076d2a5cd5c60cf6f937536e0b16547dff7e93066fe59a8a6554f932b55403e1",
     "rq228.html": "364bcb75318c17bf0e9193d3eea17186fd6e37c546a2f0801dad5b6c9de5eb95",
-    "us_archive_repair.py": "6f0c8b208e5b5f05a1ce7c8a45b4003f17752388e85f5a6b46d5a0a14bc9f0a2"
+    "us_archive_repair.py": "d8c64d557371ae3abd8f22e8a83085ad75a69d49f69bc850b454a957b7905304",
+    "us_daily_cache.json": "3cb8b1010ed8c146f2dc295d0a7b0c220d1ff71e2e39f6866be6084cf1eec242",
+    "rotation_paper_refresh.py": "8b3bd09febb5dbd96526d326a16679e41c6318fcec2368b1bfc66dd84208c5c1"
   }
 }

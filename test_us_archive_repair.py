@@ -40,3 +40,29 @@ def test_conflicting_history():
     q,h,end,load=inputs()
     load(end)[1]['TEST'][0]['value']=15
     assert restore(h,[q],end,load)==0
+
+def test_reference_date_and_coverage():
+    from us_archive_repair import reference_scores, market_cache
+    expected=fmt(pd.Timestamp(market_cache()['end']))
+    assert len(reference_scores(expected))==19
+    assert not reference_scores('2026-12-25 03:00 KST')
+
+def test_prior_only_request():
+    end=pd.Timestamp('2025-12-23 21:00Z')
+    prior=pd.Timestamp('2025-12-22 21:00Z')
+    anchor=pd.Timestamp('2025-12-19 21:00Z')
+    def response(days,closes):
+        result={'timestamp':[int(t.timestamp()) for t in days],
+          'indicators':{'quote':[{'close':closes}],'adjclose':[{'adjclose':closes}]},
+          'meta':{'symbol':'TEST','regularMarketPrice':102.,'regularMarketTime':int(end.timestamp()),'instrumentType':'EQUITY'}}
+        r=Mock()
+        r.json.return_value={'chart':{'result':[result]}}
+        return r
+    days=[anchor-pd.Timedelta(days=1),anchor,prior]
+    broken=response(days+[end],[98.,99.,None,102.])
+    previous=response(days,[98.,99.,100.])
+    with patch('freshness.expected_us_close',return_value=end),patch('data_fetcher.http_get',side_effect=[broken]*3+[previous]):
+        q,h=fetch_us_chart_bundle(('test','TEST','sample'))
+    assert q['이력재수집상태']=='직전 거래일 단독 보완 성공'
+    assert h.loc[prior]==pytest.approx((100/99-1)*100)
+    assert h.loc[end]==pytest.approx(2)
