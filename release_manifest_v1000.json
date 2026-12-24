@@ -1,9 +1,9 @@
 {
   "release": "V10.0.0",
   "files": {
-    "app.py": "af38b5a40a781b1e983c73979c463380dfa7d9a971b818ca73aa189180a7d96b",
+    "app.py": "72873acff7880bdc7eae17eb8a0964ff6e48314e42831693595054f21eecf650",
     "backtest_research.py": "402de60ed14934012b905c075e89fd8cc85f13ad149fcaaabad29b7d3f979317",
-    "data_fetcher.py": "610f45ccdd56fb8b9aef283392faee4877bbb69c4427fc9f7fd86f86cc87bcaa",
+    "data_fetcher.py": "04854ba19cb9caa01429959b1eb7bbb8b907e3b66361fc0836c6a4571c3bf8de",
     "delay_engine.py": "76b577fc73000b968c9c0286951a739d2c31adad1c2049269a087bda748f859b",
     "entry_review.py": "15228935c29f4952fa22a6c1d485cdf5d7488e3abe94efc8469e525f0659365f",
     "etf_engine.py": "ff615cf15de1b31599ec2efdc360fade14c2f4c13d88b9a05731b4f7430c065b",
@@ -24,12 +24,12 @@
     "regime_research.py": "9b6d134476f798861daf28a5535a3d915eb4962ead5eedea07fa36065e5b3481",
     "release_contract.py": "77f42767aa01055fa10b90ec6ee7eedd9bc0740147372c0d632c4286e8a74b98",
     "requirements.txt": "ae9d301b92c1d4efbe8b83c6ab2aead56c6607279b07b4cf24fdd4a785be6fa1",
-    "scheduled_checkpoint.py": "1317201217b15271710bd997cdcad38f50034f7c3c5c592f4c200328b343c892",
+    "scheduled_checkpoint.py": "a2c957246a087cdecd6102b780cb730b148e8b8c10d90420ef5c0fc126e02626",
     "score_policy.py": "94515e97b0ce8ed8f18554b0417aa7c5919eb602cccd121846ef43ed6710aaf9",
     "scoring_engine.py": "9730bb71a391fed59cc718e5cf9e7449c321e4467415f14a0e3b3384d46d0651",
     "universe.py": "e584e4a4c5544e57d7e4e153a853b9b39e888b901bf84d6ad4f6bf7b8499de66",
     "us_close_repair.py": "d7059b19b5d5c4555c64a008b3b91966cfdb3db1d969e28c89fe09ec171bc051",
-    "v5_cloud_scanner.py": "4b55f562faaa5e44bee3d2225bb55ba5e3b5e0b70b2316bf242585de754449e0",
+    "v5_cloud_scanner.py": "81109904b87ca4e7f48872462e162c8cd55e813654e684304a449abbacd1da36",
     "rank_research.py": "8aa1099bdc356e7973f4fd000992f530c3f539478e7e7c4fc7d05fce93ff68a0",
     "staged_research.py": "9ca5b77a9703ba6768a1ac85e61077e3ad8abb70f86a3cd444b38261092dba29",
     "decision_overview.py": "779c838e01158127f9fdabc4f586692acd144941abd7a316333944ce66e33d99",
@@ -38,11 +38,12 @@
     "archive_view.py": "22182130b2ce62c9c49d99ccf010c12ad37e96764df4f8f51e3fa09b2e82348b",
     "candidate_monitor.py": "d7adaf9aac43b89acdde7f083ce755387ec858e2eacfca5f816a15f4d81733ed",
     "ledger_compact.py": "6fe3f8e78781d806a73ab0cb35c2ff51bb334a0424ddece77260625c31f54e1d",
-    "rotation_refresh.py": "fe2d7a50279ea2664c11447828e196412870d79bb8cf030a92af42a4538787cb",
+    "rotation_refresh.py": "8d9b90fd4021cae2a92dab172b801886435c8d48e9e35e52f7d27b83f771e938",
     "rotation_view.py": "7d82895bd0713eb8fddf72156df69b8ab5fbc5c0c43566b85dad54ddb985539b",
     "rq100.py": "785be3907401d9afc6374e45e5be39f5619622e7c55da534171c4731661e4ff6",
     "rq100_build.py": "652404b17233038cf7f2c3a41802a87c04e257b56b73e66f304d353309578700",
     "rq228.py": "076d2a5cd5c60cf6f937536e0b16547dff7e93066fe59a8a6554f932b55403e1",
-    "rq228.html": "364bcb75318c17bf0e9193d3eea17186fd6e37c546a2f0801dad5b6c9de5eb95"
+    "rq228.html": "364bcb75318c17bf0e9193d3eea17186fd6e37c546a2f0801dad5b6c9de5eb95",
+    "us_archive_repair.py": "6f0c8b208e5b5f05a1ce7c8a45b4003f17752388e85f5a6b46d5a0a14bc9f0a2"
   }
 }

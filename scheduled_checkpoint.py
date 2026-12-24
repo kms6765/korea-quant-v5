@@ -17,7 +17,7 @@ def main():
     remote=research_archive.Remote(cfg['QUANT_SUPABASE_URL'],cfg['QUANT_SUPABASE_KEY'])
     # Archive check is independent: a storage outage must not suppress a paper checkpoint.
     from v5_cloud_scanner import run_cloud_scan, KR_UNIVERSE
-    data=run_cloud_scan(tuple(KR_UNIVERSE));validate_scan(data)
+    data=run_cloud_scan(tuple(KR_UNIVERSE),archive_cfg=cfg);validate_scan(data)
     paper_error=None; committed_at=None
     try:
         rev,state,status=checkpoint(store,data,pd.Timestamp.now(tz='UTC'))

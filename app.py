@@ -99,8 +99,8 @@ def get_cached_news_v1000() -> dict:
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_scan_v1000(universe, news_bundle: dict, release_id: str) -> dict:
-    return run_cloud_scan(universe, news_bundle=news_bundle)
+def get_cached_scan_v1000(universe, news_bundle: dict, release_id: str, archive_url="", _archive_cfg=None) -> dict:
+    return run_cloud_scan(universe, news_bundle=news_bundle, archive_cfg=_archive_cfg)
 
 
 @st.cache_data(ttl=3600, show_spinner=False, max_entries=6)
@@ -486,7 +486,7 @@ else:
         with st.spinner("뉴스 확인 중..."): news_bundle=get_cached_news_v1000()
         news_elapsed=perf_counter()-clock; clock=perf_counter()
         with st.spinner(f"{len(universe)}종목 전체 시세·연구 스캔 중..."):
-            data=get_cached_scan_v1000(universe,news_bundle,RELEASE)
+            data=get_cached_scan_v1000(universe,news_bundle,RELEASE,ledger_cfg.get("QUANT_SUPABASE_URL",""),ledger_cfg)
         scan_elapsed=perf_counter()-clock
         view_snapshot={'key':view_key,'data':data,'news_elapsed':news_elapsed,'scan_elapsed':scan_elapsed}
         st.session_state['quant_view_snapshot']=view_snapshot
@@ -687,8 +687,11 @@ if tab_home.open:
         fresh_count=sum(r.get('최신성상태')=='최신 확정 종가 확보' for r in freshness)
         st.caption(f"미국 필요 종가: {data.get('us_expected_close') or '미확인'} · 일봉/분봉 기반 {fresh_count}/{len(freshness)} · 실제 배점 {actual}/{len(df_all)}")
         recovered=sum('보완 성공' in str(r.get('재수집상태','')) for r in freshness)
-        if recovered:
-            st.caption(f'미국 최신 수익률 중 {recovered}개 보완 수집 · 일봉/분봉 출처는 데이터 상태에서 확인 (공식 거래소 독립 검증 아님)')
+        archive_count=sum(r.get("재수집상태")=="저장 일봉 보완 성공" for r in freshness)
+        if archive_count:
+            st.caption(f"전 거래일 저장 종가로 미국 수익률 {archive_count}개 복구 · 당일 일봉과 마감 시세 대조 완료")
+        if recovered>archive_count:
+            st.caption(f'미국 최신 수익률 중 {recovered-archive_count}개 보완 수집 · 일봉/분봉 출처는 데이터 상태에서 확인 (공식 거래소 독립 검증 아님)')
         close_only=sum(r.get('현재분석수익률출처')=='마감시세 보완 · 일봉 확인 대기' for r in freshness)
         provisional_stocks=int(df_all.get('미국배점품질',pd.Series(dtype=str)).eq('마감시세 보완 · 일봉 확인 대기').mul(df_all.get('미국섹터배점12',pd.Series(index=df_all.index,dtype=float)).notna()).sum())
         if close_only:
@@ -705,7 +708,10 @@ if tab_home.open:
         left,right=st.columns(2)
         with left:
             st.caption("미국 산업 배점 상위 3")
-            st.dataframe(us_valid.reindex(columns=["섹터","미국 /12","미국 배점 품질"]).head(3),hide_index=True,use_container_width=True)
+            if us_valid.empty:
+                st.info("미국 배점 미산정 · 관리 → 데이터 진단·백업에서 SPY와 대표기업의 최근 종가를 확인하세요.")
+            else:
+                st.dataframe(us_valid.reindex(columns=["섹터","미국 /12","미국 배점 품질"]).head(3),hide_index=True,use_container_width=True)
         with right:
             st.caption("국내 섹터 배점 상위 3")
             st.dataframe(kr_valid.reindex(columns=["섹터","국내 /8"]).head(3),hide_index=True,use_container_width=True)

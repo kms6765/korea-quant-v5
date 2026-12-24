@@ -78,7 +78,7 @@ __all__ = [
 ]
 
 
-def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
+def run_cloud_scan(universe=None, news_bundle: dict | None = None, *, archive_cfg=None) -> dict:
     universe = tuple(KR_UNIVERSE if universe is None else universe)
     if not universe:
         raise ValueError("관심종목이 비어 있습니다")
@@ -141,6 +141,8 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None) -> dict:
     if night_row.get("상태") == "OK":
         us_rows = [night_row] + us_rows
 
+    from us_archive_repair import recover_scan
+    recover_scan(histories, us_rows, datetime.now(KST), universe, archive_cfg)
     df_us = pd.DataFrame(us_rows)
     us_chg_map = df_us.set_index("티커")["등락률_%"].to_dict()
     us_price_map = df_us.set_index("티커")["현재가"].to_dict()

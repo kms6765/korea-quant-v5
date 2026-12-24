@@ -380,6 +380,13 @@ def fetch_us_chart_bundle(item: tuple) -> tuple[dict, pd.Series]:
             obs=observations[-1] if observations else {}
             quote['최신누락상세']='해당 없음'
         quote.update({k:v for k,v in obs.items() if not k.startswith('_')})
+        # An archive repair must not bypass a conflicting earlier response.
+        quote['보관복구검증']=len(observations)>=2 and all(
+            o.get('기업행사조회요청') and not o.get('기업행사주의')
+            and o.get('_instrument') in ('ETF','EQUITY') and o.get('마감시세확인')
+            and o.get('마감시세원본') == obs.get('마감시세원본')
+            and o.get('원본직전일봉종가') is None and o.get('원본직전수정종가') is None
+            for o in observations)
         quote['원본응답수']=len(observations)
         quote['수집확인시각']=str(pd.Timestamp.now(tz='UTC').tz_convert(KST))
         quote['원본응답별상태']=' | '.join(f"봉={o['원본마지막봉일']}·일반={o['원본최신일봉종가']}·수정={o['원본최신수정종가']}" for o in observations)
