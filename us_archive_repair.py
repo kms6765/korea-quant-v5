@@ -147,6 +147,10 @@ def recover_scan(histories, quotes, asof, universe, cfg):
             print('US_RECOVERY',label,n)
         except Exception as exc:
             print('US_RECOVERY_UNAVAILABLE',label,type(exc).__name__)
+    try:
+        count+=fill_verified_sessions(histories,quotes,asof)
+    except (ValueError,KeyError,TypeError,OSError,IndexError) as exc:
+        print('US_DAILY_CHECK_FAILED',type(exc).__name__)
     return count
 
 
@@ -183,3 +187,51 @@ def retry_previous(sym,history,quote,obs,result,end):
                   '일봉수익률출처':'직전일 별도 조회 + 당일 일봉·마감시세 대조',
                   '최신누락상세':fmt(prior)+' 직전 거래일 단독 조회 성공'})
     return True
+
+
+def fill_verified_sessions(histories, quotes, asof):
+    """Use the dated daily series only for a matching close with overlapping prices."""
+    data=market_cache()
+    end=expected_us_close(asof)
+    if end!=utc(data['end']):
+        return 0
+    prior=utc(data['prior'])
+    n=0
+    for q in quotes:
+        sym=q.get('티커')
+        if sym not in data['prices'] or sym not in histories:
+            continue
+        h=histories[sym]
+        if h.empty or not h.index.is_unique or end in h.index or q.get('기업행사주의') is not False:
+            continue
+        if not q.get('기업행사조회요청') or not q.get('마감시세확인') or q.get('보관복구검증') is False:
+            continue
+        if not q.get('마감시세시각') or not end<=utc(q['마감시세시각'])<=end+pd.Timedelta(minutes=15):
+            continue
+        if q.get('원본마지막봉일')!=str(end.tz_convert('America/New_York').date()):
+            continue
+        saved={utc(t):float(v) for t,v in data['series'][sym]}
+        if end not in saved or prior not in saved:
+            continue
+        prev=float(data['prices'][sym][0])
+        close=prev*(1+saved[end]/100)
+        if not all(_matches(_number(q.get(k)),close) for k in ('원본최신일봉종가','원본최신수정종가','마감시세원본')):
+            continue
+        if any(q.get(k) is not None and not _matches(_number(q[k]),prev) for k in ('원본직전일봉종가','원본직전수정종가')):
+            continue
+        overlap=sorted(t for t in saved if t in h.index and t<=prior)
+        if len(overlap)<5 or not all(math.isclose(h.loc[t],saved[t],abs_tol=.0001) for t in overlap[-5:]):
+            continue
+        anchor=sorted(saved)[-3]
+        if anchor not in overlap or latest_valid(h,asof) not in (anchor,prior):
+            continue
+        updated=h.copy()
+        if prior not in updated.index:
+            updated.loc[prior]=saved[prior]
+        updated.loc[end]=saved[end]
+        histories[sym]=updated.sort_index()
+        q.update({'등락률_%':round(saved[end],2),'이력재수집상태':'일봉 대조 보완 성공',
+                  '일봉수익률출처':'보관 일봉과 최근 5개 수익률 및 당일 종가 일치',
+                  '최신누락상세':fmt(end)+' 일봉 검증 복구'})
+        n+=1
+    return n

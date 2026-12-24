@@ -435,7 +435,7 @@ with col_btn2:
         st.session_state.pop("quant_news_display_101",None)
         st.rerun()
 
-view_key=(RELEASE,tuple(universe),"US-R2")
+view_key=(RELEASE,tuple(universe),"US-R3")
 archive_mode=ledger_remote and ledger_authorized and st.session_state.get("quant_view_mode","archive")!="live"
 archive_path=None
 if ledger_remote and not ledger_authorized:
@@ -470,6 +470,16 @@ if archive_mode:
             data=load_page(remote_factory,archive['manifest'],page,archive['cache'],target_chart=chart_requested)
             validate_scan(data)
             if data['updated_at']!=archive['manifest']['scan_source']: raise ValueError('scan timestamp mismatch')
+            if page in ('home','flow','target','chart','supply'):
+                from us_score_replay import archive_view_scores,missing_scores
+                if missing_scores(data):
+                    try:
+                        with st.spinner("미국 일봉 대조 및 시차·섹터·종목 점수 재계산 중…"):
+                            data=archive_view_scores(data,archive,remote_factory,universe,ledger_cfg)
+                        st.caption("US-R3 · 저장 원자료로 미국 배점과 종목 통합점수 재계산 · 원본 및 계좌 변경 없음")
+                    except Exception as repair_error:
+                        msg=str(repair_error) if type(repair_error) is ValueError and str(repair_error).startswith(('SPY ','섹터별 ','저장 시각')) else type(repair_error).__name__
+                        st.warning("US-R3 · 저장본 재계산 보류 · "+msg+" · 전체 시세·연구 재스캔으로 새 자료를 확인하세요.")
             st.session_state['quant_archive_view']=archive
         news_elapsed=0.0; scan_elapsed=perf_counter()-clock
         view_only=True
@@ -683,7 +693,7 @@ if tab_home.open:
         st.caption(f"시장 국면(연구): {rc.get('시장국면','미산정')} · 전일 확정 기준 {rc.get('판정기준일') or '미확인'} · 실제 배점 미반영")
         kr_days=df_kr.get('기준일',pd.Series(dtype=str)).dropna().astype(str)
         st.caption(f"국내 확정 일봉: {kr_days.max() if len(kr_days) else '미확인'} · 장중 가격 아님")
-        st.caption("US-R2 · "+("저장 결과 조회 · 최신 계산은 전체 시세·연구 재스캔" if archive_mode else "전체 스캔 결과"))
+        st.caption("US-R3 · "+("저장 결과 조회" if archive_mode else "전체 스캔 결과"))
         freshness=data.get('us_freshness',[])
         fresh_count=sum(r.get('최신성상태')=='최신 확정 종가 확보' for r in freshness)
         st.caption(f"미국 필요 종가: {data.get('us_expected_close') or '미확인'} · 일봉/분봉 기반 {fresh_count}/{len(freshness)} · 실제 배점 {actual}/{len(df_all)}")
@@ -720,7 +730,7 @@ if tab_home.open:
             st.caption("미국 산업 배점 상위 3" if reference.empty else "미국 추세·확산 상위 3 · 참고용")
             if not reference.empty:
                 st.dataframe(reference.head(3),hide_index=True,use_container_width=True)
-                st.caption(f"US-R2 · {data.get('us_expected_close')} 복구 자료 · 8점 기준 · 시차 제외 · 종목 점수 미반영")
+                st.caption(f"US-R3 · {data.get('us_expected_close')} 복구 자료 · 8점 기준 · 시차 제외 · 종목 점수 미반영")
             elif us_valid.empty:
                 st.info("미국 배점 미산정 · 관리 → 데이터 진단·백업에서 SPY와 대표기업의 최근 종가를 확인하세요.")
             else:
