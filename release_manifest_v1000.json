@@ -1,7 +1,7 @@
 {
   "release": "V10.0.0",
   "files": {
-    "app.py": "60431dccbaffce30dd805fa555867c3fcdbd51dbcd195ffef4f06d3043ea3a05",
+    "app.py": "00c593022776a19de53e6eef86acd082a153a5bab339166a89e1c1b4004e30e8",
     "backtest_research.py": "402de60ed14934012b905c075e89fd8cc85f13ad149fcaaabad29b7d3f979317",
     "data_fetcher.py": "3e06630236b6574a6599f69890f593893928627e8558ce0b47842ce4dbef0e9c",
     "delay_engine.py": "76b577fc73000b968c9c0286951a739d2c31adad1c2049269a087bda748f859b",
@@ -39,7 +39,7 @@
     "candidate_monitor.py": "d7adaf9aac43b89acdde7f083ce755387ec858e2eacfca5f816a15f4d81733ed",
     "ledger_compact.py": "6fe3f8e78781d806a73ab0cb35c2ff51bb334a0424ddece77260625c31f54e1d",
     "rotation_refresh.py": "42dcd7ca30a55262d9f25067723ef1c418a9bd9df6d7399d5dac627150005640",
-    "rotation_view.py": "307322862b04f4a8d67f963eef59c05e17245848ca67363f2cc5a615f792fa1e",
+    "rotation_view.py": "bd6a98b11ad892557bd6ba6412948219888cafa150bf1f1dabe35f2124a78b70",
     "rq100.py": "785be3907401d9afc6374e45e5be39f5619622e7c55da534171c4731661e4ff6",
     "rq100_build.py": "652404b17233038cf7f2c3a41802a87c04e257b56b73e66f304d353309578700",
     "rq228.py": "8fe86b22139371343c06df20586105f1aafe9719ff238e6182b22dc46efb79e9",
@@ -51,6 +51,8 @@
     "rq328.py": "f60e785deaa1a1eae134e04510ca16aab4588cf0d42530f6741342b9a67ec4ba",
     "us_holiday.py": "19b889d39c203c75d9560612febf87ad4dfc001881525563e9c03d220d33ef09",
     "full_refresh.py": "12451574b04637e3f7641847d0762b15a5c576f1178411edcc85f9b52ef72f43",
-    "rotation_manual.py": "df3d52726ab89e73cdc035235e7247c50a50e5cdcfc90cfe4ad69786e351bef7"
+    "rotation_manual.py": "df3d52726ab89e73cdc035235e7247c50a50e5cdcfc90cfe4ad69786e351bef7",
+    "heatmap_repair.py": "4db47feefe7034fd9b793934a5827a1e55b2486ab70e8fc699001ee6794aade3",
+    "heatmap_recovery.json": "d2e9001af7eb6e6ddabe65fa249fce404ad0e58d3343a38d078b521fcd03df39"
   }
 }

@@ -1,7 +1,7 @@
 from pathlib import Path
 import pandas as pd
 
-def render(st,manual=None):
+def render(st,manual=None,cfg=None):
     root=Path(__file__).parent/'rotation_data'
     st.header('섹터 순환매 × 눌림목')
     try:
@@ -46,6 +46,8 @@ def render(st,manual=None):
         extra += [rr[rr.date==d] for d,(rr,ww) in live.items() if d>r.date.max()]
         if extra:r=pd.concat([r,*extra],ignore_index=True)
     r=r[~r.date.isin(CLOSED)]
+    from heatmap_repair import repair
+    repair(st,root,r,observations,cfg)
     dates=sorted(r.date.unique(),reverse=True); latest=dates[0]
     st.caption(f'독립 연구 · 저장 데이터 {latest} · 실시간 아님 · 기존 계좌 미연결')
     day=st.selectbox('기준 거래일',dates); n=st.slider('조회 거래일',5,60,60)

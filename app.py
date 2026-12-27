@@ -399,6 +399,7 @@ with st.sidebar:
 
 if not ledger_authorized:
     st.session_state.pop('manual_rotations',None)
+    st.session_state.pop('rq_detail_repair',None)
     if ledger_remote: st.session_state.pop("manual_full_once",None)
     st.session_state.pop("quant_archive_view",None)
     st.session_state.pop("candidate_snapshot",None)
@@ -422,6 +423,7 @@ tab_legacy=_Page('legacy')
 col_btn1,col_btn2,col_info=st.columns([1.1,1.1,1.8])
 with col_btn1:
     if st.button("저장 결과 갱신",use_container_width=True,disabled=not (ledger_remote and ledger_authorized)):
+        st.session_state.pop('rq_detail_repair',None)
         st.session_state.pop("quant_archive_view",None)
         st.session_state.pop("quant_view_snapshot",None)
         st.session_state["quant_view_mode"]="archive"
@@ -445,7 +447,7 @@ if page=="rotation":
         st.info("개인 연구 저장소 인증 후 이용하세요."); st.stop()
     from rotation_view import render
     from rotation_manual import history
-    render(st,history(st,ledger_cfg) if ledger_remote else {})
+    render(st,history(st,ledger_cfg) if ledger_remote else {},ledger_cfg if ledger_remote else None)
     st.stop()
 if page=="candidate":
     if not ledger_authorized:
