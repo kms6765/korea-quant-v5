@@ -687,6 +687,9 @@ if tab_decision.open:
                 st.caption("과거 재현 · 부분 지표 · 동점 기대값 · 실제 100점/체결 성과 아님")
 if tab_home.open:
     with tab_home:
+        if ledger_remote and ledger_authorized:
+            from us_holiday import display as display_us_only
+            display_us_only(st,ledger_cfg,data.get('us_expected_close'),home_sectors['미국 /12'].notna().all())
         st.caption("모의투자: 계좌·정산 상태는 모의투자 메뉴에서 확인")
         st.caption(sig or "시장 지표 미확인")
         rc=data.get('regime_current',{}) or {}
