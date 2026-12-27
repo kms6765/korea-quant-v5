@@ -1,7 +1,7 @@
 {
   "release": "V10.0.0",
   "files": {
-    "app.py": "3bfff48ee7608ffe326163b7728cb154879693ecac99b7542c1fdbf3b08cf1fc",
+    "app.py": "60431dccbaffce30dd805fa555867c3fcdbd51dbcd195ffef4f06d3043ea3a05",
     "backtest_research.py": "402de60ed14934012b905c075e89fd8cc85f13ad149fcaaabad29b7d3f979317",
     "data_fetcher.py": "3e06630236b6574a6599f69890f593893928627e8558ce0b47842ce4dbef0e9c",
     "delay_engine.py": "76b577fc73000b968c9c0286951a739d2c31adad1c2049269a087bda748f859b",
