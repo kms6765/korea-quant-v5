@@ -132,7 +132,7 @@ def display(st,cfg,base,scored=True):
         if remote is not None:
             remote.session.close()
     if not data:
-        st.caption('미국 '+session(end)+' 종가 대기 · 필요 시 automatic paper checkpoint에서 us 실행')
+        st.caption('미국 '+session(end)+' 종가 대기 · 상단 전체 시세·연구 재스캔으로 다시 확인하세요')
         return
     st.markdown('#### 미국 산업 최신 흐름 · '+data['session']+' 미국 거래일')
     st.caption(data['close']+' 마감 · 대표기업 수익률 중앙값 · 추세 5점과 확산 3점 · 시차와 종목 점수 미반영')

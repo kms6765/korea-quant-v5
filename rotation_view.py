@@ -1,7 +1,7 @@
 from pathlib import Path
 import pandas as pd
 
-def render(st):
+def render(st,manual=None):
     root=Path(__file__).parent/'rotation_data'
     st.header('섹터 순환매 × 눌림목')
     try:
@@ -25,6 +25,17 @@ def render(st):
             if d>r.date.max() and isinstance(obj.get('observations'),list):
                 observations[d]=[row for row in obj['observations'] if isinstance(row,dict) and row.get('date')==d and 'code' in row]
         except (OSError,ValueError,KeyError,TypeError) as e:st.warning('자동 갱신 파일 제외: '+path.name+' '+str(e))
+    for d,obj in (manual or {}).items():
+        if d in records or d<=r.date.max():continue
+        rr=pd.DataFrame(obj['rotation'])
+        if not required<=set(rr) or rr.date.max()!=d or rr.duplicated(['date','sector']).any():
+            st.warning('수동 순환매 저장본 제외 · '+d)
+            continue
+        if d not in live:
+            live[d]=(rr,pd.DataFrame(obj['watch']))
+        if not observations.get(d) or not any('peerRank' in v for v in observations[d]):
+            observations[d]=obj['observations']
+        if 'forward' in obj:records[d]=obj['forward']
     from rq100 import overview,show_candidates,show_holds,CLOSED
     archive_end=r.date.max()
     if live:

@@ -398,6 +398,8 @@ with st.sidebar:
     elif ledger_password: st.caption("저장 자료와 모의계좌를 보려면 인증하세요.")
 
 if not ledger_authorized:
+    st.session_state.pop('manual_rotations',None)
+    if ledger_remote: st.session_state.pop("manual_full_once",None)
     st.session_state.pop("quant_archive_view",None)
     st.session_state.pop("candidate_snapshot",None)
     if ledger_remote:
@@ -425,17 +427,14 @@ with col_btn1:
         st.session_state["quant_view_mode"]="archive"
         st.session_state.pop("quant_news_display_101",None)
         st.rerun()
+from full_refresh import request as request_full, kr_open_day, store_result
+def start_full():
+    request_full(st.session_state)
 with col_btn2:
-    if st.button("전체 시세·연구 재스캔",use_container_width=True,type="primary",disabled=bool(ledger_remote and not ledger_authorized)):
-        get_cached_scan_v1000.clear()
-        get_cached_news_v1000.clear()
-        st.session_state.pop("quant_view_snapshot",None)
-        st.session_state.pop("quant_archive_view",None)
-        st.session_state["quant_view_mode"]="live"
-        st.session_state.pop("quant_news_display_101",None)
-        st.rerun()
-
-view_key=(RELEASE,tuple(universe),"US-R3")
+    st.button("전체 시세·연구 재스캔",use_container_width=True,type="primary",
+              disabled=bool(ledger_remote and not ledger_authorized),on_click=start_full,
+              help="홈에서 국내외 시세와 뉴스를 새로 수집합니다. 인증된 비공개 저장소에 검증된 연구 결과를 자동 보관합니다.")
+view_key=(RELEASE,tuple(universe),"FULL-R6")
 archive_mode=ledger_remote and ledger_authorized and st.session_state.get("quant_view_mode","archive")!="live"
 archive_path=None
 if ledger_remote and not ledger_authorized:
@@ -445,7 +444,8 @@ if page=="rotation":
     if not ledger_authorized:
         st.info("개인 연구 저장소 인증 후 이용하세요."); st.stop()
     from rotation_view import render
-    render(st)
+    from rotation_manual import history
+    render(st,history(st,ledger_cfg) if ledger_remote else {})
     st.stop()
 if page=="candidate":
     if not ledger_authorized:
@@ -492,13 +492,24 @@ else:
     view_snapshot=st.session_state.get("quant_view_snapshot")
     snapshot_reused=view_snapshot is not None and view_snapshot['key']==view_key
     if not snapshot_reused:
-        clock=perf_counter()
-        with st.spinner("뉴스 확인 중..."): news_bundle=get_cached_news_v1000()
-        news_elapsed=perf_counter()-clock; clock=perf_counter()
-        with st.spinner(f"{len(universe)}종목 전체 시세·연구 스캔 중..."):
-            data=get_cached_scan_v1000(universe,news_bundle,RELEASE,ledger_cfg.get("QUANT_SUPABASE_URL",""),ledger_cfg)
+        manual=st.session_state.pop('manual_full_once',False)
+        try:
+            clock=perf_counter()
+            with st.spinner("뉴스 확인 중..."):
+                news_bundle=fetch_all_news_bundle() if manual else get_cached_news_v1000()
+            news_elapsed=perf_counter()-clock; clock=perf_counter()
+            with st.spinner(f"국내 {len(universe)}종목 · 미국 시세 · 섹터 연구 전체 검색 중…"):
+                if manual:
+                    data=run_cloud_scan(universe,news_bundle=news_bundle,archive_cfg=ledger_cfg)
+                else:
+                    data=get_cached_scan_v1000(universe,news_bundle,RELEASE,ledger_cfg.get("QUANT_SUPABASE_URL",""),ledger_cfg)
+            validate_scan(data)
+        except Exception as exc:
+            st.error('전체 검색 실패 · '+type(exc).__name__+' · 기존 보관본은 유지됩니다. 저장 결과 갱신 또는 전체 재스캔을 선택하세요.')
+            if ledger_remote: st.session_state['quant_view_mode']='archive'
+            st.stop()
         scan_elapsed=perf_counter()-clock
-        view_snapshot={'key':view_key,'data':data,'news_elapsed':news_elapsed,'scan_elapsed':scan_elapsed}
+        view_snapshot={'key':view_key,'data':data,'news_elapsed':news_elapsed,'scan_elapsed':scan_elapsed,'manual':manual}
         st.session_state['quant_view_snapshot']=view_snapshot
     data=dict(view_snapshot['data'])
     news_elapsed=view_snapshot['news_elapsed']; scan_elapsed=view_snapshot['scan_elapsed']
@@ -510,6 +521,11 @@ else:
     except Exception as exc:
         st.session_state.pop('quant_view_snapshot',None)
         st.error('스캔 검증 실패: '+type(exc).__name__); st.stop()
+    if view_snapshot.get('manual') and ledger_authorized and ledger_remote:
+        from rotation_manual import refresh as refresh_rotation
+        refresh_rotation(st,view_snapshot,ledger_cfg)
+        store_result(st,view_snapshot,ledger_cfg,pd.Timestamp.now(tz='UTC'))
+        st.caption('미국 필요 종가 · '+str(data.get('us_expected_close') or '미확인'))
 with col_info:
     st.caption(f"스캔 {data.get('updated_at','-')} · 뉴스 {data.get('news_updated_at','-')}")
     st.caption("저장 스냅샷 · 조회 전용 (실시간 아님)" if archive_mode else "전체 스캔 결과 · 화면 이동 시 재계산 없음")
@@ -585,7 +601,7 @@ ledger_read_ok=False; ledger_checkpoint_ok=False
 ledger_message='저장소 인증 필요' if not ledger_authorized else '계좌 초기화 필요'
 if not ledger_password:ledger_message='저장소 사용 전 Secrets에 QUANT_LEDGER_PASSWORD 설정 필요'
 ledger_checked_key=(view_key,data.get('updated_at'))
-should_checkpoint=ledger_authorized and not view_only and st.session_state.get('quant_checkpointed_101')!=ledger_checked_key
+should_checkpoint=ledger_authorized and not view_only and kr_open_day(stamp) and kr_open_day(pd.Timestamp.now(tz='UTC')) and st.session_state.get('quant_checkpointed_101')!=ledger_checked_key
 should_read=ledger_authorized and (page in ('forward','lab') or should_checkpoint)
 if should_read:
     try:
@@ -645,7 +661,7 @@ with diag:
                 finally: r.session.close()
             st.download_button("저장 연구자료 복원 ZIP",data=_download_archive,file_name="Korea_Quant_Research_Restore.zip",mime="application/zip",key="archive_restore_101",on_click="ignore",use_container_width=True)
         if ledger_authorized and ledger_remote and not archive_mode:
-            st.caption("예약 스캔은 연구 보관소 자동 저장. 수동 스캔은 필요 시 현재 스냅샷을 별도 보관 (모의계좌 변경 없음).")
+            st.caption("전체 재스캔은 검증 후 자동 보관됩니다. 아래 버튼은 현재 자료를 별도로 보관할 때 사용하세요.")
             if st.button("현재 스캔 연구자료 보관", key="archive_manual_v1000"):
                 try:
                     from research_archive import Remote, scan_files, publish
@@ -687,6 +703,9 @@ if tab_decision.open:
                 st.caption("과거 재현 · 부분 지표 · 동점 기대값 · 실제 100점/체결 성과 아님")
 if tab_home.open:
     with tab_home:
+        if not archive_mode and view_snapshot.get('manual'):
+            if not kr_open_day(stamp):
+                st.caption('한국 휴장일 · 모의계좌 정산 생략')
         if ledger_remote and ledger_authorized:
             from us_holiday import display as display_us_only
             display_us_only(st,ledger_cfg,data.get('us_expected_close'),home_sectors['미국 /12'].notna().all())
@@ -696,7 +715,7 @@ if tab_home.open:
         st.caption(f"시장 국면(연구): {rc.get('시장국면','미산정')} · 전일 확정 기준 {rc.get('판정기준일') or '미확인'} · 실제 배점 미반영")
         kr_days=df_kr.get('기준일',pd.Series(dtype=str)).dropna().astype(str)
         st.caption(f"국내 확정 일봉: {kr_days.max() if len(kr_days) else '미확인'} · 장중 가격 아님")
-        st.caption("US-R3 · "+("저장 결과 조회" if archive_mode else "전체 스캔 결과"))
+        st.caption("전체 검색 R6 · "+("저장 결과 조회" if archive_mode else "전체 스캔 결과"))
         freshness=data.get('us_freshness',[])
         fresh_count=sum(r.get('최신성상태')=='최신 확정 종가 확보' for r in freshness)
         st.caption(f"미국 필요 종가: {data.get('us_expected_close') or '미확인'} · 일봉/분봉 기반 {fresh_count}/{len(freshness)} · 실제 배점 {actual}/{len(df_all)}")
