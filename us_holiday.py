@@ -70,6 +70,7 @@ def calculate(histories,now):
                          rows=rows,returns=returns),end)
 
 def collect(now,cfg):
+    started=pd.Timestamp.now(tz='UTC')
     from data_fetcher import fetch_us_chart_bundle
     from us_archive_repair import recover_scan
     items={t[1]:t for t in US_WATCHLIST if t[0]!='매크로' or t[1]=='SPY'}
@@ -83,7 +84,9 @@ def collect(now,cfg):
             quotes.append(quote)
     recover_scan(histories,quotes,now,KR_UNIVERSE,cfg)
     print('US_COVERAGE',sum(latest_valid(h,now)==expected_us_close(now) for h in histories.values()),len(items))
-    return calculate(histories,now)
+    result=calculate(histories,now)
+    result['scan_clock']={'start':started.isoformat(),'finish':pd.Timestamp.now(tz='UTC').isoformat()}
+    return result
 
 def publish(remote,now,cfg,fetch=collect):
     end=expected_us_close(now)

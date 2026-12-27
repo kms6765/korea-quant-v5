@@ -436,7 +436,7 @@ with col_btn2:
     st.button("전체 시세·연구 재스캔",use_container_width=True,type="primary",
               disabled=bool(ledger_remote and not ledger_authorized),on_click=start_full,
               help="홈에서 국내외 시세와 뉴스를 새로 수집합니다. 인증된 비공개 저장소에 검증된 연구 결과를 자동 보관합니다.")
-view_key=(RELEASE,tuple(universe),"FULL-R7")
+view_key=(RELEASE,tuple(universe),"FULL-R9")
 archive_mode=ledger_remote and ledger_authorized and st.session_state.get("quant_view_mode","archive")!="live"
 archive_path=None
 if ledger_remote and not ledger_authorized:
@@ -497,12 +497,15 @@ else:
         manual=st.session_state.pop('manual_full_once',False)
         try:
             clock=perf_counter()
+            request_start=pd.Timestamp.now(tz='UTC').isoformat()
             with st.spinner("뉴스 확인 중..."):
                 news_bundle=fetch_all_news_bundle() if manual else get_cached_news_v1000()
             news_elapsed=perf_counter()-clock; clock=perf_counter()
             with st.spinner(f"국내 {len(universe)}종목 · 미국 시세 · 섹터 연구 전체 검색 중…"):
                 if manual:
                     data=run_cloud_scan(universe,news_bundle=news_bundle,archive_cfg=ledger_cfg)
+                    if data.get('scan_clock'):
+                        data['scan_clock']['start']=request_start
                 else:
                     data=get_cached_scan_v1000(universe,news_bundle,RELEASE,ledger_cfg.get("QUANT_SUPABASE_URL",""),ledger_cfg)
             validate_scan(data)
@@ -527,14 +530,33 @@ else:
         from rotation_manual import refresh as refresh_rotation
         refresh_rotation(st,view_snapshot,ledger_cfg)
         store_result(st,view_snapshot,ledger_cfg,pd.Timestamp.now(tz='UTC'))
-        st.caption('미국 필요 종가 · '+str(data.get('us_expected_close') or '미확인'))
+
+def _kst_clock(value):
+    if not value:return None
+    try:
+        t=pd.Timestamp(str(value).replace(' KST','+09:00'))
+        if pd.isna(t) or t.tzinfo is None:return None
+        return t.tz_convert('Asia/Seoul').strftime('%Y-%m-%d %H:%M:%S')
+    except (ValueError,TypeError,OverflowError):
+        return None
+
+def _scan_text(label,clock,legacy,old_label):
+    clock=clock if isinstance(clock,dict) else {}
+    finish=_kst_clock(clock.get('finish'))
+    start=_kst_clock(clock.get('start')) or _kst_clock(legacy)
+    if finish:
+        return f'{label} 완료　{finish} KST'
+    return f'{label} {old_label}　{start} KST' if start else f'{label} 시각 미기록'
+
+_scan_clock=data.get('scan_clock') or {}
 with col_info:
-    st.caption(f"스캔 {data.get('updated_at','-')} · 뉴스 {data.get('news_updated_at','-')}")
-    st.caption("저장 스냅샷 · 조회 전용 (실시간 아님)" if archive_mode else "전체 스캔 결과 · 화면 이동 시 재계산 없음")
-    if archive_mode:
-        age_hours=(pd.Timestamp.now(tz="UTC")-pd.Timestamp(archive["manifest"]["scan_utc"])).total_seconds()/3600
-        st.caption(f"저장본 경과 {max(0,age_hours):.1f}시간 · 저장 결과 갱신으로 새 보관본 확인")
-    if view_only and not archive_mode: st.caption("10분 이상 경과 · 조회 전용 · 신규 기록은 재스캔 필요")
+    st.markdown('**'+_scan_text('전체 스캔',_scan_clock,data.get('updated_at'),'시작')+'**')
+    us_clock_slot=st.empty()
+    mode_label='저장본 조회' if archive_mode else ('이전 검색 결과' if snapshot_reused else '전체 검색 결과')
+    if not _kst_clock(_scan_clock.get('finish')):
+        mode_label+=' · 기존 저장본에 완료 시각 없음'
+    st.caption(mode_label)
+    if view_only and not archive_mode:st.caption('조회 전용 · 신규 기록은 재스캔 필요')
 
 sig = data.get("index_signal", "")
 sig_cls = "sig-green" if "🟢" in sig else ("sig-red" if "🔴" in sig else "sig-yellow")
@@ -727,16 +749,30 @@ if tab_home.open:
                 st.warning('미국 최신 자료 조회 실패 · '+type(exc).__name__+' · 아래 통합 분석 기준일을 확인하세요.')
             finally:
                 if remote_us is not None:remote_us.session.close()
-        st.caption("모의투자: 계좌·정산 상태는 모의투자 메뉴에서 확인")
-        st.caption(sig or "시장 지표 미확인")
+        if us_snapshot:
+            us_clock_slot.caption(_scan_text('미국 참고자료 스캔',us_snapshot.get('scan_clock'),us_snapshot.get('asof'),'기준'))
         rc=data.get('regime_current',{}) or {}
-        st.caption(f"시장 국면(연구): {rc.get('시장국면','미산정')} · 전일 확정 기준 {rc.get('판정기준일') or '미확인'} · 실제 배점 미반영")
         kr_days=df_kr.get('기준일',pd.Series(dtype=str)).dropna().astype(str)
-        st.caption(f"국내 확정 일봉: {kr_days.max() if len(kr_days) else '미확인'} · 장중 가격 아님")
-        st.caption("전체 검색 R7 · "+("저장 결과 조회" if archive_mode else "전체 스캔 결과"))
         freshness=data.get('us_freshness',[])
         fresh_count=sum(r.get('최신성상태')=='최신 확정 종가 확보' for r in freshness)
-        st.caption(f"통합 분석 · 미국 {base_day} 거래일 · {base_close or '마감 시각 미확인'} · 일봉/분봉 기반 {fresh_count}/{len(freshness)} · 실제 배점 {actual}/{len(df_all)}")
+        st.caption(f"통합 분석 거래일 · 국내 {kr_days.max() if len(kr_days) else '미확인'}　미국 {base_day}　·　미국 배점 적용 {actual}/{len(df_all)}종목")
+        if us_snapshot and base_close!=us_snapshot.get('close'):
+            st.caption('미국 참고표는 '+us_snapshot['session']+' 거래일 기준입니다. 종목 점수와 진입 조건은 위 통합 분석 기준을 따릅니다.')
+        with st.expander('스캔 시각 및 데이터 기준 상세 · 한국 시간'):
+            started=_kst_clock(_scan_clock.get('start')) or _kst_clock(data.get('updated_at'))
+            st.write('전체 스캔 시작　'+str(started or '미기록'))
+            st.write('전체 스캔 완료　'+str(_kst_clock(_scan_clock.get('finish')) or '미기록'))
+            st.write('뉴스 수집　'+str(_kst_clock(data.get('news_updated_at')) or '미기록'))
+            st.write('통합 분석 미국 종가　'+str(base_close or '미확인'))
+            if us_snapshot:
+                us_times=us_snapshot.get('scan_clock') or {}
+                st.write('미국 참고자료 스캔 시작　'+str(_kst_clock(us_times.get('start')) or '미기록'))
+                st.write('미국 참고자료 스캔 완료　'+str(_kst_clock(us_times.get('finish')) or '미기록'))
+                st.write('미국 참고자료 산출 기준　'+str(_kst_clock(us_snapshot.get('asof')) or '미기록'))
+                st.write('미국 참고자료 종가　'+str(us_snapshot.get('close') or '미확인'))
+            st.caption('저장 결과 갱신은 기존 자료를 불러옵니다. 전체 시세·연구 재스캔을 실행하면 새 스캔 시각이 기록됩니다.')
+            st.caption(f"통합 분석 미국 일봉·분봉 {fresh_count}/{len(freshness)} · 시장 국면 {rc.get('시장국면','미산정')} · 전일 기준 {rc.get('판정기준일') or '미확인'}")
+        st.caption(sig or "시장 지표 미확인")
         recovered=sum('보완 성공' in str(r.get('재수집상태','')) for r in freshness)
         archive_count=sum(r.get("재수집상태")=="저장 일봉 보완 성공" for r in freshness)
         if archive_count:
@@ -776,7 +812,7 @@ if tab_home.open:
             st.caption(('미국 산업 배점 상위 3' if reference.empty else '미국 추세·확산 상위 3 · 참고용')+' · 미국 '+shown_day)
             if not reference.empty:
                 st.dataframe(reference.head(3),hide_index=True,use_container_width=True)
-                st.caption(str(us_snapshot['close'] if us_snapshot else base_close)+' · 8점 참고용 · 시차와 종목 점수 미반영')
+                st.caption(str(us_snapshot['close'] if us_snapshot else base_close)+' 마감 · 8점 참고용 · 시차와 종목 점수 미반영')
             elif us_valid.empty:
                 st.info("미국 배점 미산정 · 관리 → 데이터 진단·백업에서 SPY와 대표기업의 최근 종가를 확인하세요.")
             else:

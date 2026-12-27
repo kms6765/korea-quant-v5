@@ -138,6 +138,8 @@ def load_page(remote_factory, manifest, page, cached=None, target_chart=False):
     """
     cached={} if cached is None else cached
     keys=fields_for(page,target_chart)
+    if entry_for(manifest,'scan_clock') is not None:
+        keys=(*keys,'scan_clock')
     needed=[k for k in keys if k not in cached and entry_for(manifest,k) is not None]
     def fetch(k):
         remote=remote_factory()

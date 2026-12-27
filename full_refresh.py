@@ -48,6 +48,7 @@ def save_full(data,cfg,now):
         if any(r['섹터'] not in scored for r in extra['rows']):
             from us_holiday import publish as save_reference
             try:
+                extra['scan_clock']=data.get('scan_clock') or {'start':data.get('updated_at')}
                 save_reference(remote,now,cfg,fetch=lambda *_:extra)
                 note=' · 미국 8점 참고 자료 별도 보관'
             except Exception:

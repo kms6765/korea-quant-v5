@@ -375,7 +375,7 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None, *, archive_cf
     stage_study=build_stage_research(rank_study.get("rank_research_observations",[]),regime_calendar)
     from decision_overview import build_decision_overview
     decision_study=build_decision_overview(df_kr.to_dict(orient="records"),pattern_rows,integration_current,supply_observations,regime_current,market_risk,market_known,data_quality.get("전체판정"))
-    return {
+    result = {
         **backtest, **rank_study, **stage_study, **decision_study,
         "pattern_rows":pattern_rows,"pattern_summary":pattern_summary,"pattern_status":pattern_status,"pattern_ohlcv":pattern_ohlcv,
         "integration_stats":integration_stats,"integration_pairs":integration_pairs,"integration_current":integration_current,"supply_observations":supply_observations,"integration_status":integration_status,
@@ -414,3 +414,5 @@ def run_cloud_scan(universe=None, news_bundle: dict | None = None, *, archive_cf
         "research_etf_member_return_history": etf_extra_histories,
         "research_kr_chart_history": charts_map,
     }
+    result['scan_clock']={'start':now_str,'finish':datetime.now(KST).isoformat()}
+    return result
