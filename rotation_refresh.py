@@ -108,7 +108,12 @@ def build(universe,bars,idx,day,cal):
     from rq228 import stock_history
     history=stock_history({k:v.tail(145) for k,v in clean.items()},
                           {u[1]:(u[3],u[0]) for u in universe},rot)
-    result.attrs['observations']=json.loads(history[history.date==day].to_json(orient='records'))
+    from rq328 import features,capture
+    recent={k:v.tail(145) for k,v in clean.items()}
+    extra=features(recent,universe,idx,rot.groupby('sector').tail(145))
+    today=history[history.date==day].merge(extra,on=['date','code'],how='left',validate='1:1')
+    result.attrs['observations']=json.loads(today.to_json(orient='records'))
+    result.attrs['forward']=capture(day,today,recent,cal,pd.Timestamp.now(tz='UTC'))
     return rot,result
 
 def publish(root,day,rot,w):
@@ -116,6 +121,7 @@ def publish(root,day,rot,w):
     target=root/'live'; target.mkdir(exist_ok=True)
     payload={'date':day,'count':len(w),'rotation':json.loads(rot.groupby('sector',sort=False).tail(60).to_json(orient='records')),'watch':json.loads(w.to_json(orient='records'))}
     payload['observations']=w.attrs.get('observations',[])
+    if 'forward' in w.attrs:payload['forward']=w.attrs['forward']
     dest=target/(day+'.json')
     if dest.exists():print('Already published',day);return
     fd,tmp=tempfile.mkstemp(dir=target); os.close(fd)

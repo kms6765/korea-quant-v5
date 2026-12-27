@@ -57,7 +57,12 @@ def stock_history(bars, meta, rotation):
     return table.sort_values(['date','code'],ignore_index=True).round(6)
 
 def archive(root):
-    return pd.read_csv(Path(root)/'rq228.csv.gz',dtype={'code':str},keep_default_na=False,na_values=[''])
+    opts=dict(dtype={'code':str},keep_default_na=False,na_values=[''])
+    x=pd.read_csv(Path(root)/'rq228.csv.gz',**opts)
+    extra=Path(root)/'rq328.csv.gz'
+    if extra.exists():
+        x=x.merge(pd.read_csv(extra,**opts),on=['date','code'],how='left',validate='1:1')
+    return x
 
 def html(hist, stocks, n=60):
     daily=hist.pivot(index='date',columns='sector',values='daily').sort_index()
@@ -93,7 +98,8 @@ def render(st,root,hist,n,live):
         return archive(folder)
     frames=[]
     if path.exists():
-        frames.append(load(str(root),path.stat().st_mtime_ns))
+        extra=root/'rq328.csv.gz'
+        frames.append(load(str(root),(path.stat().st_mtime_ns,extra.stat().st_mtime_ns if extra.exists() else 0)))
     for dt in sorted(hist.date.unique())[-n:]:
         if dt in live and live[dt]:
             frames.append(pd.DataFrame(live[dt]))

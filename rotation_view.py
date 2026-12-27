@@ -14,11 +14,14 @@ def render(st):
     import json
     live={}
     observations={}
+    records={}
     for path in sorted((root/'live').glob('*.json')):
         try:
             obj=json.loads(path.read_text(encoding='utf-8')); d=obj['date']; rr=pd.DataFrame(obj['rotation']); ww=pd.DataFrame(obj['watch'])
             if path.stem!=d or len(ww)!=obj['count'] or not required<=set(rr) or rr.date.max()!=d or rr.duplicated(['date','sector']).any():raise ValueError('snapshot mismatch')
             live[d]=(rr,ww)
+            if 'forward' in obj:
+                records[d]=obj['forward']
             if d>r.date.max() and isinstance(obj.get('observations'),list):
                 observations[d]=[row for row in obj['observations'] if isinstance(row,dict) and row.get('date')==d and 'code' in row]
         except (OSError,ValueError,KeyError,TypeError) as e:st.warning('자동 갱신 파일 제외: '+path.name+' '+str(e))
@@ -45,6 +48,8 @@ def render(st):
     from rq228 import render as render_observations
     try:
         render_observations(st,root,hist,n,observations)
+        from rq328 import show
+        show(st,records,day)
     except (OSError,ValueError,KeyError,TypeError) as exc:
         st.warning('주도 이력 표시 오류 · '+str(exc))
     overview(st,hist)

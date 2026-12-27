@@ -29,23 +29,33 @@ tr+tr td{border-top:1px solid #e9eff4}
 #hint{min-height:20px;color:#244c68}#hint,#info{font-size:12px}
 details{margin:8px 0}summary{color:#135d76;cursor:pointer}
 @media(max-width:600px){body{padding:5px}#map th:first-child{min-width:100px;font-size:11px}#map th:last-child{font-size:11px}}
+
+#breadth{background:#eef5fa;padding:8px 12px;border-radius:7px;font-weight:600;color:#23445e}
+#stocks .first td{background:#e5f6f1;color:#105c53}
+#note{font-size:12px;color:#456273}
+#mode[aria-pressed=true]{color:white;background:#155b64}
 </style>
 <header><h1>섹터별 5일 수익률</h1><small>−11.18% <i class="bar"></i> +11.18%　 ↗ 상승　→ 횡보　↘ 하락</small>
 <div><select id="when" aria-label="분석 날짜"></select> <select id="filter" aria-label="패턴 필터"><option value="">전체 섹터</option><option>과매도</option><option>상승 재개</option><option>초기 반등</option><option>상승 가속</option></select> <button id="reset">최근일</button></div></header>
-<p id="hint" aria-live="polite"></p>
+<p id="breadth"></p><p id="hint" aria-live="polite"></p>
 <div class="scroll" id="wrap"><table id="map"></table></div>
 <div class="line" id="stats"><h2 id="title"></h2><b id="tag"></b><span id="statsText"></span></div>
 <svg id="chart" viewBox="0 0 800 85" preserveAspectRatio="none" role="img" aria-label="선택일까지 섹터 일간 수익률을 누적한 상대 가격"></svg>
 <p id="info"></p>
+<div id="switch" class="line"><p id="note"></p><button id="mode" aria-pressed="false">기존 주도 이력 보기</button></div>
 <div class="scroll"><table id="stocks"></table></div>
 <details><summary>산식 및 패턴 해석</summary>
 <p>5일 수익률의 경계는 −11.18, −5, −1, +1, +5, +11.18%입니다. 2일 수익률이 ±1% 이내면 횡보입니다. 색상과 방향이 모두 맞는 경우에만 패턴이 표시됩니다.</p>
 <p>과매도는 파랑↘에서 진한 파랑↘, 상승 재개는 빨강→에서 빨강↗, 초기 반등은 파랑↗ 유지, 상승 가속은 흰색↗에서 빨강↗입니다. 패턴은 관찰용입니다.</p>
+<p>시장 파랑은 5일 수익률이 −1% 미만인 섹터의 비중입니다. 선택 섹터를 뺀 나머지 중 절반 이상이 −5% 이하이면 동반 급락으로 표시합니다. 시장 정보는 점수에 반영하지 않습니다.</p>
+<p>상대점수는 같은 섹터 내 과거 60일 수익률이 높고 20일 저점 이격이 작고 대금 감소율이 클수록 높습니다. 과매도·초기 반등은 순서대로 20·40·40%, 상승 재개·상승 가속은 60·20·20%입니다. 지표별 동점은 평균 순위로 환산하며 종합 동점은 공동 순위입니다.</p>
+<p>과거 60일과 하루 5% 이상 상승 횟수는 최근 5일을 제외합니다. 저점 이격은 오늘 종가를 직전 20·60일 최저 종가와 비교합니다. 대금 감소율은 직전 20일 평균 대비 최근 5일 평균의 감소 폭입니다. 상관은 소속 시장 지수와의 최근 60일 일간 수익률 상관계수입니다. 자료 부족은 —로 표시합니다.</p>
 <p>기존 순위는 5거래일 전까지의 20일 수익률 순위입니다. 주도 횟수는 최근 5일을 제외한 120거래일을 5일씩 나눠 섹터 상승과 종목 1위가 겹친 횟수입니다. 가중치는 120일 반감기 기준 참고값입니다.</p>
 <p>이력은 선택일 5~124거래일 전을 봅니다. 거래대금은 종가×거래량으로 추정하며 직전 20일 평균과 비교합니다. 3배 양봉은 시가와 전일 종가를 모두 넘긴 경우, 장대양봉은 시가 대비 5% 이상 상승한 경우입니다. 없음은 사건 미발생, —는 자료 부족입니다.</p></details>
 <script>
 const D=/*DATA*/null, $=id=>document.getElementById(id), dates=D.dates, last=dates.length-1;
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+let legacy=false;
 let sector='',day=last,sort='wins',asc=false;
 const pct=x=>x==null?'—':(x>0?'+':'')+x.toFixed(2)+'%';
 function paint(x){
@@ -77,9 +87,18 @@ function draw(){
   };
  });
  detail(list)
+ const active=$('map').querySelector('.active');
+ if(active && day!==last)$('wrap').scrollLeft=active.offsetLeft-$('wrap').clientWidth/2;
 }
 function detail(list){
  const ok=!!sector;
+ const all=Object.keys(D.cells),valid=all.filter(s=>Number.isFinite(D.cells[s][day][0]));
+ const blue=valid.filter(s=>D.cells[s][day][0]<-1).length,others=valid.filter(s=>s!==sector);
+ const crash=others.filter(s=>D.cells[s][day][0]<=-5).length;
+ const flag=others.length!==all.length-1||!others.length?'자료 부족':2*crash>=others.length?'동반 급락':'동반 급락 아님';
+ $('breadth').textContent=dates[day]+'　시장 파랑 '+(valid.length?(blue*100/valid.length).toFixed(1)+'% ('+blue+'/'+valid.length+')':'자료 부족')+(ok?'　·　'+sector+' 제외 −5% 이하 '+crash+'/'+others.length+'　'+flag:'');
+ $('switch').style.display=ok?'':'none';
+ sort=legacy?'wins':'peerRank';asc=!legacy;
  for(let id of ['stats','chart','stocks','info'])$(id).style.display=ok?'':'none';
  if(!ok){$('hint').textContent=dates[day]+' 기준 해당 패턴이 없습니다. 전체 섹터를 선택하세요.';return}
  $('map').querySelectorAll('.chosen,.active').forEach(b=>b.classList.remove('chosen','active'));
@@ -100,20 +119,32 @@ function detail(list){
 }
 function stocks(){
  let items=D.stocks.filter(x=>x.date===dates[day]&&x.sector===sector);
- if(!items.length){$('stocks').innerHTML='<tr><td>선택일의 종목 이력이 저장되지 않았습니다.</td></tr>';return}
- const cols={name:'종목',r:'5일',m:'2일 방향',prior:'기존 순위',wins:'주도 횟수',weight:'가중치',amount:'대금 5배',bull:'3배 양봉',candle:'장대양봉'};
+ if(!items.length){$('switch').style.display='none';$('stocks').innerHTML='<tr><td>선택일의 종목 이력이 저장되지 않았습니다.</td></tr>';return}
+ const pat=D.cells[sector][day][3];
+ const eligible=items.filter(x=>pat&&x.pattern===pat&&x.peerRank!=null);
+ if(!eligible.length)items=items.map(x=>({...x,peerRank:null,relative:null}));
+ $('note').textContent=legacy?'기존 주도 이력 · 120거래일':!pat?'패턴 없음 · 종목 지표만 표시':!eligible.length?'순위 산정 자료 부족':('섹터 내 '+eligible.length+'종목 비교 · 상대점수는 승률이 아닙니다.');
+ $('mode').textContent=legacy?'종목 비교 보기':'기존 주도 이력 보기';
+ $('mode').setAttribute('aria-pressed',String(legacy));
+ const cols=legacy?{name:'종목',r:'5일',m:'2일 방향',prior:'기존 순위',wins:'주도 횟수',weight:'가중치',amount:'대금 5배',bull:'3배 양봉',candle:'장대양봉'}:{name:'종목',peerRank:'순위',relative:'상대점수',r:'5일',m:'2일 방향',pre60:'과거 60일',gap20:'20일 저점 이격',dropAmt:'대금 감소율',gap60:'60일 저점 이격',spikes:'5%↑ 횟수',corr60:'지수 상관'};
  const age=['amount','bull','candle'];
  function value(x,k){let v=x[k];return v==null||(age.includes(k)&&v<0)?null:v}
  items.sort((a,b)=>{let x=value(a,sort),y=value(b,sort);return x==null?Number(y!=null):y==null?-1:(asc?1:-1)*(sort==='name'?x.localeCompare(y):x-y)});
  function fmt(x,k){let v=x[k];if(v==null)return k==='wins'?'— ('+esc(x.valid)+'/24)':'—';
  if(age.includes(k))return v<0?'없음':esc(v)+'일 전';
  if(k==='name')return esc(v)+' <small>'+esc(x.code)+'</small>';
+ if(k==='relative')return v.toFixed(1);
+ if(k==='corr60')return esc(x.market)+' '+v.toFixed(2);
+ if(k==='spikes')return v+'회';
+ if(k==='peerRank')return (items.filter(z=>z.peerRank===v).length>1?'공동 ':'')+v+'위';
+ if(['gap20','gap60','pre60','dropAmt'].includes(k))return pct(v);
  if(k==='weight')return v.toFixed(2);
  if(k==='r'||k==='m')return '<span class="'+(v>0?'up':'down')+'">'+(k==='m'?(v>1?'↗ ':v< -1?'↘ ':'→ '):'')+pct(v)+'</span>';
  return esc(v)+(k==='wins'?'회':'위')}
- $('stocks').innerHTML='<tr>'+Object.entries(cols).map(([k,v])=>'<th><button data-sort="'+k+'">'+v+(sort===k?(asc?' ↑':' ↓'):'')+'</button></th>').join('')+'</tr>'+items.map(x=>'<tr>'+Object.keys(cols).map(k=>'<td>'+fmt(x,k)+'</td>').join('')+'</tr>').join('');
- $('stocks').querySelectorAll('button').forEach(b=>b.onclick=()=>{let k=b.dataset.sort;asc=sort===k?!asc:age.includes(k)||k==='prior'||k==='name';sort=k;stocks()});
+ $('stocks').innerHTML='<tr>'+Object.entries(cols).map(([k,v])=>'<th><button data-sort="'+k+'">'+v+(sort===k?(asc?' ↑':' ↓'):'')+'</button></th>').join('')+'</tr>'+items.map(x=>'<tr class="'+(!legacy&&x.peerRank===1?'first':'')+'">'+Object.keys(cols).map(k=>'<td>'+fmt(x,k)+'</td>').join('')+'</tr>').join('');
+ $('stocks').querySelectorAll('button').forEach(b=>b.onclick=()=>{let k=b.dataset.sort;asc=sort===k?!asc:age.includes(k)||k==='peerRank'||k==='prior'||k==='name';sort=k;stocks()});
 }
+$('mode').onclick=()=>{legacy=!legacy;sort=legacy?'wins':'peerRank';asc=!legacy;stocks()};
 $('when').onchange=()=>{day=+$('when').value;sector='';draw();const b=$('map').querySelector('.active');if(b)$('wrap').scrollLeft=b.offsetLeft-$('wrap').clientWidth/2};
 $('filter').onchange=()=>{draw()};
 $('reset').onclick=()=>{day=last;$('filter').value='';draw()};
