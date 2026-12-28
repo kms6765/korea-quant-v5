@@ -34,10 +34,14 @@ details{margin:8px 0}summary{color:#135d76;cursor:pointer}
 #stocks .first td{background:#e5f6f1;color:#105c53}
 #note{font-size:12px;color:#456273}
 #mode[aria-pressed=true]{color:white;background:#155b64}
+#flow{background:#f1f6fb;padding:9px 12px;border-radius:9px;border-left:4px solid #2863ad;margin:6px 0}
+#flow b{color:#15487a}#flow button{font-size:12px;padding:2px 7px;margin:2px}
+#flow button[aria-pressed=true]{background:#15487a;color:white}
+#flow .row{margin-top:4px}#flow small{display:block;margin-top:4px}
 </style>
 <header><h1>섹터별 5일 수익률</h1><small>−11.18% <i class="bar"></i> +11.18%　 ↗ 상승　→ 횡보　↘ 하락</small>
 <div><select id="when" aria-label="분석 날짜"></select> <select id="filter" aria-label="패턴 필터"><option value="">전체 섹터</option><option>과매도</option><option>상승 재개</option><option>초기 반등</option><option>상승 가속</option></select> <button id="reset">최근일</button></div></header>
-<p id="breadth"></p><p id="hint" aria-live="polite"></p>
+<p id="breadth"></p><div id="flow" aria-live="polite"></div><p id="hint" aria-live="polite"></p>
 <div class="scroll" id="wrap"><table id="map"></table></div>
 <div class="line" id="stats"><h2 id="title"></h2><b id="tag"></b><span id="statsText"></span></div>
 <svg id="chart" viewBox="0 0 800 85" preserveAspectRatio="none" role="img" aria-label="선택일까지 섹터 일간 수익률을 누적한 상대 가격"></svg>
@@ -47,6 +51,7 @@ details{margin:8px 0}summary{color:#135d76;cursor:pointer}
 <details><summary>산식 및 패턴 해석</summary>
 <p>5일 수익률의 경계는 −11.18, −5, −1, +1, +5, +11.18%입니다. 2일 수익률이 ±1% 이내면 횡보입니다. 색상과 방향이 모두 맞는 경우에만 패턴이 표시됩니다.</p>
 <p>과매도는 파랑↘에서 진한 파랑↘, 상승 재개는 빨강→에서 빨강↗, 초기 반등은 파랑↗ 유지, 상승 가속은 흰색↗에서 빨강↗입니다. 패턴은 관찰용입니다.</p>
+<p>반등 순서는 파랑이 16개 미만에서 16개 이상으로 늘어난 날부터 5거래일간 추적합니다. 시작일에 파랑이었고 전환일에도 5일 수익률 −1% 미만인 섹터만 순서에 넣습니다. 2일 수익률이 전일 +1% 이하에서 +1%를 넘으면 신규 ↗입니다. 첫 전환일부터 이틀 뒤까지 각 섹터를 한 번만 기록하며 관찰 기간이 끝나면 종료합니다. 관찰 중 재진입은 무시하며 자료가 부족하면 중단합니다. 오늘 신규 ↗는 순서와 무관하게 당일 전체 파랑에서 셉니다.</p>
 <p>시장 파랑은 5일 수익률이 −1% 미만인 섹터의 비중입니다. 선택 섹터를 뺀 나머지 중 절반 이상이 −5% 이하이면 동반 급락으로 표시합니다. 시장 정보는 점수에 반영하지 않습니다.</p>
 <p>상대점수는 같은 섹터 내 과거 60일 수익률이 높고 20일 저점 이격이 작고 대금 감소율이 클수록 높습니다. 과매도·초기 반등은 순서대로 20·40·40%, 상승 재개·상승 가속은 60·20·20%입니다. 지표별 동점은 평균 순위로 환산하며 종합 동점은 공동 순위입니다.</p>
 <p>과거 60일과 하루 5% 이상 상승 횟수는 최근 5일을 제외합니다. 저점 이격은 오늘 종가를 직전 20·60일 최저 종가와 비교합니다. 대금 감소율은 직전 20일 평균 대비 최근 5일 평균의 감소 폭입니다. 상관은 소속 시장 지수와의 최근 60일 일간 수익률 상관계수입니다. 자료 부족은 —로 표시합니다.</p>
@@ -90,7 +95,18 @@ function draw(){
  const active=$('map').querySelector('.active');
  if(active && day!==last)$('wrap').scrollLeft=active.offsetLeft-$('wrap').clientWidth/2;
 }
+function flow(){
+ const f=D.flow[day],box=$('flow');
+ const chips=names=>names.map(s=>'<button data-sector="'+esc(s)+'" aria-pressed="'+(s===sector)+'">'+esc(s)+'</button>').join('');
+ let status=f.valid!==19||Object.keys(D.cells).length!==19?'19개 자료 부족 · 순서 미집계':f.start?f.start+' 시작 · 관찰 '+(f.age+1)+'/5일':f.blue>=16?'파랑 16개 이상 · 새 진입 대기':'관찰 구간 밖';
+ box.innerHTML='<b>반등 순서</b>　'+status+'　｜　파랑 중 ↗ '+f.up+'/'+f.blue+'개　·　오늘 신규 ↗ '+f.fresh.length+'개 '+chips(f.fresh)
+ +f.waves.map(w=>'<div class="row"><b>'+(w.lag?'+'+w.lag+'거래일':'첫 전환')+'</b>　'+w.date+'　'+(chips(w.sectors)||'신규 없음')+'</div>').join('')
+ +(f.start&&!f.waves.length?'<div class="row">첫 전환 대기 중</div>':'')
+ +'<small>전체 섹터 기준 · 버튼으로 선택일의 차트 보기 · 점수 미반영</small>';
+ box.querySelectorAll('button').forEach(el=>el.onclick=()=>{sector=el.dataset.sector;$('filter').value='';draw()});
+}
 function detail(list){
+ flow();
  const ok=!!sector;
  const all=Object.keys(D.cells),valid=all.filter(s=>Number.isFinite(D.cells[s][day][0]));
  const blue=valid.filter(s=>D.cells[s][day][0]<-1).length,others=valid.filter(s=>s!==sector);

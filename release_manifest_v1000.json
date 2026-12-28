@@ -42,8 +42,8 @@
     "rotation_view.py": "bd6a98b11ad892557bd6ba6412948219888cafa150bf1f1dabe35f2124a78b70",
     "rq100.py": "785be3907401d9afc6374e45e5be39f5619622e7c55da534171c4731661e4ff6",
     "rq100_build.py": "652404b17233038cf7f2c3a41802a87c04e257b56b73e66f304d353309578700",
-    "rq228.py": "8fe86b22139371343c06df20586105f1aafe9719ff238e6182b22dc46efb79e9",
-    "rq228.html": "c511fd3c5917d07a67a5847b098ea603fb4b3c7a8ce47574ce5e99516c5ec14b",
+    "rq228.py": "a33e58e0c84f2652d5aeb167fff7c4f25d53feddc5d835f3cd12620ce1c3d552",
+    "rq228.html": "6e50f8eec3da7c7228644c9f3d20888b92d48dd9650427b48056a7bec04b6803",
     "us_archive_repair.py": "13548f6f17d7f87540a5d34a7ba98a8c53442566f2eec6fd991474b7b505eeb2",
     "us_daily_cache.json": "3cb8b1010ed8c146f2dc295d0a7b0c220d1ff71e2e39f6866be6084cf1eec242",
     "rotation_paper_refresh.py": "8b3bd09febb5dbd96526d326a16679e41c6318fcec2368b1bfc66dd84208c5c1",
@@ -53,6 +53,7 @@
     "full_refresh.py": "823fb187f6f21546c67649929f4750bf8ce5be16ea9a644559facd78c32f07c2",
     "rotation_manual.py": "df3d52726ab89e73cdc035235e7247c50a50e5cdcfc90cfe4ad69786e351bef7",
     "heatmap_repair.py": "4db47feefe7034fd9b793934a5827a1e55b2486ab70e8fc699001ee6794aade3",
-    "heatmap_recovery.json": "d2e9001af7eb6e6ddabe65fa249fce404ad0e58d3343a38d078b521fcd03df39"
+    "heatmap_recovery.json": "d2e9001af7eb6e6ddabe65fa249fce404ad0e58d3343a38d078b521fcd03df39",
+    "rq479.py": "d7eba6e6cfeec4b1bf537638a4aab5dbfe7ad3c35e6f3e32158820ebd2792b8c"
   }
 }

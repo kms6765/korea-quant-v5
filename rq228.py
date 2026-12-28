@@ -84,7 +84,9 @@ def html(hist, stocks, n=60):
                 rows.append([r,m,cur,RULES.get((prev,cur),''),d])
             prev=cur
         cells[s]=rows
-    data=dict(dates=dates,cells=cells,stocks=stocks[stocks.date.isin(dates)].to_dict('records'))
+    from rq479 import sequence
+    seq=sequence(r5,r2)
+    data=dict(flow=[seq[d] for d in dates],dates=dates,cells=cells,stocks=stocks[stocks.date.isin(dates)].to_dict('records'))
     raw=json.dumps(data,ensure_ascii=False,default=float).replace('NaN','null').replace('<',r'\u003c')
     return Path(__file__).with_name('rq228.html').read_text(encoding='utf-8').replace('/*DATA*/null',raw)
 
